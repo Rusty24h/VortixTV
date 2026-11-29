@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=1920, height=1080, initial-scale=1.0, user-scalable=no" />
-    <title>VortixTV v2.2.0 (MPEG-DASH + DRM)</title>
+    <title>VortixTV v2.2.4 (MPEG-DASH + DRM)</title>
     <script type="text/javascript" src="$WEBAPIS/webapis/webapis.js"></script>
     <link rel="stylesheet" type="text/css" href="css/style.css" />
 </head>
@@ -283,6 +283,16 @@
                                             <option value="ita">Italian (IT)</option>
                                             <option value="rus">Russian (RU)</option>
                                             <option value="hin">Hindi (HI)</option>
+                                        </select>
+                                    </div>
+                                    <div>
+                                        <label for="sel-playlist-auto-update">Auto-Update Playlist</label>
+                                        <select id="sel-playlist-auto-update">
+                                            <option value="startup" selected="selected">Every Startup</option>
+                                            <option value="6h">Every 6 Hours</option>
+                                            <option value="12h">Every 12 Hours</option>
+                                            <option value="24h">Every 24 Hours</option>
+                                            <option value="off">Manual Only</option>
                                         </select>
                                     </div>
                                 </div>
