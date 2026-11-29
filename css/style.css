@@ -312,6 +312,7 @@ body {
     flex: 1;
     overflow: hidden;
     position: relative;
+    contain: layout style;
 }
 /* Virtual Scrollbar Indicator */
 .vscroll-thumb {
@@ -341,6 +342,7 @@ body {
     align-items: center;
     border: 1px solid transparent;
     cursor: pointer;
+    contain: layout style;
 }
 .item > * {
     margin-right: 10px;
@@ -794,6 +796,7 @@ body {
     display: none;
     opacity: 0;
     pointer-events: none;
+    contain: layout style;
 }
 #osd-bar.visible {
     display: block;
@@ -2865,6 +2868,7 @@ body.playing-live .col.focused {
     box-sizing: border-box;
     display: flex;
     flex-direction: column;
+    contain: layout style;
 }
 .poster-card:nth-child(3n) {
     margin-right: 0;
@@ -3888,4 +3892,28 @@ body.tizen-legacy-perf .btn.focused {
 body.tizen-legacy-perf .list-container,
 body.tizen-legacy-perf #epg-grid-rows {
     contain: layout style;
+}
+
+/* =========================================================================
+ * Live Video Overlay Fast Compositing (body.playing-live)
+ * Avoids 1080p radial-gradient & blurred box-shadow repaints over the
+ * active hardware video plane while navigating channels/categories.
+ * ========================================================================= */
+body.playing-live #ui-overlay {
+    background: rgba(10, 14, 24, 0.90) !important;
+}
+body.playing-live .item,
+body.playing-live .poster-card {
+    transition: none !important;
+}
+body.playing-live .item.selected,
+body.playing-live #tracks-list .item.selected {
+    box-shadow: none !important;
+    outline: 2px solid var(--accent-light, #60a5fa);
+    outline-offset: -2px;
+}
+body.playing-live .poster-card.selected {
+    box-shadow: none !important;
+    outline: 3px solid var(--accent-light, #60a5fa);
+    outline-offset: -3px;
 }
