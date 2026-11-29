@@ -280,6 +280,11 @@ var currentPairingPin = generateSecure4DigitPin();
 var globalPinFailures = 0;
 var ipPinRateLimitMap = {};
 
+function isLanIpLocked(clientIp) {
+    var rec = ipPinRateLimitMap[String(clientIp || 'unknown')];
+    return Boolean(rec && rec.lockedUntil > Date.now());
+}
+
 function verifyLanPairingPin(clientIp, submittedPin) {
     var now = Date.now();
     var ipKey = String(clientIp || 'unknown');
@@ -437,10 +442,10 @@ function isBlockedUpstreamIp(ipStr) {
     if (clean.indexOf('::ffff:') === 0) {
         clean = clean.slice(7);
     }
-    if (clean === '::1' || clean === '::' || clean === '0.0.0.0') {
+    if (clean === '::1' || clean === '::' || clean === '0.0.0.0' || /^(?:0{1,4}:){7}0{0,3}[01]$/.test(clean)) {
         return true;
     }
-    if (clean.indexOf('fe80:') === 0 || clean.indexOf('fe90:') === 0 || clean.indexOf('fea0:') === 0 || clean.indexOf('feb0:') === 0) {
+    if (/^fe[89ab][0-9a-f]:/i.test(clean)) {
         return true;
     }
     var parts = clean.split('.');
@@ -727,7 +732,7 @@ function proxyDashAndDrmRequest(targetUrlStr, customHdrsObj, clientReq, clientRe
 
     function dispatchDashRequest(bodyBuf) {
         var isClearKeyChallengeReq = false;
-        if (reqMethod === 'POST' && bodyBuf && bodyBuf.length > 0 && bodyBuf.length <= 2048) {
+        if (reqMethod === 'POST' && bodyBuf && bodyBuf.length > 0 && bodyBuf.length <= 16384) {
             try {
                 var ckProbeTxt = bodyBuf.toString('utf8').trim();
                 if (ckProbeTxt.charAt(0) === '{' && ckProbeTxt.indexOf('"kids"') !== -1) {
@@ -812,12 +817,17 @@ function proxyDashAndDrmRequest(targetUrlStr, customHdrsObj, clientReq, clientRe
                     for (var ci = 0; ci < cKeys.length; ci++) {
                         var ck = String(cKeys[ci] || '').trim();
                         var cv = String(customHdrsObj[ck] || '').trim();
-                        if (ck && cv) {
-                            if (ck.toLowerCase() === 'user-agent') {
-                                hasExplicitCustomUa = true;
-                            }
-                            setHeaderCaseInsensitive(outHeaders, ck, cv);
+                        var lowCk = ck.toLowerCase();
+                        if (!ck || !cv) {
+                            continue;
                         }
+                        if (lowCk === 'host' || lowCk === 'connection' || lowCk === 'content-length' || lowCk === 'transfer-encoding' || lowCk === 'accept-encoding' || lowCk === 'keep-alive') {
+                            continue;
+                        }
+                        if (lowCk === 'user-agent') {
+                            hasExplicitCustomUa = true;
+                        }
+                        setHeaderCaseInsensitive(outHeaders, ck, cv);
                     }
                 }
                 var explicitCookie = getHeaderCaseInsensitive(outHeaders, 'Cookie');
@@ -1054,6 +1064,16 @@ function stopActiveRecordingSession() {
     activeRecordingSession = null;
     sess.active = false;
     sess.stoppedAt = Date.now();
+    if (sess.upRes) {
+        try {
+            if (typeof sess.upRes.destroy === 'function') {
+                sess.upRes.destroy();
+            } else if (typeof sess.upRes.resume === 'function') {
+                sess.upRes.resume();
+            }
+        } catch (eRecRes) {}
+        sess.upRes = null;
+    }
     if (sess.upReq) {
         try {
             sess.upReq.abort();
@@ -1200,7 +1220,17 @@ function validateAndNormalizeSubtitleUpload(fileName, rawText, label) {
     };
 }
 
+function escapeHtmlText(rawStr) {
+    return String(rawStr || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
 function buildRemoteSetupHtml(endpointUrl) {
+    var safeEndpointText = escapeHtmlText(endpointUrl);
     return [
         '<!DOCTYPE html><html><head><meta charset="utf-8">',
         '<meta name="viewport" content="width=device-width,initial-scale=1">',
@@ -1227,7 +1257,7 @@ function buildRemoteSetupHtml(endpointUrl) {
         '</style></head><body>',
         '<div class="card">',
         '<h2><span>VortixTV v2.2.4 LAN Companion</span><span style="font-size:12px;background:#1e3a8a;color:#93c5fd;padding:3px 8px;border-radius:99px;">PIN Guarded</span></h2>',
-        '<p style="font-size:13px;color:#cbd5e1;margin-top:0;">Enter the 4-digit pairing PIN shown on your Samsung TV screen (' + String(endpointUrl || '') + ').</p>',
+        '<p style="font-size:13px;color:#cbd5e1;margin-top:0;">Enter the 4-digit pairing PIN shown on your Samsung TV screen (' + safeEndpointText + ').</p>',
         '<label>🔑 4-Digit TV Pairing PIN (Required)</label>',
         '<input id="pin" class="pin-input" maxlength="4" placeholder="0000" inputmode="numeric">',
         '<label>Profile Name</label><input id="name" placeholder="Living Room TV" value="Living Room 4K">',
@@ -3330,8 +3360,8 @@ function startProxyServer(port) {
             return;
         }
         var isLoopback = isLoopbackClient(req);
-        var loopbackOnlyPaths = ['/backup', '/catalog-cache', '/favorites-export', '/lan-info', '/stream', '/dash-proxy', '/stream-diag', '/vod-resolve', '/record', '/xtream', '/m3u', '/xmltv', '/trailer-search', '/trailer-embed', '/reset_session'];
-        if (!isLoopback && loopbackOnlyPaths.indexOf(parsedUrl.pathname) !== -1) {
+        var lanAllowedPaths = ['/setup', '/remote-setup', '/lan-download', '/health', '/ping'];
+        if (!isLoopback && lanAllowedPaths.indexOf(parsedUrl.pathname) === -1) {
             res.writeHead(403, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({ error: 'Forbidden: Route restricted to local loopback (127.0.0.1 / ::1)' }));
             return;
@@ -3349,10 +3379,15 @@ function startProxyServer(port) {
                 var bodyParts = [];
                 var backupBytes = 0;
                 var backupTooLarge = false;
+                var backupErrored = false;
                 req.on('error', function() {
+                    backupErrored = true;
                     bodyParts = [];
                 });
                 req.on('data', function(c) {
+                    if (backupErrored || backupTooLarge) {
+                        return;
+                    }
                     var bChunk = Buffer.isBuffer(c) ? c : allocBufferUtf8(c);
                     backupBytes += bChunk.length;
                     if (backupBytes > 5242880) {
@@ -3363,6 +3398,9 @@ function startProxyServer(port) {
                     bodyParts.push(bChunk);
                 });
                 req.on('end', function() {
+                    if (backupErrored) {
+                        return;
+                    }
                     if (backupTooLarge) {
                         res.writeHead(413, { 'Content-Type': 'application/json' });
                         res.end(JSON.stringify({ error: 'Backup payload too large' }));
@@ -3402,10 +3440,15 @@ function startProxyServer(port) {
                 var favParts = [];
                 var favBytes = 0;
                 var favTooLarge = false;
+                var favErrored = false;
                 req.on('error', function() {
+                    favErrored = true;
                     favParts = [];
                 });
                 req.on('data', function(c) {
+                    if (favErrored || favTooLarge) {
+                        return;
+                    }
                     var fChunk = Buffer.isBuffer(c) ? c : allocBufferUtf8(c);
                     favBytes += fChunk.length;
                     if (favBytes > 5242880) {
@@ -3416,6 +3459,9 @@ function startProxyServer(port) {
                     favParts.push(fChunk);
                 });
                 req.on('end', function() {
+                    if (favErrored) {
+                        return;
+                    }
                     if (favTooLarge) {
                         res.writeHead(413, { 'Content-Type': 'application/json' });
                         res.end(JSON.stringify({ error: 'Favorites export payload too large' }));
@@ -3435,10 +3481,8 @@ function startProxyServer(port) {
                         memoryFavoritesCount = Number(favBody.count) || Math.max(0, m3uStr.split('#EXTINF:').length - 1);
                         memoryFavoritesUpdatedAt = Date.now();
                         try {
-                            fs.writeFileSync(FAVORITES_M3U_PATH, m3uStr, 'utf8');
-                        } catch (eFavWr) {
                             fs.writeFile(FAVORITES_M3U_PATH, m3uStr, 'utf8', function() {});
-                        }
+                        } catch (eFavWr) {}
                         res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
                         res.end(JSON.stringify({
                             ok: true,
@@ -3495,10 +3539,15 @@ function startProxyServer(port) {
                 var catParts = [];
                 var totalBytes = 0;
                 var tooLarge = false;
+                var catErrored = false;
                 req.on('error', function() {
+                    catErrored = true;
                     catParts = [];
                 });
                 req.on('data', function(c) {
+                    if (catErrored || tooLarge) {
+                        return;
+                    }
                     var buf = Buffer.isBuffer(c) ? c : allocBufferUtf8(c);
                     totalBytes += buf.length;
                     if (totalBytes > 26214400) {
@@ -3509,6 +3558,9 @@ function startProxyServer(port) {
                     catParts.push(buf);
                 });
                 req.on('end', function() {
+                    if (catErrored) {
+                        return;
+                    }
                     if (tooLarge) {
                         res.writeHead(200, { 'Content-Type': 'application/json' });
                         res.end(JSON.stringify({ status: 'skipped_large_catalog', bytes: totalBytes }));
@@ -3662,54 +3714,62 @@ function startProxyServer(port) {
             }
             var dlType = String((parsedUrl.query && parsedUrl.query.type) || '').toLowerCase();
             if (dlType === 'favorites') {
-                var favText = memoryFavoritesM3u;
-                if (!favText) {
-                    try {
-                        if (fs.existsSync(FAVORITES_M3U_PATH)) {
-                            favText = fs.readFileSync(FAVORITES_M3U_PATH, 'utf8') || '';
-                            memoryFavoritesM3u = favText;
+                var sendFavoritesDownload = function(favTextVal) {
+                    if (!favTextVal) {
+                        res.writeHead(404, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                        res.end(JSON.stringify({ ok: false, error: 'No Favorites exported from TV yet. Open Favorites on TV to export.' }));
+                        return;
+                    }
+                    var favBuf = allocBufferUtf8(favTextVal);
+                    res.writeHead(200, {
+                        'Content-Type': 'audio/x-mpegurl; charset=utf-8',
+                        'Content-Disposition': 'attachment; filename="vortixtv-favorites.m3u"',
+                        'Content-Length': String(favBuf.length),
+                        'Cache-Control': 'no-store'
+                    });
+                    res.end(favBuf);
+                };
+                if (memoryFavoritesM3u) {
+                    sendFavoritesDownload(memoryFavoritesM3u);
+                } else {
+                    fs.readFile(FAVORITES_M3U_PATH, 'utf8', function(favRdErr, diskFav) {
+                        var resolvedFav = (!favRdErr && diskFav) ? diskFav : '';
+                        if (resolvedFav) {
+                            memoryFavoritesM3u = resolvedFav;
                         }
-                    } catch (eFavRd) {}
+                        sendFavoritesDownload(resolvedFav);
+                    });
                 }
-                if (!favText) {
-                    res.writeHead(404, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-                    res.end(JSON.stringify({ ok: false, error: 'No Favorites exported from TV yet. Open Favorites on TV to export.' }));
-                    return;
-                }
-                var favBuf = allocBufferUtf8(favText);
-                res.writeHead(200, {
-                    'Content-Type': 'audio/x-mpegurl; charset=utf-8',
-                    'Content-Disposition': 'attachment; filename="vortixtv-favorites.m3u"',
-                    'Content-Length': String(favBuf.length),
-                    'Cache-Control': 'no-store'
-                });
-                res.end(favBuf);
                 return;
             }
             if (dlType === 'backup') {
-                var bkText = memoryBackupJson;
-                if (!bkText || bkText === '{}') {
-                    try {
-                        if (fs.existsSync(BACKUP_FILE_PATH)) {
-                            bkText = fs.readFileSync(BACKUP_FILE_PATH, 'utf8') || '';
-                            memoryBackupJson = bkText;
+                var sendBackupDownload = function(bkTextVal) {
+                    if (!bkTextVal || bkTextVal === '{}') {
+                        res.writeHead(404, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                        res.end(JSON.stringify({ ok: false, error: 'No TV configuration backup stored yet.' }));
+                        return;
+                    }
+                    var bkDate = new Date().toISOString().slice(0, 10);
+                    var bkBuf = allocBufferUtf8(bkTextVal);
+                    res.writeHead(200, {
+                        'Content-Type': 'application/json; charset=utf-8',
+                        'Content-Disposition': 'attachment; filename="vortixtv-backup-' + bkDate + '.json"',
+                        'Content-Length': String(bkBuf.length),
+                        'Cache-Control': 'no-store'
+                    });
+                    res.end(bkBuf);
+                };
+                if (memoryBackupJson && memoryBackupJson !== '{}') {
+                    sendBackupDownload(memoryBackupJson);
+                } else {
+                    fs.readFile(BACKUP_FILE_PATH, 'utf8', function(bkRdErr, diskBk) {
+                        var resolvedBk = (!bkRdErr && diskBk) ? diskBk : '';
+                        if (resolvedBk) {
+                            memoryBackupJson = resolvedBk;
                         }
-                    } catch (eBkRd) {}
+                        sendBackupDownload(resolvedBk);
+                    });
                 }
-                if (!bkText || bkText === '{}') {
-                    res.writeHead(404, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-                    res.end(JSON.stringify({ ok: false, error: 'No TV configuration backup stored yet.' }));
-                    return;
-                }
-                var bkDate = new Date().toISOString().slice(0, 10);
-                var bkBuf = allocBufferUtf8(bkText);
-                res.writeHead(200, {
-                    'Content-Type': 'application/json; charset=utf-8',
-                    'Content-Disposition': 'attachment; filename="vortixtv-backup-' + bkDate + '.json"',
-                    'Content-Length': String(bkBuf.length),
-                    'Cache-Control': 'no-store'
-                });
-                res.end(bkBuf);
                 return;
             }
             if (dlType === 'dvr') {
@@ -3743,15 +3803,48 @@ function startProxyServer(port) {
 
         if (parsedUrl.pathname === '/remote-setup') {
             if (req.method === 'POST') {
+                var rsClientIp = (req.socket && req.socket.remoteAddress) || 'unknown';
                 var hdrPin = String(req.headers['x-vortix-pin'] || '').trim();
-                var maxRsBytes = (hdrPin && hdrPin === currentPairingPin) ? 26214400 : 5242880;
+                var hdrPinVerified = false;
+                if (hdrPin) {
+                    var hdrPinRes = verifyLanPairingPin(rsClientIp, hdrPin);
+                    if (!hdrPinRes.valid) {
+                        res.writeHead(hdrPinRes.locked ? 429 : 403, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                        res.end(JSON.stringify({
+                            ok: false,
+                            error: hdrPinRes.error,
+                            locked: hdrPinRes.locked,
+                            rotated: hdrPinRes.rotated,
+                            retryAfterSec: hdrPinRes.retryAfterSec
+                        }));
+                        return;
+                    }
+                    hdrPinVerified = true;
+                } else if (isLanIpLocked(rsClientIp)) {
+                    var lockedCheck = verifyLanPairingPin(rsClientIp, '');
+                    res.writeHead(429, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                    res.end(JSON.stringify({
+                        ok: false,
+                        error: lockedCheck.error,
+                        locked: true,
+                        rotated: false,
+                        retryAfterSec: lockedCheck.retryAfterSec
+                    }));
+                    return;
+                }
+                var maxRsBytes = hdrPinVerified ? 26214400 : 5242880;
                 var rsParts = [];
                 var rsBytes = 0;
                 var rsTooLarge = false;
+                var rsErrored = false;
                 req.on('error', function() {
+                    rsErrored = true;
                     rsParts = [];
                 });
                 req.on('data', function(chunk) {
+                    if (rsErrored || rsTooLarge) {
+                        return;
+                    }
                     var rChunk = Buffer.isBuffer(chunk) ? chunk : allocBufferUtf8(chunk);
                     rsBytes += rChunk.length;
                     if (rsBytes > maxRsBytes) {
@@ -3762,6 +3855,9 @@ function startProxyServer(port) {
                     rsParts.push(rChunk);
                 });
                 req.on('end', function() {
+                    if (rsErrored) {
+                        return;
+                    }
                     if (rsTooLarge) {
                         res.writeHead(413, { 'Content-Type': 'application/json' });
                         res.end(JSON.stringify({ error: 'Payload too large' }));
@@ -3771,18 +3867,19 @@ function startProxyServer(port) {
                         var bodyText = Buffer.concat(rsParts).toString('utf8');
                         rsParts = [];
                         var parsedCfg = JSON.parse(bodyText || '{}');
-                        var clientIp = (req.socket && req.socket.remoteAddress) || 'unknown';
-                        var pinRes = verifyLanPairingPin(clientIp, parsedCfg.pin || hdrPin);
-                        if (!pinRes.valid) {
-                            res.writeHead(pinRes.locked ? 429 : 403, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-                            res.end(JSON.stringify({
-                                ok: false,
-                                error: pinRes.error,
-                                locked: pinRes.locked,
-                                rotated: pinRes.rotated,
-                                retryAfterSec: pinRes.retryAfterSec
-                            }));
-                            return;
+                        if (!hdrPinVerified) {
+                            var pinRes = verifyLanPairingPin(rsClientIp, parsedCfg.pin || '');
+                            if (!pinRes.valid) {
+                                res.writeHead(pinRes.locked ? 429 : 403, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                                res.end(JSON.stringify({
+                                    ok: false,
+                                    error: pinRes.error,
+                                    locked: pinRes.locked,
+                                    rotated: pinRes.rotated,
+                                    retryAfterSec: pinRes.retryAfterSec
+                                }));
+                                return;
+                            }
                         }
                         if (parsedCfg.action === 'export_backup') {
                             var bkSummary = validateBackupPayload(memoryBackupJson || '{}');
@@ -3835,14 +3932,15 @@ function startProxyServer(port) {
                             if (activeRecordingSession && activeRecordingSession.active && activeRecordingSession.fileName === delLanFile) {
                                 stopActiveRecordingSession();
                             }
-                            try {
-                                fs.unlinkSync(path.join(DVR_DIR, delLanFile));
+                            fs.unlink(path.join(DVR_DIR, delLanFile), function(eLanDel) {
+                                if (eLanDel) {
+                                    res.writeHead(404, { 'Content-Type': 'application/json' });
+                                    res.end(JSON.stringify({ ok: false, error: 'DVR clip not found' }));
+                                    return;
+                                }
                                 res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
                                 res.end(JSON.stringify({ ok: true, deleted: delLanFile }));
-                            } catch (eLanDel) {
-                                res.writeHead(404, { 'Content-Type': 'application/json' });
-                                res.end(JSON.stringify({ ok: false, error: 'DVR clip not found' }));
-                            }
+                            });
                             return;
                         }
                         if (parsedCfg.action === 'upload_subtitle') {
@@ -3881,20 +3979,17 @@ function startProxyServer(port) {
                         if (parsedCfg.action === 'clear_subtitle') {
                             pendingRemoteSubtitle = { cleared: true, ts: Date.now() };
                             memoryExternalSubtitle = null;
-                            try {
-                                if (fs.existsSync(SUBTITLE_FILE_PATH)) {
-                                    fs.unlinkSync(SUBTITLE_FILE_PATH);
-                                }
-                            } catch (eSubDel) {}
+                            fs.unlink(SUBTITLE_FILE_PATH, function() {});
                             res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
                             res.end(JSON.stringify({ ok: true, cleared: true, ts: pendingRemoteSubtitle.ts }));
                             return;
                         }
                         if (parsedCfg.action === 'upload_m3u') {
                             var rawM3u = String(parsedCfg.rawText || '');
-                            if (!rawM3u || (rawM3u.indexOf('#EXTM3U') === -1 && rawM3u.indexOf('#EXTINF') === -1)) {
+                            var hasValidM3uContent = Boolean(rawM3u && (/#ext(?:m3u|inf)/i.test(rawM3u) || /^\s*https?:\/\//im.test(rawM3u)));
+                            if (!hasValidM3uContent) {
                                 res.writeHead(400, { 'Content-Type': 'application/json' });
-                                res.end(JSON.stringify({ ok: false, error: 'Invalid M3U file content (missing #EXTM3U / #EXTINF)' }));
+                                res.end(JSON.stringify({ ok: false, error: 'Invalid M3U file content (missing #EXTM3U / #EXTINF or stream URLs)' }));
                                 return;
                             }
                             var m3uBaseName = path.basename(String(parsedCfg.fileName || 'uploaded_playlist.m3u').trim()).replace(/[^a-zA-Z0-9._-]/g, '_') || 'uploaded_playlist.m3u';
@@ -3922,10 +4017,25 @@ function startProxyServer(port) {
                             }));
                             return;
                         }
+                        var safeProfileType = (parsedCfg.type === 'xtream' || parsedCfg.type === 'm3u') ? parsedCfg.type : 'stalker';
+                        var sanitizedRemoteProfile = {
+                            type: safeProfileType,
+                            name: String(parsedCfg.name || '').slice(0, 64),
+                            portal: String(parsedCfg.portal || '').slice(0, 1024),
+                            mac: String(parsedCfg.mac || '').slice(0, 64),
+                            xtreamUrl: String(parsedCfg.xtreamUrl || '').slice(0, 1024),
+                            xtreamUser: String(parsedCfg.xtreamUser || '').slice(0, 256),
+                            xtreamPass: String(parsedCfg.xtreamPass || '').slice(0, 256),
+                            m3uUrl: String(parsedCfg.m3uUrl || '').slice(0, 2048),
+                            epgUrl: String(parsedCfg.epgUrl || '').slice(0, 2048),
+                            epgOffsetHours: Number(parsedCfg.epgOffsetHours) || 0,
+                            userAgent: sanitizeHeaderValue(parsedCfg.userAgent || ''),
+                            httpReferer: sanitizeHeaderValue(parsedCfg.httpReferer || '')
+                        };
                         pendingRemoteM3uContent = '';
                         pendingRemoteSetup = {
                             ts: Date.now(),
-                            profile: parsedCfg
+                            profile: sanitizedRemoteProfile
                         };
                         res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
                         res.end(JSON.stringify({ ok: true, ts: pendingRemoteSetup.ts }));
@@ -3983,18 +4093,20 @@ function startProxyServer(port) {
                 res.end(JSON.stringify({ ok: false, error: 'Restricted to TV loopback' }));
                 return;
             }
-            if (!memoryExternalSubtitle) {
-                try {
-                    if (fs.existsSync(SUBTITLE_FILE_PATH)) {
-                        var rawSubJson = fs.readFileSync(SUBTITLE_FILE_PATH, 'utf8');
-                        if (rawSubJson) {
-                            memoryExternalSubtitle = JSON.parse(rawSubJson);
-                        }
-                    }
-                } catch (eSubLoad) {}
+            if (memoryExternalSubtitle) {
+                res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                res.end(JSON.stringify({ ok: true, subtitle: memoryExternalSubtitle }));
+                return;
             }
-            res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-            res.end(JSON.stringify({ ok: Boolean(memoryExternalSubtitle), subtitle: memoryExternalSubtitle || null }));
+            fs.readFile(SUBTITLE_FILE_PATH, 'utf8', function(subRdErr, rawSubJson) {
+                if (!subRdErr && rawSubJson) {
+                    try {
+                        memoryExternalSubtitle = JSON.parse(rawSubJson);
+                    } catch (eSubLoad) {}
+                }
+                res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                res.end(JSON.stringify({ ok: Boolean(memoryExternalSubtitle), subtitle: memoryExternalSubtitle || null }));
+            });
             return;
         }
 
@@ -4383,6 +4495,7 @@ function startProxyServer(port) {
             }
             var allIds = [embedVid].concat(altList).slice(0, 5);
             var originHost = 'http://' + (req.headers.host || ('127.0.0.1:' + activeListenPort));
+            var safeOriginHostJs = JSON.stringify(originHost).replace(/</g, '\\u003c').replace(/>/g, '\\u003e');
             var safeTitleHtml = embedTitle.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
             var embedHtml = '<!DOCTYPE html><html><head><meta charset="utf-8"><title>' + safeTitleHtml + '</title>' +
                 '<style>html,body,#player-wrap,#yt-frame{margin:0;padding:0;width:100%;height:100%;background:transparent !important;background-color:transparent !important;overflow:visible;font-family:sans-serif;color:#e2e8f0;}' +
@@ -4401,7 +4514,7 @@ function startProxyServer(port) {
                 '  idx++;' +
                 '  if(idx<ids.length){' +
                 '    if(ytPlayer&&typeof ytPlayer.loadVideoById==="function"){ytPlayer.loadVideoById(ids[idx]);}' +
-                '    else{var f=document.getElementById("yt-frame");if(f){f.src="https://www.youtube.com/embed/"+encodeURIComponent(ids[idx])+"?autoplay=1&rel=0&modestbranding=1&playsinline=1&enablejsapi=1&origin="+encodeURIComponent(' + JSON.stringify(originHost) + ');}}' +
+                '    else{var f=document.getElementById("yt-frame");if(f){f.src="https://www.youtube.com/embed/"+encodeURIComponent(ids[idx])+"?autoplay=1&rel=0&modestbranding=1&playsinline=1&enablejsapi=1&origin="+encodeURIComponent(' + safeOriginHostJs + ');}}' +
                 '    return;' +
                 '  }' +
                 '  var m=document.getElementById("fallback-msg");var d=document.getElementById("fallback-detail");' +
@@ -5507,9 +5620,14 @@ function startDvrRecordingSession(opts, cb) {
         var fStream = null;
         try {
             fStream = fs.createWriteStream(recFilePath);
-            fStream.on('error', function() {});
         } catch (eFs) {
             fStream = null;
+        }
+        if (!fStream) {
+            if (cb) {
+                cb(new Error('Failed to open DVR output file for writing'), null);
+            }
+            return;
         }
         var newRecSess = {
             active: true,
@@ -5523,7 +5641,8 @@ function startDvrRecordingSession(opts, cb) {
             stoppedAt: 0,
             bytes: 0,
             fileStream: fStream,
-            upReq: null
+            upReq: null,
+            upRes: null
         };
         activeRecordingSession = newRecSess;
         var markSchedJobFinished = function(finalStatus, errText) {
@@ -5542,6 +5661,12 @@ function startDvrRecordingSession(opts, cb) {
                 }
             }
         };
+        fStream.on('error', function(eFsRuntime) {
+            if (activeRecordingSession === newRecSess) {
+                stopActiveRecordingSession();
+                markSchedJobFinished('failed', eFsRuntime ? eFsRuntime.message : 'Disk write error');
+            }
+        });
         var startRecordingUpstream = function(targetUrlStr, redirectsLeft, prevalidatedTarget) {
             if (!activeRecordingSession || activeRecordingSession !== newRecSess || redirectsLeft <= 0) {
                 return;
@@ -5597,6 +5722,7 @@ function startDvrRecordingSession(opts, cb) {
                         }
                         return;
                     }
+                    newRecSess.upRes = recRes;
                     recRes.on('data', function(chunk) {
                         if (!activeRecordingSession || activeRecordingSession !== newRecSess) {
                             return;
@@ -5605,7 +5731,17 @@ function startDvrRecordingSession(opts, cb) {
                         newRecSess.bytes += bChunk.length;
                         if (newRecSess.fileStream) {
                             try {
-                                newRecSess.fileStream.write(bChunk);
+                                var canContinueWriting = newRecSess.fileStream.write(bChunk);
+                                if (!canContinueWriting && typeof recRes.pause === 'function') {
+                                    recRes.pause();
+                                    newRecSess.fileStream.once('drain', function() {
+                                        if (activeRecordingSession === newRecSess && newRecSess.upRes === recRes && typeof recRes.resume === 'function') {
+                                            try {
+                                                recRes.resume();
+                                            } catch (eResDvr) {}
+                                        }
+                                    });
+                                }
                             } catch (eWr) {}
                         }
                         var hitSizeCap = newRecSess.bytes >= 262144000;
