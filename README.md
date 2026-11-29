@@ -32,58 +32,6 @@
 
 ---
 
-## 🚀 What's New in v2.2.0
-
-### 1. Shaka Player 5.3.5 + W3C EME Dual-Backend Playback Engine
-* **Dual-Surface Video Architecture**:
-  * **`#shaka-video` Surface (`<video>`)**: Dedicated, hardware-accelerated W3C HTML5 media plane for MPEG-DASH manifests (`.mpd`), adaptive HLS (`.m3u8`), ClearKey, and PlayReady encrypted streams.
-  * **`#av-player` Surface (`<object>`)**: Native Samsung AVPlay (`webapis.avplay`) hardware pipeline preserved for raw TS (`.ts`), direct MP4/MKV VOD, and Stalker/Xtream legacy transport streams.
-* **Two-Phase CDM Lifecycle Management**:
-  * Enforces an asynchronous `player.unload()` (2s timeout) followed by `player.destroy()` (5s timeout) before releasing media element sources.
-  * Completely eliminates Tizen 4.0/5.0 hardware MediaKeySession memory leaks and CDM freezes during rapid channel zapping.
- 
-### 2. Multi-DRM: ClearKey & Microsoft PlayReady Support
-* **CENC ClearKey (`org.w3.clearkey`)**:
-  * Direct hex `KID:KEY` pairs (with or without UUID hyphens).
-  * Multi-key JSON dictionaries (e.g. `{"kid1":"key1","kid2":"key2"}`).
-  * Unquoted Kodi dictionaries (e.g. `{kid1:key1,kid2:key2}`).
-  * W3C JSON Web Key (JWK) sets (`{"keys":[{"kty":"oct","kid":"...","k":"..."}]}`) parsed and converted to native hex key maps.
-* **Microsoft PlayReady (`com.microsoft.playready`)**:
-  * Seamless playback on Samsung Tizen TVs and Windows Microsoft Edge.
-  * Multi-key PlayReady entitlement support with custom headers (`X-AxDRM-Message`, `SOAPAction`, `Authorization: Bearer <token>`).
-  * Non-persistent temporary session compatibility, eliminating `6008 LICENSE_RESPONSE_REJECTED` errors.
-  * Automatic fallback to native `webapis.avplay.setDrm('PLAYREADY', ...)` on older firmware lacking PlayReady EME.
-
-### 3. Adaptive Bitrate (ABR) Optimization & Decoder Crash Protection
-* **720p DRM ABR Safety Ceiling**:
-  * Default Auto ABR on DRM streams is safely capped to `720p` (`avc1.64001f` High@L3.1) to prevent hardware decoder crashes on high-profile `1080p` (`avc1.640033` High@L5.1) segments.
-* **Interactive Video Quality Selector**:
-  * Switch between `Auto (Adaptive Bitrate)`, `1080p`, `720p`, `480p`, `360p`, or `288p` directly from the on-screen Track Settings modal.
-* **Automated Decode Error Recovery**:
-  * Intercepts HTMLVideoElement error code `3` / Shaka `3014-3016` errors, dynamically steps down the ABR ceiling (`computeSafeAbrCeiling`), and seamlessly resumes playback at the exact elapsed position.
-
-### 4. Advanced M3U & KODIPROP Parsing
-* **Full Kodi Directive Support**:
-  * `#KODIPROP:inputstream.adaptive.license_type=...`
-  * `#KODIPROP:inputstream.adaptive.license_key=...`
-  * `#KODIPROP:inputstream.adaptive.stream_headers=...`
-  * `#KODIPROP:inputstream.adaptive.license_data=...`
-  * `#KODIPROP:inputstream.adaptive.manifest_type=...`
-* **Pipe Header Syntax**:
-  * Supports pipe delimiters (`|` and URL-encoded `%7C`), extracting inline custom headers (`User-Agent`, `Referer`, `Cookie`) and DRM configurations while preserving CDN tokens.
-* **Edge-Auth Token Forwarding**:
-  * Automatically detects and promotes authentication cookies (`__hdnea__`, `hdnea`, `hdntl`, `hdnts`) to relative manifest and segment URIs.
-
-### 5. Hardened Local Background Proxy (`service/proxy.js`)
-* **New `/dash-proxy` Route**:
-  * Proxies segment and license server requests requiring custom headers or CORS workarounds (`GET`, `POST`, `HEAD`, `OPTIONS`).
-* **SSRF & DNS Rebinding Protection**:
-  * Integrates `validateSafeUpstreamUrl` and `isBlockedUpstreamIp` to block requests targeting loopback, private ranges, or cloud metadata endpoints (`169.254.169.254`).
-* **Loopback Client Verification**:
-  * Authenticates internal `.wgt` requests via `x-vortixtv-client: 1`, allowing seamless communication from `file://` origins while rejecting unauthorized external web access.   
-
----
-
 ## ✨ Key Features
 
 ### 1. Multi-Protocol IPTV & Multi-Profile Management
