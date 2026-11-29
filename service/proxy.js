@@ -1204,7 +1204,7 @@ function buildRemoteSetupHtml(endpointUrl) {
     return [
         '<!DOCTYPE html><html><head><meta charset="utf-8">',
         '<meta name="viewport" content="width=device-width,initial-scale=1">',
-        '<title>VortixTV v2.2.0 Companion Setup & Backup</title>',
+        '<title>VortixTV v2.2.4 Companion Setup & Backup</title>',
         '<style>',
         'body{font-family:system-ui,-apple-system,sans-serif;background:#070b14;color:#f8fafc;margin:0;padding:18px;}',
         '.card{max-width:540px;margin:0 auto 16px auto;background:#111827;border:1px solid #1f2937;border-radius:14px;padding:20px;box-shadow:0 12px 30px rgba(0,0,0,0.55);}',
@@ -1226,7 +1226,7 @@ function buildRemoteSetupHtml(endpointUrl) {
         '.dvr-meta{font-size:12px;color:#cbd5e1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;}',
         '</style></head><body>',
         '<div class="card">',
-        '<h2><span>VortixTV v2.2.0 LAN Companion</span><span style="font-size:12px;background:#1e3a8a;color:#93c5fd;padding:3px 8px;border-radius:99px;">PIN Guarded</span></h2>',
+        '<h2><span>VortixTV v2.2.4 LAN Companion</span><span style="font-size:12px;background:#1e3a8a;color:#93c5fd;padding:3px 8px;border-radius:99px;">PIN Guarded</span></h2>',
         '<p style="font-size:13px;color:#cbd5e1;margin-top:0;">Enter the 4-digit pairing PIN shown on your Samsung TV screen (' + String(endpointUrl || '') + ').</p>',
         '<label>🔑 4-Digit TV Pairing PIN (Required)</label>',
         '<input id="pin" class="pin-input" maxlength="4" placeholder="0000" inputmode="numeric">',
@@ -1611,8 +1611,8 @@ if (https.globalAgent) {
 
 // Persistent Keep-Alive agents with high socket concurrency and SSRF-safe DNS lookup
 var safeLookup = createSafeDnsLookup();
-var httpAgent = new http.Agent({ keepAlive: true, keepAliveMsecs: 3000, maxSockets: 64, maxFreeSockets: 8, lookup: safeLookup });
-var httpsAgent = new https.Agent({ keepAlive: true, keepAliveMsecs: 3000, maxSockets: 64, maxFreeSockets: 8, rejectUnauthorized: false, lookup: safeLookup });
+var httpAgent = new http.Agent({ keepAlive: true, keepAliveMsecs: 15000, maxSockets: 64, maxFreeSockets: 16, lookup: safeLookup });
+var httpsAgent = new https.Agent({ keepAlive: true, keepAliveMsecs: 15000, maxSockets: 64, maxFreeSockets: 16, rejectUnauthorized: false, lookup: safeLookup });
 
 var activeCatalogAbortFns = [];
 var trailerSearchCache = {};
@@ -1662,8 +1662,8 @@ function resetAllProxySessions() {
             httpsAgent.destroy();
         }
     } catch (eAg) {}
-    httpAgent = new http.Agent({ keepAlive: true, keepAliveMsecs: 3000, maxSockets: 64, maxFreeSockets: 8, lookup: safeLookup });
-    httpsAgent = new https.Agent({ keepAlive: true, keepAliveMsecs: 3000, maxSockets: 64, maxFreeSockets: 8, rejectUnauthorized: false, lookup: safeLookup });
+    httpAgent = new http.Agent({ keepAlive: true, keepAliveMsecs: 15000, maxSockets: 64, maxFreeSockets: 16, lookup: safeLookup });
+    httpsAgent = new https.Agent({ keepAlive: true, keepAliveMsecs: 15000, maxSockets: 64, maxFreeSockets: 16, rejectUnauthorized: false, lookup: safeLookup });
 }
 
 function allocBufferUtf8(str) {
@@ -2023,14 +2023,53 @@ function buildXmltvLookupTokensProxy(rawStr, isChannelId) {
     return out;
 }
 
+var XMLTV_DATE_COMPACT_RE_PROXY = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})?(?:\s*(?:(?:UTC|GMT)\s*([+-]\d{2}:?\d{2}|[+-]\d{2})|(Z|UTC|GMT|[+-]\d{2}:?\d{2}|[+-]\d{2})))?/i;
+var XMLTV_DATE_ISO_RE_PROXY = /^(\d{4})-(\d{2})-(\d{2})[T\s](\d{2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?(?:\s*(?:(?:UTC|GMT)\s*([+-]\d{2}:?\d{2}|[+-]\d{2})|(Z|UTC|GMT|[+-]\d{2}:?\d{2}|[+-]\d{2})))?/i;
+var XML_ATTR_RE_CACHE_PROXY = {
+    id: /\bid\s*=\s*(?:"([^"]*)"|'([^']*)')/i,
+    channel: /\bchannel\s*=\s*(?:"([^"]*)"|'([^']*)')/i,
+    start: /\bstart\s*=\s*(?:"([^"]*)"|'([^']*)')/i,
+    stop: /\bstop\s*=\s*(?:"([^"]*)"|'([^']*)')/i
+};
+
+function isAsciiDigitsRangeProxy(str, start, end) {
+    for (var i = start; i < end; i++) {
+        var code = str.charCodeAt(i);
+        if (code < 48 || code > 57) {
+            return false;
+        }
+    }
+    return true;
+}
+
 function parseXmltvDateSecProxy(raw) {
     var s = String(raw || '').trim();
     if (!s) {
         return 0;
     }
-    var m = s.match(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})?(?:\s*(?:(?:UTC|GMT)\s*([+-]\d{2}:?\d{2}|[+-]\d{2})|(Z|UTC|GMT|[+-]\d{2}:?\d{2}|[+-]\d{2})))?/i);
+    var len = s.length;
+    if ((len === 14 || (len === 20 && s.charCodeAt(14) === 32 && (s.charCodeAt(15) === 43 || s.charCodeAt(15) === 45))) && isAsciiDigitsRangeProxy(s, 0, 14)) {
+        if (len === 14 || isAsciiDigitsRangeProxy(s, 16, 20)) {
+            var fastUtcMs = Date.UTC(
+                parseInt(s.slice(0, 4), 10),
+                parseInt(s.slice(4, 6), 10) - 1,
+                parseInt(s.slice(6, 8), 10),
+                parseInt(s.slice(8, 10), 10),
+                parseInt(s.slice(10, 12), 10),
+                parseInt(s.slice(12, 14), 10)
+            );
+            if (len === 20) {
+                var fastSign = s.charCodeAt(15) === 45 ? -1 : 1;
+                var fastTzH = parseInt(s.slice(16, 18), 10);
+                var fastTzM = parseInt(s.slice(18, 20), 10);
+                fastUtcMs -= fastSign * ((fastTzH * 60) + fastTzM) * 60000;
+            }
+            return Math.floor(fastUtcMs / 1000);
+        }
+    }
+    var m = s.match(XMLTV_DATE_COMPACT_RE_PROXY);
     if (!m) {
-        var iso = s.match(/^(\d{4})-(\d{2})-(\d{2})[T\s](\d{2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?(?:\s*(?:(?:UTC|GMT)\s*([+-]\d{2}:?\d{2}|[+-]\d{2})|(Z|UTC|GMT|[+-]\d{2}:?\d{2}|[+-]\d{2})))?/i);
+        var iso = s.match(XMLTV_DATE_ISO_RE_PROXY);
         if (!iso) {
             return 0;
         }
@@ -2055,7 +2094,11 @@ function parseXmltvDateSecProxy(raw) {
 }
 
 function extractXmlAttrProxy(attrStr, attrName) {
-    var re = new RegExp('\\b' + attrName + '\\s*=\\s*(?:"([^"]*)"|\'([^\']*)\')', 'i');
+    var re = XML_ATTR_RE_CACHE_PROXY[attrName];
+    if (!re) {
+        re = new RegExp('\\b' + attrName + '\\s*=\\s*(?:"([^"]*)"|\'([^\']*)\')', 'i');
+        XML_ATTR_RE_CACHE_PROXY[attrName] = re;
+    }
     var m = attrStr.match(re);
     return m ? decodeXmlEntitiesProxy(m[1] !== undefined ? m[1] : (m[2] || '')).trim() : '';
 }
@@ -2708,6 +2751,9 @@ function rewriteManifestTagUri(line, baseStreamUrl, fwdQuerySuffix) {
     var proxyBase = 'http://127.0.0.1:' + activeListenPort + '/stream?url=';
     var suffix = fwdQuerySuffix || '';
     return line.replace(/URI="([^"]+)"/gi, function(match, uriVal) {
+        if (/^(?:data|blob|skd):/i.test(String(uriVal || '').trim())) {
+            return match;
+        }
         var absUri = url.resolve(baseStreamUrl, uriVal);
         return 'URI="' + proxyBase + encodeURIComponent(absUri) + suffix + '"';
     });
@@ -3110,7 +3156,7 @@ function proxyVideoStream(streamUrl, clientReq, clientRes, redirectsLeft, origin
                             return;
                         }
                         var rawText = (decodedBuf || rawBuf).toString('utf8');
-                        if (rawText.indexOf('#EXTM3U') !== -1) {
+                        if (/#EXTM3U/i.test(rawText)) {
                             var rewritten = rewriteM3u8Manifest(rawText, streamUrl, fwdQuerySuffix);
                             var outBuf = allocBufferUtf8(rewritten);
                             if (!clientRes.headersSent) {
@@ -4740,6 +4786,8 @@ function startProxyServer(port) {
             var isTextRoute = (isM3uRoute || isXmltvRoute);
             var remoteUaOverride = sanitizeHeaderValue(req.headers['x-proxy-ua'] || (parsedUrl.query && parsedUrl.query.ua) || '');
             var remoteRefOverride = sanitizeHeaderValue(req.headers['x-proxy-referer'] || (parsedUrl.query && (parsedUrl.query.referer || parsedUrl.query.ref)) || '');
+            var remoteOriginOverride = sanitizeHeaderValue(req.headers['x-proxy-origin'] || (parsedUrl.query && (parsedUrl.query.origin || parsedUrl.query.orig)) || '');
+            var remoteCookieOverride = sanitizeHeaderValue(req.headers['x-proxy-cookie'] || (parsedUrl.query && parsedUrl.query.cookie) || '');
             var xmltvBrowserUa = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
 
             function startRemoteCatalogFetch(xmltvFilterTokens) {
@@ -4875,6 +4923,12 @@ function startProxyServer(port) {
                                 rHdrs.Referer = remoteRefOverride;
                             }
                         }
+                        if (remoteOriginOverride && isM3uRoute) {
+                            rHdrs.Origin = remoteOriginOverride;
+                        }
+                        if (remoteCookieOverride && isM3uRoute) {
+                            rHdrs.Cookie = remoteCookieOverride;
+                        }
                         var rReq = hClient.request({
                             hostname: safeTarget.resolvedIp || safeTarget.hostname,
                             port: safeTarget.port,
@@ -4900,6 +4954,19 @@ function startProxyServer(port) {
 
                             if (wantXmltvJson && upstreamStatus >= 200 && upstreamStatus < 300) {
                                 var contentEnc = String(rRes.headers['content-encoding'] || '').toLowerCase();
+                                var isLikelyCompressedXml = contentEnc.indexOf('gzip') !== -1 ||
+                                    contentEnc.indexOf('deflate') !== -1 ||
+                                    contentEnc.indexOf('br') !== -1 ||
+                                    /\.(?:gz|zip)(?:$|[?#])/i.test(targetUrlStr);
+                                var maxXmltvRawBytes = isLikelyCompressedXml ? (20 * 1024 * 1024) : (40 * 1024 * 1024);
+                                var maxXmltvDecompressedBytes = 80 * 1024 * 1024;
+                                var upstreamContentLen = Number(rRes.headers['content-length'] || 0);
+                                if (upstreamContentLen > maxXmltvRawBytes) {
+                                    rRes.resume();
+                                    try { rReq.abort(); } catch (eClAb) {}
+                                    sendRemoteError(413, 'XMLTV feed exceeds TV size limit (' + Math.round(upstreamContentLen / 1048576) + ' MB)');
+                                    return;
+                                }
                                 var streamParser = createStreamingXmltvParser(undefined, xmltvFilterTokens);
                                 var utf8Dec = new StringDecoder('utf8');
                                 var innerUtf8Dec = new StringDecoder('utf8');
@@ -4908,10 +4975,31 @@ function startProxyServer(port) {
                                 var detectLen = 0;
                                 var zipChunks = [];
                                 var zipBytes = 0;
+                                var rawXmlBytesRead = 0;
+                                var decompressedXmlBytesRead = 0;
                                 var decoderStream = null;
                                 var innerDecoderStream = null;
                                 var streamFailed = false;
-                                var maxZipBytes = 104857600;
+                                var maxZipBytes = 20 * 1024 * 1024;
+
+                                function abortOversizedXmltv(reasonMsg) {
+                                    if (streamFailed) {
+                                        return;
+                                    }
+                                    streamFailed = true;
+                                    try { rRes.pause(); } catch (ePau) {}
+                                    try { rReq.abort(); } catch (eAbSz) {}
+                                    try { if (decoderStream && typeof decoderStream.destroy === 'function') { decoderStream.destroy(); } } catch (eDs1) {}
+                                    try { if (innerDecoderStream && typeof innerDecoderStream.destroy === 'function') { innerDecoderStream.destroy(); } } catch (eDs2) {}
+                                    if (!remoteDone) {
+                                        var partialSz = streamParser.finalize();
+                                        if (partialSz && partialSz.programsByChannel && Object.keys(partialSz.programsByChannel).length > 0) {
+                                            sendCompactXmltvResult(partialSz);
+                                        } else {
+                                            sendRemoteError(413, reasonMsg || 'XMLTV feed exceeds TV size limit');
+                                        }
+                                    }
+                                }
 
                                 function finishStreamedXmltv() {
                                     if (remoteDone || streamFailed) {
@@ -4926,15 +5014,6 @@ function startProxyServer(port) {
                                         streamParser.feedChunk(tailB);
                                     }
                                     var finalized = streamParser.finalize();
-                                    if (Object.keys(finalized.programsByChannel).length === 0 && uaAttemptIdx === 0) {
-                                        if (Array.isArray(xmltvFilterTokens) && xmltvFilterTokens.length > 0) {
-                                            xmltvFilterTokens = null;
-                                            fetchRemoteWithRedirects(rawTargetUrl, 8, 1);
-                                            return;
-                                        }
-                                        fetchRemoteWithRedirects(rawTargetUrl, 8, 1);
-                                        return;
-                                    }
                                     sendCompactXmltvResult(finalized);
                                 }
 
@@ -4946,6 +5025,11 @@ function startProxyServer(port) {
                                             return;
                                         }
                                         var bDec = Buffer.isBuffer(decChunk) ? decChunk : allocBufferUtf8(decChunk);
+                                        decompressedXmlBytesRead += bDec.length;
+                                        if (decompressedXmlBytesRead > maxXmltvDecompressedBytes) {
+                                            abortOversizedXmltv('XMLTV decompressed size exceeds TV memory limit');
+                                            return;
+                                        }
                                         if (!innerChecked) {
                                             chunkBufs.push(bDec);
                                             var mergedFirst = chunkBufs.length === 1 ? chunkBufs[0] : Buffer.concat(chunkBufs);
@@ -4957,6 +5041,14 @@ function startProxyServer(port) {
                                             if (isGzipMagicBuffer(mergedFirst)) {
                                                 innerDecoderStream = zlib.createGunzip();
                                                 innerDecoderStream.on('data', function(d2) {
+                                                    if (remoteDone || streamFailed) {
+                                                        return;
+                                                    }
+                                                    decompressedXmlBytesRead += d2.length;
+                                                    if (decompressedXmlBytesRead > maxXmltvDecompressedBytes) {
+                                                        abortOversizedXmltv('XMLTV decompressed size exceeds TV memory limit');
+                                                        return;
+                                                    }
                                                     streamParser.feedChunk(innerUtf8Dec.write(d2));
                                                 });
                                                 innerDecoderStream.on('error', function() {
@@ -4976,14 +5068,24 @@ function startProxyServer(port) {
                                                 innerDecoderStream.on('end', function() {
                                                     finishStreamedXmltv();
                                                 });
-                                                innerDecoderStream.write(mergedFirst);
+                                                if (innerDecoderStream.write(mergedFirst) === false) {
+                                                    readableSrc.pause();
+                                                    innerDecoderStream.once('drain', function() {
+                                                        if (!remoteDone && !streamFailed) { readableSrc.resume(); }
+                                                    });
+                                                }
                                                 return;
                                             }
                                             streamParser.feedChunk(utf8Dec.write(mergedFirst));
                                             return;
                                         }
                                         if (innerDecoderStream) {
-                                            innerDecoderStream.write(bDec);
+                                            if (innerDecoderStream.write(bDec) === false) {
+                                                readableSrc.pause();
+                                                innerDecoderStream.once('drain', function() {
+                                                    if (!remoteDone && !streamFailed) { readableSrc.resume(); }
+                                                });
+                                            }
                                         } else {
                                             streamParser.feedChunk(utf8Dec.write(bDec));
                                         }
@@ -5019,16 +5121,34 @@ function startProxyServer(port) {
                                     mode = 'pipe';
                                     decoderStream = zlib.createGunzip();
                                     attachUtf8ToParser(decoderStream);
+                                    rRes.on('data', function(chkSz) {
+                                        rawXmlBytesRead += chkSz.length;
+                                        if (rawXmlBytesRead > maxXmltvRawBytes) {
+                                            abortOversizedXmltv('XMLTV compressed stream exceeds TV size limit');
+                                        }
+                                    });
                                     rRes.pipe(decoderStream);
                                 } else if (contentEnc.indexOf('deflate') !== -1) {
                                     mode = 'pipe';
                                     decoderStream = zlib.createInflate();
                                     attachUtf8ToParser(decoderStream);
+                                    rRes.on('data', function(chkSz) {
+                                        rawXmlBytesRead += chkSz.length;
+                                        if (rawXmlBytesRead > maxXmltvRawBytes) {
+                                            abortOversizedXmltv('XMLTV compressed stream exceeds TV size limit');
+                                        }
+                                    });
                                     rRes.pipe(decoderStream);
                                 } else if (contentEnc.indexOf('br') !== -1 && typeof zlib.createBrotliDecompress === 'function') {
                                     mode = 'pipe';
                                     decoderStream = zlib.createBrotliDecompress();
                                     attachUtf8ToParser(decoderStream);
+                                    rRes.on('data', function(chkSz) {
+                                        rawXmlBytesRead += chkSz.length;
+                                        if (rawXmlBytesRead > maxXmltvRawBytes) {
+                                            abortOversizedXmltv('XMLTV compressed stream exceeds TV size limit');
+                                        }
+                                    });
                                     rRes.pipe(decoderStream);
                                 } else {
                                     rRes.on('data', function(rawC) {
@@ -5037,6 +5157,11 @@ function startProxyServer(port) {
                                             return;
                                         }
                                         var bRaw = Buffer.isBuffer(rawC) ? rawC : allocBufferUtf8(rawC);
+                                        rawXmlBytesRead += bRaw.length;
+                                        if (rawXmlBytesRead > maxXmltvRawBytes) {
+                                            abortOversizedXmltv('XMLTV feed exceeds TV size limit');
+                                            return;
+                                        }
                                         if (mode === 'detect') {
                                             detectChunks.push(bRaw);
                                             detectLen += bRaw.length;
@@ -5047,29 +5172,49 @@ function startProxyServer(port) {
                                             detectChunks = [];
                                             if (isGzipMagicBuffer(headBuf)) {
                                                 mode = 'gunzip';
+                                                maxXmltvRawBytes = 20 * 1024 * 1024;
                                                 decoderStream = zlib.createGunzip();
                                                 attachUtf8ToParser(decoderStream);
-                                                decoderStream.write(headBuf);
+                                                if (decoderStream.write(headBuf) === false) {
+                                                    rRes.pause();
+                                                    decoderStream.once('drain', function() {
+                                                        if (!remoteDone && !streamFailed) { rRes.resume(); }
+                                                    });
+                                                }
                                                 return;
                                             }
                                             if (headBuf.length >= 4 && headBuf[0] === 0x50 && headBuf[1] === 0x4b && headBuf[2] === 0x03 && headBuf[3] === 0x04) {
                                                 mode = 'zip';
+                                                maxXmltvRawBytes = maxZipBytes;
                                                 zipChunks.push(headBuf);
                                                 zipBytes += headBuf.length;
                                                 return;
                                             }
                                             mode = 'plain';
+                                            decompressedXmlBytesRead += headBuf.length;
                                             streamParser.feedChunk(utf8Dec.write(headBuf));
                                             return;
                                         }
                                         if (mode === 'gunzip' && decoderStream) {
-                                            decoderStream.write(bRaw);
+                                            if (decoderStream.write(bRaw) === false) {
+                                                rRes.pause();
+                                                decoderStream.once('drain', function() {
+                                                    if (!remoteDone && !streamFailed) { rRes.resume(); }
+                                                });
+                                            }
                                         } else if (mode === 'zip') {
                                             zipBytes += bRaw.length;
                                             if (zipBytes <= maxZipBytes) {
                                                 zipChunks.push(bRaw);
+                                            } else {
+                                                abortOversizedXmltv('XMLTV ZIP archive exceeds TV size limit');
                                             }
                                         } else {
+                                            decompressedXmlBytesRead += bRaw.length;
+                                            if (decompressedXmlBytesRead > maxXmltvDecompressedBytes) {
+                                                abortOversizedXmltv('XMLTV plain feed exceeds TV size limit');
+                                                return;
+                                            }
                                             streamParser.feedChunk(utf8Dec.write(bRaw));
                                         }
                                     });
