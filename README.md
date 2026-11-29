@@ -1,20 +1,20 @@
-# VortixTV — Native Samsung Tizen 4.0+ Smart TV IPTV Player (Stalker / Xtream / M3U8 / MPEG-DASH)
+# VortixTV — Native Samsung Tizen 4.0+ Smart TV IPTV Player (Stalker / Xtream / M3U8 / MPEG-DASH / DRM)
 
 ![Version](https://img.shields.io/badge/Version-2.2.4-00e676?style=for-the-badge)
 ![Tizen OS](https://img.shields.io/badge/Tizen_OS-4.0%2B_(2018--2026)-0072ff?style=for-the-badge&logo=samsung)
 [![Ko-fi](https://img.shields.io/badge/Ko--fi-Support%20This%20Project-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/rusty24h)
-![Protocols](https://img.shields.io/badge/Protocols-Stalker_MAG_%7C_Xtream_%7C_M3U8_%7C_MPEG--DASH-a855f7?style=for-the-badge)
+![Protocols](https://img.shields.io/badge/Protocols-Stalker_MAG_%7C_Xtream_%7C_M3U8_%7C_MPEG--DASH_%7C_DRM-a855f7?style=for-the-badge)
 
-**VortixTV** is a high-performance, native Samsung Smart TV IPTV application engineered for **Tizen OS 4.0+ (2018–2026 TV models)**. It combines Samsung's hardware-accelerated `webapis.avplay` multimedia pipeline with a bundled **Tizen Background Node.js Local Proxy (`127.0.0.1:3001`)** to bypass CORS restrictions, emulate MAG Set-Top Box hardware headers (`MAG250` / `MAG254` / `MAG322`), and deliver instant playback across **Stalker Middleware Portals**, **Xtream Codes API**, and **M3U / M3U8 / MPEG-DASH Playlists**.
+**VortixTV** is a high-performance, native Samsung Smart TV IPTV application engineered for **Tizen OS 4.0+ (2018–2026 TV models)**. It pairs Samsung's hardware-accelerated `webapis.avplay` multimedia pipeline and an integrated **Shaka Player EME engine** (for MPEG-DASH & DRM) with a bundled **Tizen Background Node.js Local Proxy (`127.0.0.1:3001`)** to bypass CORS restrictions, emulate MAG Set-Top Box hardware headers (`MAG250` / `MAG254` / `MAG322`), support QR/PIN setup from your phone or PC, and deliver smooth playback across **Stalker Middleware Portals**, **Xtream Codes API**, and **M3U / M3U8 / MPEG-DASH / DRM Playlists**.
 
 ---
 
 ## 📑 Table of Contents
 
 - [✨ Key Features](#-key-features)
-  - [1. Multi-Protocol IPTV & Multi-Profile Management](#1-multi-protocol-iptv--multi-profile-management)
-  - [2. Hardware-Accelerated Tizen AVPlay & Playback Controls](#2-hardware-accelerated-tizen-avplay--playback-controls)
-  - [3. 2D Timeline EPG Grid, Catch-Up TV, DVR & System Tools](#3-2d-timeline-epg-grid-catch-up-tv-dvr--system-tools)
+  - [1. Multi-Protocol IPTV, Multi-Profile & Phone/PC QR Setup](#1-multi-protocol-iptv-multi-profile--phonepc-qr-setup)
+  - [2. Dual Playback Engine: Hardware Tizen AVPlay + MPEG-DASH & DRM](#2-dual-playback-engine-hardware-tizen-avplay--mpeg-dash--drm)
+  - [3. 2D Timeline EPG Grid, Global Search, Catch-Up TV & DVR Manager](#3-2d-timeline-epg-grid-global-search-catch-up-tv--dvr-manager)
 - [🎮 Samsung TV Remote Control Map](#-samsung-tv-remote-control-map)
 - [🛠️ How to Install on Your Samsung Smart TV (Tizen 4.0+ / 2018–2026)](#️-how-to-install-on-your-samsung-smart-tv-tizen-40--20182026)
   - [Prerequisites: Enable Developer Mode on Your Samsung TV](#prerequisites-enable-developer-mode-on-your-samsung-tv)
@@ -34,34 +34,44 @@
 
 ## ✨ Key Features
 
-### 1. Multi-Protocol IPTV & Multi-Profile Management
+### 1. Multi-Protocol IPTV, Multi-Profile & Phone/PC QR Setup
 - **Stalker Middleware (MAG Portal) Support**:
   - Complete handshake, profile authentication, ordered catalog loading, and stream link creation with automatic token refresh and hardware MAG Set-Top Box header emulation (`MAG250`, `MAG254`, `MAG322`).
 - **Xtream Codes API Support**:
-  - Native support for Live TV, Movies (VOD), Series (Seasons & Episodes), Short EPG, and Full Archive EPG with automatic Base64 programme decoding.
-- **M3U / M3U8 / MPEG-DASH Playlist Parser**:
-  - Streaming parser supporting `tvg-id`, `tvg-name`, `tvg-logo`, `group-title`, `#EXTGRP`, catch-up tags, and custom HTTP/DRM directives, automatically classifying Live TV, Movies, and Series.
-- **Smart Context-Aware Blue Button (Quick-Switch Portal vs. Column Filter)**:
-  - Pressing the **Blue** remote button on the **Left Sidebar (Column 0)** or **Categories (Column 1)** opens the **"Who's Watching?"** Profile Switcher.
-  - Pressing the **Blue** remote button on **Channels / Items (Column 2)** opens the **Column Filter Modal**, and in fullscreen video opens the **Audio & Subtitles Track Selector**.
+  - Native support for Live TV, Movies (VOD), Series (Seasons & Episodes), Short EPG, and Full Archive EPG with automatic Base64 programme decoding and account expiration badge display.
+- **Advanced M3U / M3U8 / MPEG-DASH Playlist Engine**:
+  - Supports remote URLs and local `.m3u` / `.m3u8` uploads with streaming parsing of `tvg-id`, `tvg-name`, `tvg-logo`, `group-title`, `#EXTGRP`, catch-up tags, multi-link backup failover, custom HTTP headers (`Referer`, `User-Agent` presets, pipe headers), and configurable **Auto-Update Playlist** schedules (`Every Startup`, `6h`, `12h`, `24h`, or `Manual`).
+- **Phone / PC Wi-Fi Remote Setup & QR Pairing (`/setup`)**:
+  - Scan the on-screen QR code (or open the local TV URL with your 4-digit pairing PIN) from any phone or computer on the same Wi-Fi to push Portal credentials, M3U playlists, external `.SRT`/`.VTT` subtitles, or full profile backups directly to your TV—no TV keyboard typing required.
+- **"Who's Watching?" Profile Switcher & Context-Aware Blue Button**:
+  - Manage unlimited portal profiles with instant switching and configurable startup modes (`Resume Last TV`, `Open Main Guide`, `Open ★ Favorites`, or `Profile Picker`).
+  - Pressing **Blue** on **Main Menu (Col 0)** or **Categories (Col 1)** opens the Profile Switcher; on **Channels / Items (Col 2)** opens the **Column Filter**; and in fullscreen video opens **Audio & Subtitles**.
 
-### 2. Hardware-Accelerated Tizen AVPlay & Playback Controls
-- **Native 4K/8K UHD & 60fps Hardware Decoding**:
-  - Unlocks `SET_MODE_4K` and `VIDEOCODEC_H265` (`3840×2160 @ 60fps`) on `webapis.avplay` with direct hardware routing for VOD and Series streams and automatic local proxy fallback when custom headers or byte-range seeking (`206 Partial Content`) are required.
-- **Dynamic Playing Channel Indicator & Auto-Hide 4-Column Overlay**:
-  - Both the main channel list and the fullscreen Mini-Zap Drawer (`OK` in fullscreen) dynamically update the green `▶` playing indicator when switching channels, and the browse overlay automatically hides after **8 seconds** of idle background playback.
-- **Audio & Subtitle Track Selection + Subtitle Timing Offset**:
-  - Switch embedded audio and subtitle tracks at runtime, adjust **Subtitle Timing Offset (`-5.0s` to `+5.0s`)**, and customize subtitle font size and style.
-- **VOD Playback Speed (`0.5x` – `2.0x`) & Resume Progress Bars**:
-  - Adjustable VOD playback speeds (`0.5x`, `1.0x`, `1.25x`, `1.5x`, `2.0x`) and automatic watch-progress persistence every 15 seconds with visual progress bars on cards and list rows.
+### 2. Dual Playback Engine: Hardware Tizen AVPlay + MPEG-DASH & DRM
+- **Native 4K/8K UHD & 60fps Hardware Decoding (`webapis.avplay`)**:
+  - Unlocks `SET_MODE_4K` and `VIDEOCODEC_H265` (`3840×2160 @ 60fps`) with native hardware routing for Live TV, non-DRM HLS (`.m3u8`), VOD, and Series, selectable buffer profiles (`Fast Zap 1s`, `Balanced 2s`, `Stable 4s`), and automatic local proxy fallback when custom headers or byte-range seeking (`206 Partial Content`) are needed.
+- **MPEG-DASH & Multi-DRM Support (Shaka Player + EME)**:
+  - Full support for **Widevine**, **PlayReady**, and **ClearKey** protected streams—including `#KODIPROP` directives (`license_type`, `license_key`, `drm_legacy`, `stream_headers`, `server_certificate`), inline hex/JSON/base64 ClearKey wrappers, and encrypted HLS (`#EXT-X-KEY`), with safe CDM teardown and proxy CORS/header rescue.
+- **Audio, Subtitles, Trailers & VOD Controls**:
+  - Runtime audio and subtitle track switching, default preferred audio/subtitle languages, **Subtitle Timing Offset (`-5.0s` to `+5.0s`)**, customizable subtitle color/size, external `.SRT`/`.VTT` subtitle upload via Wi-Fi, **VOD Playback Speed (`0.5x` – `2.0x`)**, auto-play Next Episode countdown, official YouTube trailers (in-app or native YouTube TV launch), and automatic watch-progress resume bars.
+- **Dynamic Playing Indicator & Fullscreen Mini-Zap Drawer**:
+  - Real-time green `▶` playing indicator across the channel list and fullscreen Quick Channel Switcher (`OK`), configurable OSD timeout (`3s`–`10s`), auto-hiding 4-column browse overlay, and a clean Exit Confirmation modal with proper stream/proxy teardown.
 
-### 3. 2D Timeline EPG Grid, Catch-Up TV, DVR & System Tools
-- **Interactive 2D Timeline EPG Grid & External XMLTV Merger**:
-  - Horizontal time-slot matrix across channels with live programme progress bars, plus background merging of external `.xml` and `.xml.gz` XMLTV EPG feeds.
+### 3. 2D Timeline EPG Grid, Global Search, Catch-Up TV & DVR Manager
+- **Interactive 2D Multi-Channel EPG Grid & External XMLTV Merger**:
+  - Horizontal time-slot EPG matrix with live programme progress bars, adjustable **EPG Time-Shift (`-4h` to `+4h`)**, programme reminders, and streaming background merging of external `.xml`, `.xml.gz`, and Brotli-compressed XMLTV feeds.
+- **Scoped Global Search & Live Column Filter**:
+  - Fast search across **All**, **EPG Programs**, **Live TV**, **Movies**, and **Series** with recent search history, plus live multi-word filtering on any column.
 - **Catch-Up / Archive TV & Live DVR Recording (`.ts`)**:
-  - Play past programmes marked with `[⏪ Catch-Up Available]` and record live `.ts` streams directly to writable TV storage via `/record`.
-- **Parental Control PIN, Category Management, Sleep Timer & Stream Diagnostics**:
-  - 4-digit Parental PIN lock for adult categories and locked channels, Category Hide/Pin-to-Top (`Red` button), Sleep Timer (`15m`–`120m`), OLED Anti-Burn-In Screensaver, and real-time Stream Diagnostics (`stream-diag`).
+  - Play past archive programmes, schedule or record live `.ts` streams to persistent TV storage, play or delete clips in the **DVR Recordings Manager**, export recordings directly to **USB**, or download them to your phone/PC over Wi-Fi via `/setup`.
+
+### 4. Automatic Self-Updates, Customization & Tizen 4.0+ Optimization
+- **Built-In GitHub Releases Self-Updater**:
+  - Quietly checks `Rusty24h/VortixTV` Latest Releases in the background (or on-demand via **⬇ Check Updates** in Settings), verifies archive checksums and SHA-256 integrity over local loopback storage, automatically rolls back to the bundled version if an update fails to boot, and alerts you when a release requires a native `.wgt` reinstall via Apps2Samsung.
+- **7 UI Themes, Parental Control & Backup Tools**:
+  - Choose from 7 color themes (`Classic Blue`, `Royal Purple`, `Cyber Cyan`, `Emerald Green`, `Crimson Red`, `Gold Amber`, `Rose Quartz`), lock adult categories with a 4-digit **Parental PIN**, Hide/Pin categories, set a **Sleep Timer (`15m`–`120m`)**, protect OLED panels with the **Anti-Burn-In Screensaver**, Export/Import full configuration backups, and inspect live bitrate/codec telemetry via **Stream Diagnostics (`Info`)**.
+- **Tizen 4.0–9.0 Stability & Performance Tuning**:
+  - Engineered for smooth, freeze-free operation even on 2018–2020 Samsung TVs with bounded MSE memory buffers, fail-fast faulty channel handling, deferred channel logo loading, and high-throughput streaming M3U/XMLTV parsers.
 
 ---
 
