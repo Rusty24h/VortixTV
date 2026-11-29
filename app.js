@@ -2038,7 +2038,23 @@
     function splitM3uPipeHeaders(rawUrlLine) {
         var str = String(rawUrlLine || '').trim();
         var pipeIdx = str.indexOf('|');
-        var encIdx = (str.indexOf('%') !== -1) ? str.toLowerCase().indexOf('%7c') : -1;
+        var encIdx = -1;
+        if (str.indexOf('%') !== -1) {
+            var lowStr = str.toLowerCase();
+            var searchFrom = 0;
+            while (searchFrom < lowStr.length) {
+                var candEnc = lowStr.indexOf('%7c', searchFrom);
+                if (candEnc === -1) {
+                    break;
+                }
+                var afterEnc = str.slice(candEnc + 3).trim();
+                if (/^(?:http-)?(?:user-agent|referer|referrer|origin|cookie|authorization|accept|accept-language|content-type|soapaction|drmscheme|drmlicense|x-[a-z0-9_-]+|edge-[a-z0-9_-]+|sec-[a-z0-9_-]+)\s*[:=]/i.test(afterEnc)) {
+                    encIdx = candEnc;
+                    break;
+                }
+                searchFrom = candEnc + 3;
+            }
+        }
         var delimLen = 1;
         if (encIdx !== -1 && (pipeIdx === -1 || encIdx < pipeIdx)) {
             pipeIdx = encIdx;
@@ -2133,10 +2149,17 @@
         if (!spec || !drmState) {
             return;
         }
+        if ((spec.charAt(0) === '"' && spec.charAt(spec.length - 1) === '"') ||
+            (spec.charAt(0) === "'" && spec.charAt(spec.length - 1) === "'")) {
+            var unquoted = spec.slice(1, -1).trim();
+            if (unquoted.charAt(0) === '{') {
+                spec = unquoted;
+            }
+        }
         if (!drmState.clearKeys) {
             drmState.clearKeys = {};
         }
-        // 1. JSON or unquoted Kodi dict: {"kid":"key",...}, {"keys":[...]}, or {kid1:key1,kid2:key2}
+        // 1. JSON or unquoted Kodi dict: {"kid":"key",...}, {"keys":[...]}, {"kid":"...","k":"..."}, wrapped {"base64":{"keys":[...]}}, or {kid1:key1,kid2:key2}
         if (spec.charAt(0) === '{') {
             var parsedObj = null;
             try {
@@ -2161,10 +2184,36 @@
                     }
                 }
             }
-            if (parsedObj && Array.isArray(parsedObj.keys)) {
+            var jwkKeyList = null;
+            var mapSourceObj = null;
+            if (parsedObj && typeof parsedObj === 'object') {
+                if (Array.isArray(parsedObj.keys)) {
+                    jwkKeyList = parsedObj.keys;
+                } else if (parsedObj.kid && parsedObj.k) {
+                    jwkKeyList = [parsedObj];
+                } else {
+                    var ckWrappers = ['base64', 'data', 'clearkey', 'clearKey', 'result', 'response', 'hex'];
+                    for (var cwi = 0; cwi < ckWrappers.length; cwi++) {
+                        var wCand = parsedObj[ckWrappers[cwi]];
+                        if (wCand && typeof wCand === 'object') {
+                            if (Array.isArray(wCand.keys)) {
+                                jwkKeyList = wCand.keys;
+                                break;
+                            }
+                            if (!mapSourceObj && !Array.isArray(wCand)) {
+                                mapSourceObj = wCand;
+                            }
+                        }
+                    }
+                    if (!jwkKeyList && !mapSourceObj) {
+                        mapSourceObj = parsedObj;
+                    }
+                }
+            }
+            if (jwkKeyList && jwkKeyList.length > 0) {
                 drmState.clearKeyJwk = spec;
-                for (var jk = 0; jk < parsedObj.keys.length; jk++) {
-                    var entry = parsedObj.keys[jk];
+                for (var jk = 0; jk < jwkKeyList.length; jk++) {
+                    var entry = jwkKeyList[jk];
                     if (!entry || !entry.kid || !entry.k) {
                         continue;
                     }
@@ -2177,18 +2226,20 @@
                         }
                     }
                 }
-                if (Object.keys(drmState.clearKeys).length > 0 && !drmState.drmType) {
-                    drmState.drmType = 'clearkey';
+                if (Object.keys(drmState.clearKeys).length > 0) {
+                    if (!drmState.drmType) {
+                        drmState.drmType = 'clearkey';
+                    }
+                    return;
                 }
-                return;
             }
-            if (parsedObj && typeof parsedObj === 'object') {
-                var pKeys = Object.keys(parsedObj);
+            if (mapSourceObj && typeof mapSourceObj === 'object') {
+                var pKeys = Object.keys(mapSourceObj);
                 var matchedCount = 0;
                 for (var pk = 0; pk < pKeys.length; pk++) {
                     var rawK = pKeys[pk];
                     var cKid = coerceClearKeyTokenToHex(rawK);
-                    var cVal = coerceClearKeyTokenToHex(parsedObj[rawK]);
+                    var cVal = coerceClearKeyTokenToHex(mapSourceObj[rawK]);
                     if (cKid && cVal) {
                         drmState.clearKeys[cKid] = cVal;
                         if (!drmState.clearKeyPair) {
@@ -2234,13 +2285,14 @@
             }
         }
 
-        // 3. Pipe-separated License URL form: https://lic.example.com|Header=Val&...|CustomData
+        // 3. Pipe-separated License URL form: https://lic.example.com|Header=Val&...|CustomData|ResponseFilter
         var parts = spec.split('|');
         var licUrl = String(parts[0] || '').trim();
         if (/^https?:\/\//i.test(licUrl)) {
             drmState.drmLicenseUrl = licUrl;
             if (!drmState.drmType) {
-                drmState.drmType = normalizeM3uDrmType(currentDrmType) || (/playready/i.test(licUrl) ? 'playready' : 'widevine');
+                drmState.drmType = normalizeM3uDrmType(currentDrmType) ||
+                    (/playready/i.test(licUrl) ? 'playready' : (/clearkey/i.test(licUrl) ? 'clearkey' : 'widevine'));
             }
         }
         if (parts.length > 1 && parts[1]) {
@@ -2262,7 +2314,7 @@
         }
         if (parts.length > 2 && parts[2]) {
             var bodySpec = String(parts[2]).trim();
-            if (bodySpec && bodySpec !== 'R{SSM}' && bodySpec !== 'R' && bodySpec !== 'B') {
+            if (bodySpec && !/^[rRbB](?:\{SSM\})?$/.test(bodySpec)) {
                 drmState.drmCustomData = bodySpec;
             }
         }
@@ -2427,6 +2479,9 @@
         }
         if (effectiveState && effectiveState.drmCustomData) {
             targetObj.drmCustomData = effectiveState.drmCustomData;
+        }
+        if (effectiveState && effectiveState.drmServerCert) {
+            targetObj.drmServerCert = effectiveState.drmServerCert;
         }
         if (effectiveState && effectiveState.clearKeyPair) {
             targetObj.clearKeyPair = effectiveState.clearKeyPair;
@@ -2709,6 +2764,7 @@
             drmLicenseUrl: '',
             drmHeaders: {},
             drmCustomData: '',
+            drmServerCert: '',
             clearKeyPair: '',
             clearKeyJwk: '',
             clearKeys: {},
@@ -2736,6 +2792,7 @@
                 drmLicenseUrl: '',
                 drmHeaders: {},
                 drmCustomData: '',
+                drmServerCert: '',
                 clearKeyPair: '',
                 clearKeyJwk: '',
                 clearKeys: {},
@@ -2859,8 +2916,8 @@
                                         mTypeLow = 'hls';
                                     }
                                     pendingDrm.manifestType = mTypeLow;
-                                } else if (kKey.indexOf('license_type') !== -1 || kKey === 'drm_legacy') {
-                                    if (kKey === 'drm_legacy' && kVal.indexOf('|') !== -1) {
+                                } else if (kKey.indexOf('license_type') !== -1 || kKey.indexOf('drm_legacy') !== -1) {
+                                    if (kKey.indexOf('drm_legacy') !== -1 && kVal.indexOf('|') !== -1) {
                                         var legParts = kVal.split('|');
                                         pendingDrm.drmType = normalizeM3uDrmType(legParts[0]);
                                         parseKodiLicenseKeySpec(legParts.slice(1).join('|'), pendingDrm.drmType, pendingDrm);
@@ -2869,7 +2926,7 @@
                                     }
                                 } else if (kKey.indexOf('license_key') !== -1) {
                                     parseKodiLicenseKeySpec(kVal, pendingDrm.drmType, pendingDrm);
-                                } else if (kKey.indexOf('stream_headers') !== -1) {
+                                } else if (kKey.indexOf('stream_headers') !== -1 || kKey.indexOf('manifest_headers') !== -1) {
                                     var shInfo = splitM3uPipeHeaders('http://x|' + kVal);
                                     for (var shk in shInfo.headers) {
                                         if (Object.prototype.hasOwnProperty.call(shInfo.headers, shk)) {
@@ -2879,6 +2936,15 @@
                                     if (shInfo.userAgent) {
                                         pendingDrm.userAgent = shInfo.userAgent;
                                     }
+                                } else if (kKey.indexOf('license_headers') !== -1) {
+                                    var lhInfo = splitM3uPipeHeaders('http://x|' + kVal);
+                                    for (var lhk in lhInfo.headers) {
+                                        if (Object.prototype.hasOwnProperty.call(lhInfo.headers, lhk)) {
+                                            pendingDrm.drmHeaders[lhk] = lhInfo.headers[lhk];
+                                        }
+                                    }
+                                } else if (kKey.indexOf('server_certificate') !== -1) {
+                                    pendingDrm.drmServerCert = kVal;
                                 } else if (kKey.indexOf('license_data') !== -1) {
                                     pendingDrm.drmCustomData = kVal;
                                 }
@@ -3125,11 +3191,12 @@
                     var existingM3uCh = liveGenresSeen[m3uChKey];
                     if (!existingM3uCh.cmds) {
                         var primaryCmdEntry = { cmd: existingM3uCh.cmd, useTmp: 0 };
-                        if (existingM3uCh.drmType || existingM3uCh.drmLicenseUrl || existingM3uCh.clearKeys || existingM3uCh.streamHeaders || existingM3uCh.drmHeaders || existingM3uCh.manifestType || existingM3uCh.mimeType) {
+                        if (existingM3uCh.drmType || existingM3uCh.drmLicenseUrl || existingM3uCh.drmServerCert || existingM3uCh.clearKeys || existingM3uCh.streamHeaders || existingM3uCh.drmHeaders || existingM3uCh.manifestType || existingM3uCh.mimeType) {
                             primaryCmdEntry.drmMeta = {
                                 drmType: existingM3uCh.drmType || '',
                                 drmLicenseUrl: existingM3uCh.drmLicenseUrl || '',
                                 drmCustomData: existingM3uCh.drmCustomData || '',
+                                drmServerCert: existingM3uCh.drmServerCert || '',
                                 clearKeyPair: existingM3uCh.clearKeyPair || '',
                                 clearKeyJwk: existingM3uCh.clearKeyJwk || '',
                                 clearKeys: existingM3uCh.clearKeys ? extendObj(existingM3uCh.clearKeys, null) : null,
@@ -7088,17 +7155,21 @@
     }
     function extractStreamUrl(rawCmd, portalBase, targetItem) {
         var str = cleanCmdPrefix(rawCmd);
-        var match = str.match(/(https?:\/\/[^\s"']+|rtmp:\/\/[^\s"']+|rtsp:\/\/[^\s"']+|mms:\/\/[^\s"']+)/i);
         var candidate = '';
-        if (match) {
-            candidate = match[1];
-        } else if (str.charAt(0) === '/' && portalBase) {
-            var originMatch = portalBase.match(/^(https?:\/\/[^\/]+)/i);
-            candidate = (originMatch ? originMatch[1] : portalBase) + str.split(/\s+/)[0];
+        if (/^(?:https?|rtmp|rtsp|mms):\/\//i.test(str) && str.indexOf('|') !== -1) {
+            candidate = str;
         } else {
-            candidate = str.split(/\s+/)[0];
+            var match = str.match(/(https?:\/\/[^\s"']+|rtmp:\/\/[^\s"']+|rtsp:\/\/[^\s"']+|mms:\/\/[^\s"']+)/i);
+            if (match) {
+                candidate = match[1];
+            } else if (str.charAt(0) === '/' && portalBase) {
+                var originMatch = portalBase.match(/^(https?:\/\/[^\/]+)/i);
+                candidate = (originMatch ? originMatch[1] : portalBase) + str.split(/\s+/)[0];
+            } else {
+                candidate = str.split(/\s+/)[0];
+            }
         }
-        if (candidate.indexOf('|') !== -1) {
+        if (candidate.indexOf('|') !== -1 || candidate.toLowerCase().indexOf('%7c') !== -1) {
             var pipeInfo = splitM3uPipeHeaders(candidate);
             candidate = pipeInfo.url;
             var ownerItem = targetItem || currentPlayingItem;
@@ -7130,6 +7201,7 @@
                 item.drmType = dm.drmType || '';
                 item.drmLicenseUrl = dm.drmLicenseUrl || '';
                 item.drmCustomData = dm.drmCustomData || '';
+                item.drmServerCert = dm.drmServerCert || '';
                 item.clearKeyPair = dm.clearKeyPair || '';
                 item.clearKeyJwk = dm.clearKeyJwk || '';
                 item.clearKeys = dm.clearKeys ? extendObj(dm.clearKeys, null) : undefined;
@@ -10835,6 +10907,31 @@
         if (drmType === 'widevine' && licUrl) {
             cfg.servers['com.widevine.alpha'] = licUrl;
             cfg.preferredKeySystems = ['com.widevine.alpha'];
+            if (item.drmServerCert && typeof item.drmServerCert === 'string') {
+                try {
+                    var certB64 = item.drmServerCert.trim().replace(/^["']|["']$/g, '').replace(/-/g, '+').replace(/_/g, '/');
+                    while (certB64.length % 4 !== 0) {
+                        certB64 += '=';
+                    }
+                    var atobCert = (typeof window !== 'undefined' && typeof window.atob === 'function')
+                        ? window.atob
+                        : (typeof atob === 'function' ? atob : null);
+                    if (atobCert && certB64) {
+                        var certBin = atobCert(certB64);
+                        if (certBin && certBin.length > 0) {
+                            var certBytes = new Uint8Array(certBin.length);
+                            for (var cbIdx = 0; cbIdx < certBin.length; cbIdx++) {
+                                certBytes[cbIdx] = certBin.charCodeAt(cbIdx) & 0xff;
+                            }
+                            cfg.advanced = {
+                                'com.widevine.alpha': {
+                                    serverCertificate: certBytes
+                                }
+                            };
+                        }
+                    }
+                } catch (eCert) {}
+            }
             return cfg;
         }
         return cfg;
@@ -11386,11 +11483,20 @@
                                 }
                                 if (type === shaka.net.NetworkingEngine.RequestType.LICENSE && drmTypeLow === 'clearkey' && response.data) {
                                     try {
-                                        var rawBytes = new Uint8Array(response.data);
+                                        var rawBytes = ArrayBuffer.isView(response.data)
+                                            ? new Uint8Array(response.data.buffer, response.data.byteOffset, response.data.byteLength)
+                                            : new Uint8Array(response.data);
                                         if (rawBytes.length > 0 && rawBytes.length <= 65536) {
-                                            var decStr = typeof TextDecoder === 'function'
-                                                ? new TextDecoder('utf-8').decode(rawBytes).trim()
-                                                : String.fromCharCode.apply(null, rawBytes).trim();
+                                            var decStr = '';
+                                            if (typeof TextDecoder === 'function') {
+                                                decStr = new TextDecoder('utf-8').decode(rawBytes).trim();
+                                            } else {
+                                                var decChars = [];
+                                                for (var dci = 0; dci < rawBytes.length; dci++) {
+                                                    decChars.push(String.fromCharCode(rawBytes[dci]));
+                                                }
+                                                decStr = decChars.join('').trim();
+                                            }
                                             var jwkPayload = normalizeClearKeyLicenseJson(decStr);
                                             if (jwkPayload) {
                                                 if (typeof TextEncoder === 'function') {
@@ -12488,12 +12594,13 @@
         var maxBackupRetries = (!isOverlayOpen && linkCount > 1) ? Math.min(2, linkCount - 1) : 0;
         var canTryNextLink = Boolean(maxBackupRetries > 0 && retryCount < maxBackupRetries);
         if (allowOneShotProxyFallback || canTryNextLink) {
-            retryCount++;
+            var isSwitchingLink = !allowOneShotProxyFallback;
             if (allowOneShotProxyFallback) {
                 item._pendingSingleProxyFallback = false;
                 item._triedProxyOnce = true;
                 showOSD(formatOsdTitle(item), 'Retrying via Local Proxy...');
             } else {
+                retryCount++;
                 item._cmdIdx = ((item._cmdIdx || 0) + 1) % linkCount;
                 var linkNum = item._cmdIdx + 1;
                 showOSD(formatOsdTitle(item), 'Failover Link ' + linkNum + '/' + linkCount + '...');
@@ -12515,7 +12622,7 @@
                     hideVodLoadingVisual();
                     return;
                 }
-                api.resolveStream(item, true).then(function(newUrl) {
+                api.resolveStream(item, isSwitchingLink).then(function(newUrl) {
                     if (activeSession !== playSessionId) {
                         return;
                     }
@@ -12664,6 +12771,7 @@
         item._shakaDecodeRecoveries = 0;
         item._triedProxyOnce = false;
         item._proxyCheckedOnce = false;
+        item._bypassDashProxy = false;
         item._pendingSingleProxyFallback = false;
         item._preferAvPlayLegacyDrm = false;
         item._preferShakaHls = false;
@@ -15588,6 +15696,7 @@
                     ev.stopPropagation();
                     toggleFavorite(entry);
                 };
+                row._favBtnEl = favStar;
                 row.appendChild(favStar);
             }
         }
@@ -15952,11 +16061,14 @@
                     baseItems.push(itemCandidate);
                 }
             }
+            var preloadedFilterXmlCat = (api && typeof api.getLoadedXmltvCatalogSync === 'function')
+                ? api.getLoadedXmltvCatalogSync()
+                : null;
             var lookupItemEpgTitle = function(chEntry) {
                 if (!chEntry || typeof getCachedOrXmltvShortEpgSync !== 'function') {
                     return '';
                 }
-                var epgArr = getCachedOrXmltvShortEpgSync(chEntry);
+                var epgArr = getCachedOrXmltvShortEpgSync(chEntry, preloadedFilterXmlCat);
                 if (epgArr && epgArr.length > 0) {
                     var parsedItemEpg = parseShortEpgNowNext(epgArr);
                     return (parsedItemEpg.now && parsedItemEpg.now !== 'No EPG Available') ? parsedItemEpg.now : '';
@@ -16291,11 +16403,13 @@
                         container.removeChild(container.firstElementChild);
                     }
                 }
+                var appendFrag = document.createDocumentFragment();
                 for (s = end - 3; s < end; s++) {
                     if (list[s]) {
-                        container.appendChild(createPosterCardNode(list[s], s, selectedIdx));
+                        appendFrag.appendChild(createPosterCardNode(list[s], s, selectedIdx));
                     }
                 }
+                container.appendChild(appendFrag);
             } else if (start === container._gridStart - 3) {
                 for (s = 0; s < 3; s++) {
                     if (container.lastElementChild) {
@@ -16304,11 +16418,13 @@
                     }
                 }
                 var anchorCard = container.firstElementChild;
+                var prependFrag = document.createDocumentFragment();
                 for (s = start; s < start + 3; s++) {
                     if (list[s]) {
-                        container.insertBefore(createPosterCardNode(list[s], s, selectedIdx), anchorCard);
+                        prependFrag.appendChild(createPosterCardNode(list[s], s, selectedIdx));
                     }
                 }
+                container.insertBefore(prependFrag, anchorCard);
             }
             container._gridStart = start;
             container._gridEnd = end;
@@ -17162,12 +17278,27 @@
         if (!wrapEl) {
             return;
         }
+        wrapEl.textContent = '';
         if (!cleanId) {
-            wrapEl.innerHTML = '<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;width:100%;height:100%;padding:32px;text-align:center;color:#e2e8f0;background:#04070f;">' +
-                '<div style="font-size:22px;font-weight:700;margin-bottom:10px;">Official Trailer Not Found</div>' +
-                '<div style="font-size:16px;color:#94a3b8;max-width:580px;line-height:1.5;">No embeddable trailer matched "' +
-                String(activeTrailerSearchQuery || itemTitle || '').replace(/</g, '&lt;') +
-                '". Press <b>GREEN</b> to search directly in the Native Samsung YouTube TV App, or <b>BACK</b> to close.</div></div>';
+            var emptyBox = document.createElement('div');
+            emptyBox.style.cssText = 'display:flex;flex-direction:column;align-items:center;justify-content:center;width:100%;height:100%;padding:32px;text-align:center;color:#e2e8f0;background:#04070f;';
+            var emptyTitle = document.createElement('div');
+            emptyTitle.style.cssText = 'font-size:22px;font-weight:700;margin-bottom:10px;';
+            emptyTitle.textContent = 'Official Trailer Not Found';
+            var emptyDesc = document.createElement('div');
+            emptyDesc.style.cssText = 'font-size:16px;color:#94a3b8;max-width:580px;line-height:1.5;';
+            emptyDesc.appendChild(document.createTextNode('No embeddable trailer matched "' + String(activeTrailerSearchQuery || itemTitle || '') + '". Press '));
+            var greenHint = document.createElement('b');
+            greenHint.textContent = 'GREEN';
+            emptyDesc.appendChild(greenHint);
+            emptyDesc.appendChild(document.createTextNode(' to search directly in the Native Samsung YouTube TV App, or '));
+            var backHint = document.createElement('b');
+            backHint.textContent = 'BACK';
+            emptyDesc.appendChild(backHint);
+            emptyDesc.appendChild(document.createTextNode(' to close.'));
+            emptyBox.appendChild(emptyTitle);
+            emptyBox.appendChild(emptyDesc);
+            wrapEl.appendChild(emptyBox);
             return;
         }
         var altIds = [];
@@ -17186,7 +17317,15 @@
             embedSrc = 'https://www.youtube.com/embed/' + encodeURIComponent(cleanId) +
                 '?autoplay=1&rel=0&modestbranding=1&playsinline=1';
         }
-        wrapEl.innerHTML = '<iframe allowtransparency="true" src="' + embedSrc + '" title="' + String(itemTitle || 'Official Trailer').replace(/"/g, '&quot;') + '" style="border:0;width:100%;height:100%;display:block;background:transparent !important;" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>';
+        var frameEl = document.createElement('iframe');
+        frameEl.setAttribute('allowtransparency', 'true');
+        frameEl.src = embedSrc;
+        frameEl.title = String(itemTitle || 'Official Trailer');
+        frameEl.style.cssText = 'border:0;width:100%;height:100%;display:block;background:transparent !important;';
+        frameEl.setAttribute('allow', 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen');
+        frameEl.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+        frameEl.setAttribute('allowfullscreen', '');
+        wrapEl.appendChild(frameEl);
     }
 
     function resolveYoutubeTrailerIdForItem(item) {
@@ -20046,6 +20185,7 @@
                 for (var s = 0; s < shortKeys.length - 45; s++) {
                     delete shortEpgCache[shortKeys[s]];
                 }
+                shortEpgKeys = Object.keys(shortEpgCache);
             }
             var fullKeys = Object.keys(fullEpgCache);
             if (fullKeys.length > 15) {
@@ -20841,7 +20981,7 @@
     function clearRecentSearches() {
         safeSetStorage('cfg_recent_searches', '[]');
     }
-    function getCachedOrXmltvShortEpgSync(ch) {
+    function getCachedOrXmltvShortEpgSync(ch, preloadedXmlCat) {
         if (!ch) {
             return null;
         }
@@ -20849,13 +20989,13 @@
         if (cached && Array.isArray(cached.list) && cached.list.length > 0) {
             return cached.list;
         }
-        if (api && typeof api.getLoadedXmltvCatalogSync === 'function') {
-            var activeXml = api.getLoadedXmltvCatalogSync();
-            if (activeXml) {
-                var xmlList = lookupXmltvChannelPrograms(activeXml, ch);
-                if (Array.isArray(xmlList) && xmlList.length > 0) {
-                    return xmlList;
-                }
+        var activeXml = (arguments.length >= 2)
+            ? preloadedXmlCat
+            : ((api && typeof api.getLoadedXmltvCatalogSync === 'function') ? api.getLoadedXmltvCatalogSync() : null);
+        if (activeXml) {
+            var xmlList = lookupXmltvChannelPrograms(activeXml, ch);
+            if (Array.isArray(xmlList) && xmlList.length > 0) {
+                return xmlList;
             }
         }
         return null;
@@ -21170,25 +21310,51 @@
         return nowHits.concat(laterHits).slice(0, maxResults);
     }
 
-    function getCachedEpgForSearchChannel(ch, activeXmlCat, fullEpgMap) {
+    function normalizeMatchedRawEpgForSearch(rawList, searchQuery) {
+        if (!Array.isArray(rawList) || rawList.length === 0) {
+            return [];
+        }
+        var q = String(searchQuery || '').trim().toLowerCase();
+        if (!q) {
+            return normalizeEpgEntries(rawList);
+        }
+        var matchedRaw = [];
+        for (var ri = 0; ri < rawList.length; ri++) {
+            var item = rawList[ri];
+            if (!item) {
+                continue;
+            }
+            var rTitle = String(item.name || item.title || '');
+            var rDesc = String(item.descr || item.description || item.desc || '');
+            if (scoreSearchTextMatch(q, rTitle, rDesc) > 0) {
+                matchedRaw.push(item);
+            }
+        }
+        if (matchedRaw.length === 0) {
+            return [];
+        }
+        return normalizeEpgEntries(matchedRaw);
+    }
+
+    function getCachedEpgForSearchChannel(ch, activeXmlCat, fullEpgMap, searchQuery) {
         if (!ch) {
             return [];
         }
         var chKey = String(ch.id);
         var cachedShort = shortEpgCache[chKey];
         if (cachedShort && Array.isArray(cachedShort.list) && cachedShort.list.length > 0) {
-            return normalizeEpgEntries(cachedShort.list);
+            return normalizeMatchedRawEpgForSearch(cachedShort.list, searchQuery);
         }
         if (Array.isArray(epgGridProgramsByCh[chKey]) && epgGridProgramsByCh[chKey].length > 0) {
             return epgGridProgramsByCh[chKey];
         }
         if (fullEpgMap && Array.isArray(fullEpgMap[chKey]) && fullEpgMap[chKey].length > 0) {
-            return normalizeEpgEntries(fullEpgMap[chKey]);
+            return normalizeMatchedRawEpgForSearch(fullEpgMap[chKey], searchQuery);
         }
         if (activeXmlCat) {
             var xmlRaw = lookupXmltvChannelPrograms(activeXmlCat, ch);
             if (Array.isArray(xmlRaw) && xmlRaw.length > 0) {
-                return normalizeEpgEntries(xmlRaw);
+                return normalizeMatchedRawEpgForSearch(xmlRaw, searchQuery);
             }
         }
         return [];
@@ -21319,7 +21485,7 @@
                     chScore = scoreSearchTextMatch(q, ch.name || '', '');
                 }
                 if (chScore === 0 && hasAnyCachedShortEpg) {
-                    var chEpgArr = getCachedOrXmltvShortEpgSync(ch);
+                    var chEpgArr = getCachedOrXmltvShortEpgSync(ch, activeXmlCat);
                     if (chEpgArr) {
                         var chParsedNow = parseShortEpgNowNext(chEpgArr);
                         if (chParsedNow.now && chParsedNow.now !== 'No EPG Available') {
@@ -21346,7 +21512,7 @@
         var epgProgMatches = [];
         if (includeEpg) {
             epgProgMatches = searchEpgCatalog(q, allChannels, function(chObj) {
-                return getCachedEpgForSearchChannel(chObj, activeXmlCat, fullEpgMap);
+                return getCachedEpgForSearchChannel(chObj, activeXmlCat, fullEpgMap, q);
             }, {
                 maxResults: scope === 'epg' ? 35 : 20,
                 filterChannelFn: function(chObj) {
@@ -23472,7 +23638,7 @@
             api && api.watchdogTimer ? api.watchdogTimer : null,
             previewDebounceTimer, previewEpgTimeout, miniZapEpgDebounceTimer,
             epgGridFetchDebounceTimer, epgStepDebounceTimer, catHoverTimer,
-            fastNavIdleTimer, deferredImgFlushTimer,
+            fastNavIdleTimer, deferredImgFlushTimer, backupSyncTimer, posterLoadTimer, searchDebounce,
             serviceBannerAutoHideTimer, proxyRecoveryTimer, playbackRetryTimer, avplayOpenDeferTimer, shakaDecodeRecoveryTimer
         ];
         for (var ti = 0; ti < timersToClear.length; ti++) {
@@ -23500,6 +23666,9 @@
         catHoverTimer = null;
         fastNavIdleTimer = null;
         deferredImgFlushTimer = null;
+        backupSyncTimer = null;
+        posterLoadTimer = null;
+        searchDebounce = null;
         serviceBannerAutoHideTimer = null;
         proxyRecoveryTimer = null;
         playbackRetryTimer = null;
