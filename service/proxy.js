@@ -99,6 +99,7 @@ var memoryFavoritesCount = 0;
 var memoryFavoritesUpdatedAt = 0;
 var activeVideoUpReq = null;
 var activeVideoStreamKey = '';
+var activeLiveStreamAbortFns = [];
 var pendingRemoteSetup = null;
 var pendingRemoteRestoreJson = null;
 var pendingRemoteM3uContent = '';
@@ -108,6 +109,477 @@ var MAG_UA = 'Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 (KHTML, li
 var VLC_UA = 'VLC/3.0.20 LibVLC/3.0.20';
 var streamTelemetryMap = {};
 var streamTelemetryKeys = [];
+var trackMetaCache = {};
+var TRACK_META_CACHE_TTL_MS = 15 * 60 * 1000;
+var TRACK_META_MAX_BYTES = 524288;
+
+function cleanProbedMetaStr(s) {
+    if (s === undefined || s === null) {
+        return '';
+    }
+    return String(s).replace(/[\u0000-\u001F\u007F]+/g, ' ').replace(/^\s+|\s+$/g, '');
+}
+
+function parseHlsMasterTrackMeta(text) {
+    var result = { format: 'hls', audio: [], subtitles: [] };
+    if (!text) {
+        return result;
+    }
+    var lines = String(text).split(/\r?\n/);
+    for (var i = 0; i < lines.length; i++) {
+        var line = lines[i].trim();
+        if (line.indexOf('#EXT-X-MEDIA:') !== 0) {
+            continue;
+        }
+        var attrStr = line.slice('#EXT-X-MEDIA:'.length);
+        var attrs = {};
+        var re = /([A-Z0-9-]+)=("([^"]*)"|([^,]*))/g;
+        var m;
+        while ((m = re.exec(attrStr)) !== null) {
+            var k = String(m[1] || '').toUpperCase();
+            var v = m[3] !== undefined ? m[3] : (m[4] !== undefined ? m[4] : '');
+            attrs[k] = cleanProbedMetaStr(v);
+        }
+        var mediaType = String(attrs.TYPE || '').toUpperCase();
+        var lang = attrs.LANGUAGE || '';
+        var name = attrs.NAME || '';
+        var forced = String(attrs.FORCED || '').toUpperCase() === 'YES';
+        if (mediaType === 'SUBTITLES' || mediaType === 'CLOSED-CAPTIONS') {
+            result.subtitles.push({
+                lang: lang,
+                name: name,
+                codec: mediaType === 'CLOSED-CAPTIONS' ? 'CC' : 'VTT',
+                forced: forced
+            });
+        } else if (mediaType === 'AUDIO') {
+            result.audio.push({
+                lang: lang,
+                name: name,
+                codec: ''
+            });
+        }
+    }
+    return result;
+}
+
+function readEbmlVint(buf, offset, isElementId) {
+    if (!buf || offset < 0 || offset >= buf.length) {
+        return null;
+    }
+    var first = buf[offset];
+    if (first === 0) {
+        return null;
+    }
+    var mask = 0x80;
+    var len = 1;
+    var maxLen = isElementId ? 4 : 8;
+    while (len <= maxLen && (first & mask) === 0) {
+        mask >>= 1;
+        len++;
+    }
+    if (len > maxLen || offset + len > buf.length) {
+        return null;
+    }
+    var val = isElementId ? first : (first & (mask - 1));
+    var allOnes = !isElementId && (val === (mask - 1));
+    for (var i = 1; i < len; i++) {
+        var b = buf[offset + i];
+        if (!isElementId && b !== 0xFF) {
+            allOnes = false;
+        }
+        val = val * 256 + b;
+    }
+    return {
+        value: allOnes ? -1 : val,
+        length: len
+    };
+}
+
+function readEbmlUint(buf, start, end) {
+    var val = 0;
+    for (var i = start; i < end && i < buf.length; i++) {
+        val = val * 256 + buf[i];
+    }
+    return val;
+}
+
+function parseMkvTracksPayload(buf, start, end, outAudio, outSubs) {
+    var pos = start;
+    var limit = Math.min(end, buf.length);
+    while (pos < limit) {
+        var idInfo = readEbmlVint(buf, pos, true);
+        if (!idInfo) { break; }
+        pos += idInfo.length;
+        var szInfo = readEbmlVint(buf, pos, false);
+        if (!szInfo) { break; }
+        pos += szInfo.length;
+        var elemEnd = szInfo.value < 0 ? limit : Math.min(limit, pos + szInfo.value);
+        if (idInfo.value === 0xAE) {
+            var trackType = 0;
+            var lang = '';
+            var langIetf = '';
+            var name = '';
+            var codecId = '';
+            var forced = false;
+            var tp = pos;
+            while (tp < elemEnd) {
+                var tid = readEbmlVint(buf, tp, true);
+                if (!tid) { break; }
+                tp += tid.length;
+                var tsz = readEbmlVint(buf, tp, false);
+                if (!tsz) { break; }
+                tp += tsz.length;
+                var tend = tsz.value < 0 ? elemEnd : Math.min(elemEnd, tp + tsz.value);
+                if (tid.value === 0x83) {
+                    trackType = readEbmlUint(buf, tp, tend);
+                } else if (tid.value === 0x22B59C) {
+                    lang = cleanProbedMetaStr(buf.toString('ascii', tp, tend));
+                } else if (tid.value === 0x22B59D) {
+                    langIetf = cleanProbedMetaStr(buf.toString('ascii', tp, tend));
+                } else if (tid.value === 0x536E) {
+                    name = cleanProbedMetaStr(buf.toString('utf8', tp, tend));
+                } else if (tid.value === 0x86) {
+                    codecId = cleanProbedMetaStr(buf.toString('ascii', tp, tend));
+                } else if (tid.value === 0x55AA) {
+                    forced = readEbmlUint(buf, tp, tend) === 1;
+                }
+                if (tend <= tp && tsz.value !== 0) { break; }
+                tp = tend;
+            }
+            var chosenLang = langIetf || lang;
+            if (trackType === 17) {
+                outSubs.push({ lang: chosenLang, name: name, codec: codecId, forced: forced });
+            } else if (trackType === 2) {
+                outAudio.push({ lang: chosenLang, name: name, codec: codecId });
+            }
+        }
+        if (elemEnd <= pos && szInfo.value !== 0) { break; }
+        pos = elemEnd;
+    }
+}
+
+function parseMkvTrackMeta(buf) {
+    var result = { format: 'mkv', audio: [], subtitles: [], tracksOffset: null };
+    if (!buf || buf.length < 8) {
+        return result;
+    }
+    // Direct Tracks element buffer (e.g. from second ranged SeekHead fetch)
+    if (buf[0] === 0x16 && buf[1] === 0x54 && buf[2] === 0xAE && buf[3] === 0x6B) {
+        var directSz = readEbmlVint(buf, 4, false);
+        if (directSz) {
+            var dStart = 4 + directSz.length;
+            var dEnd = directSz.value < 0 ? buf.length : Math.min(buf.length, dStart + directSz.value);
+            parseMkvTracksPayload(buf, dStart, dEnd, result.audio, result.subtitles);
+        }
+        return result;
+    }
+    // Standard EBML header magic 0x1A45DFA3
+    if (!(buf[0] === 0x1A && buf[1] === 0x45 && buf[2] === 0xDF && buf[3] === 0xA3)) {
+        return result;
+    }
+    var pos = 0;
+    var segDataStart = -1;
+    var segEnd = buf.length;
+    while (pos < buf.length) {
+        var topId = readEbmlVint(buf, pos, true);
+        if (!topId) { break; }
+        pos += topId.length;
+        var topSz = readEbmlVint(buf, pos, false);
+        if (!topSz) { break; }
+        pos += topSz.length;
+        if (topId.value === 0x18538067) {
+            segDataStart = pos;
+            segEnd = topSz.value < 0 ? buf.length : Math.min(buf.length, pos + topSz.value);
+            break;
+        }
+        if (topSz.value < 0) { break; }
+        pos += topSz.value;
+    }
+    if (segDataStart < 0) {
+        return result;
+    }
+    var sp = segDataStart;
+    while (sp < segEnd) {
+        var cid = readEbmlVint(buf, sp, true);
+        if (!cid) { break; }
+        sp += cid.length;
+        var csz = readEbmlVint(buf, sp, false);
+        if (!csz) { break; }
+        sp += csz.length;
+        var cend = csz.value < 0 ? segEnd : Math.min(segEnd, sp + csz.value);
+        if (cid.value === 0x1654AE6B) {
+            parseMkvTracksPayload(buf, sp, cend, result.audio, result.subtitles);
+            if (result.subtitles.length > 0 || result.audio.length > 0) {
+                break;
+            }
+        } else if (cid.value === 0x114D9B74 && result.tracksOffset === null) {
+            // SeekHead: check if Tracks (0x1654AE6B) lives later in the file
+            var shp = sp;
+            while (shp < cend) {
+                var shId = readEbmlVint(buf, shp, true);
+                if (!shId) { break; }
+                shp += shId.length;
+                var shSz = readEbmlVint(buf, shp, false);
+                if (!shSz) { break; }
+                shp += shSz.length;
+                var shEnd = shSz.value < 0 ? cend : Math.min(cend, shp + shSz.value);
+                if (shId.value === 0x4DBB) {
+                    var seekTargetId = 0;
+                    var seekRelPos = -1;
+                    var kp = shp;
+                    while (kp < shEnd) {
+                        var kid = readEbmlVint(buf, kp, true);
+                        if (!kid) { break; }
+                        kp += kid.length;
+                        var ksz = readEbmlVint(buf, kp, false);
+                        if (!ksz) { break; }
+                        kp += ksz.length;
+                        var kend = ksz.value < 0 ? shEnd : Math.min(shEnd, kp + ksz.value);
+                        if (kid.value === 0x53AB) {
+                            seekTargetId = readEbmlUint(buf, kp, kend);
+                        } else if (kid.value === 0x53AC) {
+                            seekRelPos = readEbmlUint(buf, kp, kend);
+                        }
+                        if (kend <= kp && ksz.value !== 0) { break; }
+                        kp = kend;
+                    }
+                    if (seekTargetId === 0x1654AE6B && seekRelPos >= 0) {
+                        result.tracksOffset = segDataStart + seekRelPos;
+                    }
+                }
+                if (shEnd <= shp && shSz.value !== 0) { break; }
+                shp = shEnd;
+            }
+        } else if (cid.value === 0x1F43B675) {
+            // Reached first Cluster; stop scanning initial header
+            break;
+        }
+        if (cend <= sp && csz.value !== 0) { break; }
+        sp = cend;
+    }
+    return result;
+}
+
+function readMp4BoxHeader(buf, offset, limit) {
+    if (!buf || offset + 8 > limit) {
+        return null;
+    }
+    var size = buf.readUInt32BE(offset);
+    var type = buf.toString('ascii', offset + 4, offset + 8);
+    var headerLen = 8;
+    if (size === 1) {
+        if (offset + 16 > limit) {
+            return null;
+        }
+        var hi = buf.readUInt32BE(offset + 8);
+        var lo = buf.readUInt32BE(offset + 12);
+        size = hi * 4294967296 + lo;
+        headerLen = 16;
+    } else if (size === 0) {
+        size = limit - offset;
+    }
+    if (size < headerLen) {
+        return null;
+    }
+    return {
+        type: type,
+        start: offset,
+        dataStart: offset + headerLen,
+        end: Math.min(limit, offset + size),
+        rawEnd: offset + size
+    };
+}
+
+function normalizeMp4SampleEntryCodec(fourcc) {
+    var code = String(fourcc || '').trim().toLowerCase();
+    if (!code) { return ''; }
+    if (code === 'mp4a') { return 'AAC'; }
+    if (code === 'ac-3' || code === 'ac3') { return 'AC3'; }
+    if (code === 'ec-3' || code === 'ec3') { return 'EAC3'; }
+    if (code === 'opus') { return 'OPUS'; }
+    if (code === 'flac') { return 'FLAC'; }
+    if (code === 'alac') { return 'ALAC'; }
+    if (code === '.mp3' || code === 'mp3') { return 'MP3'; }
+    if (code.indexOf('dts') === 0) { return 'DTS'; }
+    if (code === 'tx3g' || code === 'text') { return 'TX3G'; }
+    if (code === 'wvtt') { return 'VTT'; }
+    if (code === 'stpp') { return 'TTML'; }
+    if (code === 'c608' || code === 'c708' || code === 'clcp') { return 'CC'; }
+    return String(fourcc || '').trim().toUpperCase();
+}
+
+function parseMp4TrackMeta(buf) {
+    var result = { format: 'mp4', audio: [], subtitles: [], moovOffset: null };
+    if (!buf || buf.length < 16) {
+        return result;
+    }
+    var pos = 0;
+    while (pos + 8 <= buf.length) {
+        var box = readMp4BoxHeader(buf, pos, buf.length);
+        if (!box) { break; }
+        if (box.type === 'mdat' && box.rawEnd > buf.length) {
+            result.moovOffset = box.rawEnd;
+        }
+        if (box.type === 'moov') {
+            var mp = box.dataStart;
+            while (mp + 8 <= box.end) {
+                var child = readMp4BoxHeader(buf, mp, box.end);
+                if (!child) { break; }
+                if (child.type === 'trak') {
+                    var tp = child.dataStart;
+                    while (tp + 8 <= child.end) {
+                        var tbox = readMp4BoxHeader(buf, tp, child.end);
+                        if (!tbox) { break; }
+                        if (tbox.type === 'mdia') {
+                            var mdLang = '';
+                            var mdHandler = '';
+                            var mdName = '';
+                            var mdCodec = '';
+                            var mdChannels = 0;
+                            var mdp = tbox.dataStart;
+                            while (mdp + 8 <= tbox.end) {
+                                var mbox = readMp4BoxHeader(buf, mdp, tbox.end);
+                                if (!mbox) { break; }
+                                if (mbox.type === 'mdhd' && mbox.dataStart + 22 <= mbox.end) {
+                                    var ver = buf[mbox.dataStart];
+                                    var langOff = ver === 1 ? (mbox.dataStart + 32) : (mbox.dataStart + 20);
+                                    if (langOff + 2 <= mbox.end) {
+                                        var packed = buf.readUInt16BE(langOff);
+                                        var c1 = ((packed >> 10) & 0x1F) + 0x60;
+                                        var c2 = ((packed >> 5) & 0x1F) + 0x60;
+                                        var c3 = (packed & 0x1F) + 0x60;
+                                        if (c1 >= 0x61 && c1 <= 0x7A && c2 >= 0x61 && c2 <= 0x7A && c3 >= 0x61 && c3 <= 0x7A) {
+                                            mdLang = String.fromCharCode(c1, c2, c3);
+                                        }
+                                    }
+                                } else if (mbox.type === 'hdlr' && mbox.dataStart + 12 <= mbox.end) {
+                                    mdHandler = buf.toString('ascii', mbox.dataStart + 8, mbox.dataStart + 12);
+                                    if (mbox.dataStart + 24 < mbox.end) {
+                                        var nameStart = mbox.dataStart + 24;
+                                        var nameEnd = mbox.end;
+                                        // Handle QuickTime Pascal string prefix if first byte matches remaining length
+                                        if (buf[nameStart] > 0 && (nameStart + 1 + buf[nameStart]) <= nameEnd && buf[nameStart] < 0x20) {
+                                            nameEnd = nameStart + 1 + buf[nameStart];
+                                            nameStart = nameStart + 1;
+                                        }
+                                        var rawHName = cleanProbedMetaStr(buf.toString('utf8', nameStart, nameEnd));
+                                        if (rawHName && !/^(subtitlehandler|soundhandler|videohandler|core media|iso media|gpac|lavf)/i.test(rawHName)) {
+                                            mdName = rawHName;
+                                        }
+                                    }
+                                } else if (mbox.type === 'minf') {
+                                    var minfPos = mbox.dataStart;
+                                    while (minfPos + 8 <= mbox.end) {
+                                        var minfChild = readMp4BoxHeader(buf, minfPos, mbox.end);
+                                        if (!minfChild) { break; }
+                                        if (minfChild.type === 'stbl') {
+                                            var stblPos = minfChild.dataStart;
+                                            while (stblPos + 8 <= minfChild.end) {
+                                                var stblChild = readMp4BoxHeader(buf, stblPos, minfChild.end);
+                                                if (!stblChild) { break; }
+                                                if (stblChild.type === 'stsd' && stblChild.dataStart + 16 <= stblChild.end) {
+                                                    var sampleEntry = readMp4BoxHeader(buf, stblChild.dataStart + 8, stblChild.end);
+                                                    if (sampleEntry && sampleEntry.type) {
+                                                        mdCodec = normalizeMp4SampleEntryCodec(sampleEntry.type);
+                                                        if (sampleEntry.dataStart + 18 <= sampleEntry.end) {
+                                                            var chCnt = buf.readUInt16BE(sampleEntry.dataStart + 16);
+                                                            if (chCnt > 0 && chCnt <= 16) {
+                                                                mdChannels = chCnt;
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                if (stblChild.end <= stblPos) { break; }
+                                                stblPos = stblChild.end;
+                                            }
+                                        }
+                                        if (minfChild.end <= minfPos) { break; }
+                                        minfPos = minfChild.end;
+                                    }
+                                }
+                                if (mbox.end <= mdp) { break; }
+                                mdp = mbox.end;
+                            }
+                            if (mdHandler === 'sbtl' || mdHandler === 'subt' || mdHandler === 'text' || mdHandler === 'clcp') {
+                                result.subtitles.push({
+                                    lang: mdLang,
+                                    name: mdName,
+                                    codec: mdCodec || (mdHandler === 'clcp' ? 'CC' : 'TX3G'),
+                                    forced: /forced/i.test(mdName || '')
+                                });
+                            } else if (mdHandler === 'soun') {
+                                var audTrack = { lang: mdLang, name: mdName, codec: mdCodec || '' };
+                                if (mdChannels > 0) {
+                                    audTrack.channels = mdChannels;
+                                }
+                                result.audio.push(audTrack);
+                            }
+                        }
+                        if (tbox.end <= tp) { break; }
+                        tp = tbox.end;
+                    }
+                }
+                if (child.end <= mp) { break; }
+                mp = child.end;
+            }
+            break;
+        }
+        if (box.end <= pos) { break; }
+        pos = box.end;
+    }
+    return result;
+}
+
+function isLikelyMp4MoovChild(buf, childOffset) {
+    if (!buf || childOffset + 8 > buf.length) {
+        return false;
+    }
+    var cType = buf.toString('ascii', childOffset + 4, childOffset + 8);
+    return cType === 'mvhd' || cType === 'trak' || cType === 'udta' || cType === 'meta' || cType === 'mvex' || cType === 'free' || cType === 'iods';
+}
+
+function findMp4MoovSlice(buf) {
+    if (!buf || buf.length < 16) {
+        return null;
+    }
+    for (var i = 4; i + 12 <= buf.length; i++) {
+        if (buf[i] === 0x6D && buf[i + 1] === 0x6F && buf[i + 2] === 0x6F && buf[i + 3] === 0x76) {
+            var boxSize = buf.readUInt32BE(i - 4);
+            var startPos = i - 4;
+            if (boxSize === 1 && i + 12 <= buf.length) {
+                var hiSize = buf.readUInt32BE(i + 4);
+                var loSize = buf.readUInt32BE(i + 8);
+                var bigSize = (hiSize * 4294967296) + loSize;
+                if (bigSize >= 16 && (bigSize <= (buf.length - startPos + 65536) || (bigSize <= 67108864 && isLikelyMp4MoovChild(buf, startPos + 16)))) {
+                    return buf.slice(startPos);
+                }
+            } else if (boxSize >= 16 && (boxSize <= (buf.length - startPos + 65536) || (boxSize <= 67108864 && isLikelyMp4MoovChild(buf, startPos + 8)))) {
+                return buf.slice(startPos);
+            }
+        }
+    }
+    return null;
+}
+function extractTrackMetaFromBuffer(buf, contentType, urlStr) {
+    if (!buf || buf.length === 0) {
+        return { format: 'unknown', audio: [], subtitles: [], tracksOffset: null };
+    }
+    var headStr = buf.toString('utf8', 0, Math.min(buf.length, 64)).trim();
+    if (headStr.indexOf('#EXTM3U') === 0 || /\.m3u8(?:$|[?#])/i.test(String(urlStr || '')) || /mpegurl/i.test(String(contentType || ''))) {
+        return parseHlsMasterTrackMeta(buf.toString('utf8'));
+    }
+    if ((buf.length >= 4 && buf[0] === 0x1A && buf[1] === 0x45 && buf[2] === 0xDF && buf[3] === 0xA3) ||
+        (buf.length >= 4 && buf[0] === 0x16 && buf[1] === 0x54 && buf[2] === 0xAE && buf[3] === 0x6B)) {
+        return parseMkvTrackMeta(buf);
+    }
+    if (buf.length >= 12) {
+        var box4 = buf.toString('ascii', 4, 8);
+        if (box4 === 'ftyp' || box4 === 'moov' || box4 === 'free' || box4 === 'wide' || box4 === 'mdat') {
+            return parseMp4TrackMeta(buf);
+        }
+    }
+    return { format: 'unknown', audio: [], subtitles: [], tracksOffset: null };
+}
 var latestStreamTelemetryKey = '';
 var activeRecordingSession = null;
 var scheduledDvrJobs = [];
@@ -335,9 +807,9 @@ function verifyLanPairingPin(clientIp, submittedPin) {
             locked: true,
             rotated: rotated,
             retryAfterSec: 60,
-            error: rotated
-                ? '5 failed attempts (60s cooldown) & 10 global fails reached — TV PIN rotated.'
-                : '5 failed PIN attempts — IP locked for 60s cooldown.'
+            error: rotated ?
+                '5 failed attempts (60s cooldown) & 10 global fails reached — TV PIN rotated.' :
+                '5 failed PIN attempts — IP locked for 60s cooldown.'
         };
     }
     return {
@@ -345,9 +817,9 @@ function verifyLanPairingPin(clientIp, submittedPin) {
         locked: false,
         rotated: rotated,
         retryAfterSec: 0,
-        error: rotated
-            ? 'Invalid PIN. Security alert: 10 global failures reached — TV PIN has rotated.'
-            : ('Invalid 4-digit TV PIN (' + (5 - rec.fails) + ' attempts left).')
+        error: rotated ?
+            'Invalid PIN. Security alert: 10 global failures reached — TV PIN has rotated.' :
+            ('Invalid 4-digit TV PIN (' + (5 - rec.fails) + ' attempts left).')
     };
 }
 
@@ -1234,7 +1706,7 @@ function buildRemoteSetupHtml(endpointUrl) {
     return [
         '<!DOCTYPE html><html><head><meta charset="utf-8">',
         '<meta name="viewport" content="width=device-width,initial-scale=1">',
-        '<title>VortixTV v2.2.4 Companion Setup & Backup</title>',
+        '<title>VortixTV v2.2.5 Companion Setup & Backup</title>',
         '<style>',
         'body{font-family:system-ui,-apple-system,sans-serif;background:#070b14;color:#f8fafc;margin:0;padding:18px;}',
         '.card{max-width:540px;margin:0 auto 16px auto;background:#111827;border:1px solid #1f2937;border-radius:14px;padding:20px;box-shadow:0 12px 30px rgba(0,0,0,0.55);}',
@@ -1256,7 +1728,7 @@ function buildRemoteSetupHtml(endpointUrl) {
         '.dvr-meta{font-size:12px;color:#cbd5e1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;}',
         '</style></head><body>',
         '<div class="card">',
-        '<h2><span>VortixTV v2.2.4 LAN Companion</span><span style="font-size:12px;background:#1e3a8a;color:#93c5fd;padding:3px 8px;border-radius:99px;">PIN Guarded</span></h2>',
+        '<h2><span>VortixTV v2.2.5 LAN Companion</span><span style="font-size:12px;background:#1e3a8a;color:#93c5fd;padding:3px 8px;border-radius:99px;">PIN Guarded</span></h2>',
         '<p style="font-size:13px;color:#cbd5e1;margin-top:0;">Enter the 4-digit pairing PIN shown on your Samsung TV screen (' + safeEndpointText + ').</p>',
         '<label>🔑 4-Digit TV Pairing PIN (Required)</label>',
         '<input id="pin" class="pin-input" maxlength="4" placeholder="0000" inputmode="numeric">',
@@ -1516,9 +1988,9 @@ function recordStreamTelemetry(key, u, data) {
                 var removed = entry.samples.shift();
                 entry.windowBytes = Math.max(0, entry.windowBytes - removed.bytes);
             }
-            var windowSpanSec = entry.samples.length > 1
-                ? Math.max(0.25, Math.min(2.5, (now - entry.samples[0].ts) / 1000))
-                : 2.5;
+            var windowSpanSec = entry.samples.length > 1 ?
+                Math.max(0.25, Math.min(2.5, (now - entry.samples[0].ts) / 1000)) :
+                2.5;
             entry.kbps = Math.round((entry.windowBytes * 8) / windowSpanSec);
         }
     }
@@ -1660,6 +2132,42 @@ function unregisterCatalogAbort(fn) {
     }
 }
 
+function registerLiveStreamAbort(fn) {
+    if (typeof fn === 'function' && activeLiveStreamAbortFns.indexOf(fn) === -1) {
+        activeLiveStreamAbortFns.push(fn);
+    }
+}
+
+function unregisterLiveStreamAbort(fn) {
+    var idx = activeLiveStreamAbortFns.indexOf(fn);
+    if (idx !== -1) {
+        activeLiveStreamAbortFns.splice(idx, 1);
+    }
+}
+
+function abortAllActiveVideoStreams() {
+    var abortedCount = 0;
+    if (activeLiveStreamAbortFns.length > 0) {
+        var fns = activeLiveStreamAbortFns.slice();
+        activeLiveStreamAbortFns = [];
+        for (var i = 0; i < fns.length; i++) {
+            try {
+                fns[i]();
+                abortedCount++;
+            } catch (eLiveAb) {}
+        }
+    }
+    if (activeVideoUpReq) {
+        try {
+            activeVideoUpReq.abort();
+            abortedCount++;
+        } catch (eAb) {}
+        activeVideoUpReq = null;
+        activeVideoStreamKey = '';
+    }
+    return abortedCount;
+}
+
 function resetAllProxySessions() {
     endpointCache = {};
     cookieJar = {};
@@ -1677,13 +2185,7 @@ function resetAllProxySessions() {
             } catch (eCatAb) {}
         }
     }
-    if (activeVideoUpReq) {
-        try {
-            activeVideoUpReq.abort();
-        } catch (eAb) {}
-        activeVideoUpReq = null;
-        activeVideoStreamKey = '';
-    }
+    abortAllActiveVideoStreams();
     try {
         if (httpAgent && typeof httpAgent.destroy === 'function') {
             httpAgent.destroy();
@@ -3072,14 +3574,14 @@ function proxyVideoStream(streamUrl, clientReq, clientRes, redirectsLeft, origin
             headers.Range = clientReq.headers.range;
         }
         var hasRangeHeader = Boolean(clientReq.headers && clientReq.headers.range);
-        var isSegmentOrSubRequest = /\.(?:m4s|aac|vtt|ts|m3u8|key|mp4|m4a)(\?|$)/i.test(safeTarget.path || '');
+        var isExplicitLiveQuery = Boolean(reqQuery.live === '1' || reqQuery.live === 'true');
+        var isXtreamLiveTsPath = /\/live\//i.test(safeTarget.path || '') && /\.ts(\?|$)/i.test(safeTarget.path || '');
+        var isSegmentOrSubRequest = !isExplicitLiveQuery && !isXtreamLiveTsPath &&
+            /\.(?:m4s|aac|vtt|ts|m3u8|key|mp4|m4a)(\?|$)/i.test(safeTarget.path || '');
+        var isLiveTvStream = Boolean(isExplicitLiveQuery || (!isVodStream && !isSegmentOrSubRequest));
         var isDifferentStream = Boolean(activeVideoStreamKey && activeVideoStreamKey !== streamKey);
-        if (!originKey && !isSegmentOrSubRequest && (isDifferentStream || (!hasRangeHeader && !isVodContainer)) && activeVideoUpReq) {
-            try {
-                activeVideoUpReq.abort();
-            } catch (eAbort) {}
-            activeVideoUpReq = null;
-            activeVideoStreamKey = '';
+        if (!originKey && !isSegmentOrSubRequest && (isLiveTvStream || isDifferentStream || (!hasRangeHeader && !isVodContainer))) {
+            abortAllActiveVideoStreams();
         }
         if (!clientRes._vortixErrBound) {
             clientRes._vortixErrBound = true;
@@ -3099,6 +3601,29 @@ function proxyVideoStream(streamUrl, clientReq, clientRes, redirectsLeft, origin
         var unbindStreamAbort = function() {};
         var m3u8Chunks = null;
         var activeStreamUpRes = null;
+        var firstByteGuardTimer = null;
+        var streamAborted = false;
+        function clearFirstByteGuard() {
+            if (firstByteGuardTimer) {
+                clearTimeout(firstByteGuardTimer);
+                firstByteGuardTimer = null;
+            }
+        }
+        function forceDestroyClientRes(statusCode) {
+            try {
+                if (!clientRes.headersSent && statusCode) {
+                    clientRes.writeHead(statusCode, { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' });
+                }
+                if (!clientRes.writableEnded && !clientRes.finished) {
+                    clientRes.end();
+                }
+            } catch (eForceEnd) {}
+            try {
+                if (clientRes.socket && !clientRes.socket.destroyed) {
+                    clientRes.socket.destroy();
+                }
+            } catch (eForceSock) {}
+        }
         var upReq = client.request({
             hostname: safeTarget.resolvedIp || safeTarget.hostname,
             port: safeTarget.port,
@@ -3107,12 +3632,13 @@ function proxyVideoStream(streamUrl, clientReq, clientRes, redirectsLeft, origin
             headers: headers,
             servername: safeTarget.hostname,
             agent: isHttps ? httpsAgent : httpAgent,
-            timeout: 45000,
+            timeout: isLiveTvStream ? 8000 : 45000,
             rejectUnauthorized: false
         }, function(upRes) {
             activeStreamUpRes = upRes;
-            if (clientRes.writableEnded || clientRes.finished) {
+            if (streamAborted || clientRes.writableEnded || clientRes.finished) {
                 unbindStreamAbort();
+                unregisterLiveStreamAbort(forceAbortLiveHandle);
                 try {
                     upRes.destroy();
                 } catch (eLateClose) {}
@@ -3122,6 +3648,8 @@ function proxyVideoStream(streamUrl, clientReq, clientRes, redirectsLeft, origin
             storeSetCookies(safeTarget.hostname, upRes.headers['set-cookie'], lastActiveMac);
             if ([301, 302, 303, 307, 308].indexOf(upRes.statusCode) !== -1 && upRes.headers.location) {
                 unbindStreamAbort();
+                unregisterLiveStreamAbort(forceAbortLiveHandle);
+                clearFirstByteGuard();
                 activeStreamUpRes = null;
                 upRes.resume();
                 proxyVideoStream(url.resolve(streamUrl, upRes.headers.location), clientReq, clientRes, redirectsLeft - 1, streamKey);
@@ -3134,6 +3662,8 @@ function proxyVideoStream(streamUrl, clientReq, clientRes, redirectsLeft, origin
             }
             upRes.on('error', function(uErr) {
                 unbindStreamAbort();
+                unregisterLiveStreamAbort(forceAbortLiveHandle);
+                clearFirstByteGuard();
                 m3u8Chunks = null;
                 if (telemetryFlushTimer) {
                     clearTimeout(telemetryFlushTimer);
@@ -3159,6 +3689,22 @@ function proxyVideoStream(streamUrl, clientReq, clientRes, redirectsLeft, origin
                 /\.m3u8(\?|$)/i.test(safeTarget.path || '')
             );
 
+            // Fast-fail upstream HTTP errors on Live TV immediately without piping error HTML into AVPlay
+            if (isLiveTvStream && upRes.statusCode >= 400) {
+                unbindStreamAbort();
+                unregisterLiveStreamAbort(forceAbortLiveHandle);
+                clearFirstByteGuard();
+                try { upRes.resume(); } catch (eErrRes) {}
+                try { upReq.abort(); } catch (eErrAb) {}
+                if (!clientRes.headersSent) {
+                    clientRes.writeHead(upRes.statusCode, { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' });
+                }
+                if (!clientRes.writableEnded && !clientRes.finished) {
+                    clientRes.end();
+                }
+                return;
+            }
+
             if (isM3u8 && (upRes.statusCode === 200 || upRes.statusCode === 206)) {
                 m3u8Chunks = [];
                 var m3u8Bytes = 0;
@@ -3175,6 +3721,8 @@ function proxyVideoStream(streamUrl, clientReq, clientRes, redirectsLeft, origin
                 });
                 upRes.on('end', function() {
                     unbindStreamAbort();
+                    unregisterLiveStreamAbort(forceAbortLiveHandle);
+                    clearFirstByteGuard();
                     if (!m3u8Chunks || clientRes.writableEnded || clientRes.finished) {
                         m3u8Chunks = null;
                         return;
@@ -3212,6 +3760,18 @@ function proxyVideoStream(streamUrl, clientReq, clientRes, redirectsLeft, origin
                 return;
             }
 
+            // Fast-fail Live TV responses that falsely return 200 OK with text/html error pages
+            if (isLiveTvStream && contentType.indexOf('text/html') !== -1) {
+                unbindStreamAbort();
+                unregisterLiveStreamAbort(forceAbortLiveHandle);
+                clearFirstByteGuard();
+                recordStreamTelemetry(streamKey, streamUrl, { code: 502, isHtmlError: true, contentType: contentType });
+                try { upRes.resume(); } catch (eHtmlRes) {}
+                try { upReq.abort(); } catch (eHtmlAb) {}
+                forceDestroyClientRes(502);
+                return;
+            }
+
             var resHeaders = {
                 'Access-Control-Allow-Origin': '*',
                 'Access-Control-Expose-Headers': '*',
@@ -3229,38 +3789,121 @@ function proxyVideoStream(streamUrl, clientReq, clientRes, redirectsLeft, origin
                 resHeaders['Accept-Ranges'] = 'bytes';
             }
 
-            if (!clientRes.headersSent) {
-                clientRes.writeHead(upRes.statusCode || 200, resHeaders);
-            }
-            upRes.on('data', function(chunk) {
-                var len = chunk ? chunk.length : 0;
-                accumulatedBytes += len;
-                var now = Date.now();
-                if (now - lastTelemetryFlushTs >= 500) {
-                    flushAccumulatedBytes();
-                } else if (!telemetryFlushTimer) {
-                    telemetryFlushTimer = setTimeout(function() {
-                        telemetryFlushTimer = null;
-                        flushAccumulatedBytes();
-                    }, 500);
+            var committedToClient = false;
+            function commitAndPipeLive(firstChunk) {
+                if (committedToClient || streamAborted || clientRes.writableEnded || clientRes.finished) {
+                    return;
                 }
-            });
+                committedToClient = true;
+                clearFirstByteGuard();
+                try {
+                    if (isLiveTvStream && typeof upReq.setTimeout === 'function') {
+                        upReq.setTimeout(12000);
+                    }
+                } catch (eSetTo) {}
+                if (!clientRes.headersSent) {
+                    clientRes.writeHead(upRes.statusCode || 200, resHeaders);
+                }
+                if (firstChunk && firstChunk.length > 0) {
+                    try {
+                        clientRes.write(firstChunk);
+                    } catch (eWrFirst) {}
+                }
+                upRes.pipe(clientRes);
+            }
+
+            if (isLiveTvStream && !isDashManifest) {
+                // Gate 200 OK until first valid media bytes arrive (6.5s max) so idle 0-byte feeds and HTML 200 pages fail fast instead of hanging Tizen 4.0 AVPlay
+                firstByteGuardTimer = setTimeout(function() {
+                    firstByteGuardTimer = null;
+                    if (committedToClient || streamAborted) {
+                        return;
+                    }
+                    streamAborted = true;
+                    unbindStreamAbort();
+                    unregisterLiveStreamAbort(forceAbortLiveHandle);
+                    recordStreamTelemetry(streamKey, streamUrl, { err: new Error('Live stream stalled with 0 bytes') });
+                    try { upReq.abort(); } catch (eFbAb) {}
+                    try { upRes.destroy(); } catch (eFbRes) {}
+                    forceDestroyClientRes(504);
+                }, 6500);
+
+                upRes.on('data', function(chunk) {
+                    var len = chunk ? chunk.length : 0;
+                    if (!committedToClient) {
+                        if (len === 0) {
+                            return;
+                        }
+                        var sniffed = sniffStreamPayload(chunk, contentType, streamUrl);
+                        if (sniffed && sniffed.isHtmlError) {
+                            streamAborted = true;
+                            unbindStreamAbort();
+                            unregisterLiveStreamAbort(forceAbortLiveHandle);
+                            clearFirstByteGuard();
+                            recordStreamTelemetry(streamKey, streamUrl, { code: 502, isHtmlError: true, contentType: contentType });
+                            try { upReq.abort(); } catch (eSnAb) {}
+                            try { upRes.destroy(); } catch (eSnRes) {}
+                            forceDestroyClientRes(502);
+                            return;
+                        }
+                        accumulatedBytes += len;
+                        flushAccumulatedBytes();
+                        commitAndPipeLive(chunk);
+                        return;
+                    }
+                    accumulatedBytes += len;
+                    var now = Date.now();
+                    if (now - lastTelemetryFlushTs >= 500) {
+                        flushAccumulatedBytes();
+                    } else if (!telemetryFlushTimer) {
+                        telemetryFlushTimer = setTimeout(function() {
+                            telemetryFlushTimer = null;
+                            flushAccumulatedBytes();
+                        }, 500);
+                    }
+                });
+            } else {
+                if (!clientRes.headersSent) {
+                    clientRes.writeHead(upRes.statusCode || 200, resHeaders);
+                }
+                upRes.on('data', function(chunk) {
+                    var len = chunk ? chunk.length : 0;
+                    accumulatedBytes += len;
+                    var now = Date.now();
+                    if (now - lastTelemetryFlushTs >= 500) {
+                        flushAccumulatedBytes();
+                    } else if (!telemetryFlushTimer) {
+                        telemetryFlushTimer = setTimeout(function() {
+                            telemetryFlushTimer = null;
+                            flushAccumulatedBytes();
+                        }, 500);
+                    }
+                });
+                upRes.pipe(clientRes);
+            }
+
             upRes.on('end', function() {
                 unbindStreamAbort();
+                unregisterLiveStreamAbort(forceAbortLiveHandle);
+                clearFirstByteGuard();
                 if (telemetryFlushTimer) {
                     clearTimeout(telemetryFlushTimer);
                     telemetryFlushTimer = null;
                 }
                 flushAccumulatedBytes();
+                if (!committedToClient && !streamAborted && !clientRes.writableEnded && !clientRes.finished) {
+                    forceDestroyClientRes(502);
+                }
             });
             upRes.on('close', function() {
+                unregisterLiveStreamAbort(forceAbortLiveHandle);
+                clearFirstByteGuard();
                 if (telemetryFlushTimer) {
                     clearTimeout(telemetryFlushTimer);
                     telemetryFlushTimer = null;
                 }
                 flushAccumulatedBytes();
             });
-            upRes.pipe(clientRes);
         });
         upReq.on('socket', function(sock) {
             guardUpstreamSocketLookup(sock, upReq);
@@ -3276,33 +3919,32 @@ function proxyVideoStream(streamUrl, clientReq, clientRes, redirectsLeft, origin
             }
         });
         upReq.on('timeout', function() {
+            streamAborted = true;
             unbindStreamAbort();
+            unregisterLiveStreamAbort(forceAbortLiveHandle);
+            clearFirstByteGuard();
             recordStreamTelemetry(streamKey, streamUrl, { err: new Error('Stream upstream timeout') });
             try {
                 upReq.abort();
             } catch (eTo) {}
-            if (!clientRes.headersSent) {
-                clientRes.writeHead(504);
+            if (activeStreamUpRes) {
+                try { activeStreamUpRes.destroy(); } catch (eToRes) {}
+                activeStreamUpRes = null;
             }
-            try {
-                if (!clientRes.writableEnded && !clientRes.finished) {
-                    clientRes.end();
-                }
-            } catch (eToEnd) {}
+            forceDestroyClientRes(504);
         });
         upReq.on('error', function(e) {
+            streamAborted = true;
             unbindStreamAbort();
+            unregisterLiveStreamAbort(forceAbortLiveHandle);
+            clearFirstByteGuard();
             recordStreamTelemetry(streamKey, streamUrl, { err: e });
-            if (!clientRes.headersSent) {
-                clientRes.writeHead(502);
-            }
-            try {
-                if (!clientRes.writableEnded && !clientRes.finished) {
-                    clientRes.end();
-                }
-            } catch (eReqEnd) {}
+            forceDestroyClientRes(502);
         });
         function onClientClose() {
+            streamAborted = true;
+            unregisterLiveStreamAbort(forceAbortLiveHandle);
+            clearFirstByteGuard();
             if (telemetryFlushTimer) {
                 clearTimeout(telemetryFlushTimer);
                 telemetryFlushTimer = null;
@@ -3324,6 +3966,35 @@ function proxyVideoStream(streamUrl, clientReq, clientRes, redirectsLeft, origin
                 } catch (eClRes) {}
                 activeStreamUpRes = null;
             }
+        }
+        function forceAbortLiveHandle() {
+            if (streamAborted) {
+                return;
+            }
+            streamAborted = true;
+            unbindStreamAbort();
+            clearFirstByteGuard();
+            if (telemetryFlushTimer) {
+                clearTimeout(telemetryFlushTimer);
+                telemetryFlushTimer = null;
+            }
+            flushAccumulatedBytes();
+            if (activeVideoUpReq === upReq) {
+                activeVideoUpReq = null;
+                activeVideoStreamKey = '';
+            }
+            if (!isSecondaryRange && streamTelemetryMap[streamKey]) {
+                streamTelemetryMap[streamKey].active = false;
+            }
+            try { upReq.abort(); } catch (eFaReq) {}
+            if (activeStreamUpRes) {
+                try { activeStreamUpRes.destroy(); } catch (eFaRes) {}
+                activeStreamUpRes = null;
+            }
+            forceDestroyClientRes(499);
+        }
+        if (isLiveTvStream || !isSegmentOrSubRequest) {
+            registerLiveStreamAbort(forceAbortLiveHandle);
         }
         unbindStreamAbort = bindPrematureClientAbort(clientReq, clientRes, onClientClose);
         upReq.end();
@@ -3371,6 +4042,13 @@ function startProxyServer(port) {
             resetAllProxySessions();
             res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
             res.end(JSON.stringify({ ok: true, status: 'session_reset', ts: Date.now() }));
+            return;
+        }
+
+        if (parsedUrl.pathname === '/abort-streams') {
+            var abortedLiveCount = abortAllActiveVideoStreams();
+            res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+            res.end(JSON.stringify({ ok: true, aborted: abortedLiveCount, ts: Date.now() }));
             return;
         }
 
@@ -4476,6 +5154,197 @@ function startProxyServer(port) {
             return;
         }
 
+        if (parsedUrl.pathname === '/track-meta' && ((parsedUrl.query && parsedUrl.query.url) || req.headers['x-target-url'])) {
+            var rawMetaUrl = String((parsedUrl.query && parsedUrl.query.url) || req.headers['x-target-url'] || '').trim();
+            var metaUa = String((parsedUrl.query && parsedUrl.query.ua) || req.headers['x-vod-ua'] || VLC_UA).trim();
+            var metaRef = String((parsedUrl.query && parsedUrl.query.referer) || req.headers['x-vod-referer'] || lastPortalReferer || '').trim();
+            var metaCookie = String((parsedUrl.query && parsedUrl.query.cookie) || req.headers['x-vod-cookie'] || '').trim();
+            var cachedMetaEntry = trackMetaCache[rawMetaUrl];
+            if (cachedMetaEntry && (Date.now() - cachedMetaEntry.ts) < TRACK_META_CACHE_TTL_MS) {
+                res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                res.end(JSON.stringify(cachedMetaEntry.data));
+                return;
+            }
+            var metaDone = false;
+            var sendMetaResult = function(payload, cacheable) {
+                if (metaDone) {
+                    return;
+                }
+                metaDone = true;
+                if (cacheable) {
+                    trackMetaCache[rawMetaUrl] = { ts: Date.now(), data: payload };
+                    var tmKeys = Object.keys(trackMetaCache);
+                    if (tmKeys.length > 50) {
+                        delete trackMetaCache[tmKeys[0]];
+                    }
+                }
+                if (!res.headersSent) {
+                    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                }
+                try {
+                    res.end(JSON.stringify(payload));
+                } catch (eMetaEnd) {}
+            };
+            var parseContentRangeTotal = function(hdrs) {
+                if (!hdrs) {
+                    return 0;
+                }
+                var cr = String(hdrs['content-range'] || '');
+                var mCr = cr.match(/bytes\s+\d+-\d+\/(\d+)/i);
+                if (mCr && mCr[1]) {
+                    return Number(mCr[1]) || 0;
+                }
+                return 0;
+            };
+            var fetchMetaRange = function(targetUrl, rangeStart, maxBytes, hopsLeft, cb) {
+                if (metaDone) {
+                    return;
+                }
+                if (hopsLeft <= 0) {
+                    cb(null, null, '', targetUrl, 0);
+                    return;
+                }
+                validateSafeUpstreamUrl(targetUrl, function(ssrfErr, safeTarget) {
+                    if (ssrfErr || !safeTarget) {
+                        cb(ssrfErr || new Error('Blocked URL'), null, '', targetUrl, 0);
+                        return;
+                    }
+                    var isHttpsM = safeTarget.protocol === 'https:';
+                    var mClient = isHttpsM ? https : http;
+                    var mHeaders = {
+                        'User-Agent': metaUa || VLC_UA,
+                        'Accept': '*/*',
+                        'Range': 'bytes=' + rangeStart + '-' + (rangeStart + maxBytes - 1),
+                        'Connection': 'keep-alive',
+                        'Host': safeTarget.host
+                    };
+                    if (metaRef) {
+                        mHeaders.Referer = metaRef;
+                    }
+                    if (metaCookie) {
+                        mHeaders.Cookie = metaCookie;
+                    }
+                    var settled = false;
+                    var finishRange = function(err, buf, cType, finalU, totalSize) {
+                        if (settled) {
+                            return;
+                        }
+                        settled = true;
+                        cb(err, buf, cType, finalU, totalSize || 0);
+                    };
+                    var mReq = mClient.request({
+                        hostname: safeTarget.resolvedIp || safeTarget.hostname,
+                        port: safeTarget.port,
+                        path: safeTarget.path,
+                        method: 'GET',
+                        headers: mHeaders,
+                        servername: safeTarget.hostname,
+                        agent: isHttpsM ? httpsAgent : httpAgent,
+                        timeout: 4000,
+                        rejectUnauthorized: false
+                    }, function(mRes) {
+                        var sc = Number(mRes.statusCode) || 200;
+                        if ([301, 302, 303, 307, 308].indexOf(sc) !== -1 && mRes.headers && mRes.headers.location) {
+                            var nextMUrl = url.resolve(targetUrl, mRes.headers.location);
+                            try { mRes.destroy(); } catch (eMD1) {}
+                            fetchMetaRange(nextMUrl, rangeStart, maxBytes, hopsLeft - 1, finishRange);
+                            return;
+                        }
+                        if (sc >= 400) {
+                            try { mRes.destroy(); } catch (eMD2) {}
+                            finishRange(new Error('HTTP ' + sc), null, '', targetUrl, 0);
+                            return;
+                        }
+                        var cType = String((mRes.headers && mRes.headers['content-type']) || '');
+                        var totalSize = parseContentRangeTotal(mRes.headers);
+                        var chunks = [];
+                        var totalLen = 0;
+                        mRes.on('data', function(chunk) {
+                            if (settled) {
+                                return;
+                            }
+                            chunks.push(chunk);
+                            totalLen += chunk.length;
+                            if (totalLen >= maxBytes) {
+                                try { mRes.destroy(); } catch (eMD3) {}
+                                finishRange(null, Buffer.concat(chunks, totalLen).slice(0, maxBytes), cType, targetUrl, totalSize);
+                            }
+                        });
+                        mRes.on('end', function() {
+                            finishRange(null, totalLen > 0 ? Buffer.concat(chunks, totalLen) : Buffer.alloc(0), cType, targetUrl, totalSize);
+                        });
+                        mRes.on('error', function() {
+                            finishRange(null, totalLen > 0 ? Buffer.concat(chunks, totalLen) : Buffer.alloc(0), cType, targetUrl, totalSize);
+                        });
+                    });
+                    mReq.on('socket', function(sock) {
+                        guardUpstreamSocketLookup(sock, mReq);
+                    });
+                    mReq.on('timeout', function() {
+                        try { mReq.abort(); } catch (eMt) {}
+                        finishRange(new Error('timeout'), null, '', targetUrl, 0);
+                    });
+                    mReq.on('error', function(e) {
+                        finishRange(e, null, '', targetUrl, 0);
+                    });
+                    mReq.end();
+                });
+            };
+            fetchMetaRange(rawMetaUrl, 0, TRACK_META_MAX_BYTES, 5, function(err, headBuf, cType, finalMetaUrl, totalSize) {
+                if (err || !headBuf || headBuf.length === 0) {
+                    sendMetaResult({ ok: false, format: 'unknown', audio: [], subtitles: [] }, false);
+                    return;
+                }
+                var parsed = extractTrackMetaFromBuffer(headBuf, cType, finalMetaUrl);
+                if (parsed.format === 'mkv' && parsed.subtitles.length === 0 && parsed.audio.length === 0 && parsed.tracksOffset && parsed.tracksOffset >= TRACK_META_MAX_BYTES) {
+                    // MKV Tracks element muxed near end of file — perform one bounded Range fetch at SeekHead offset
+                    fetchMetaRange(finalMetaUrl, parsed.tracksOffset, 131072, 2, function(err2, tailBuf) {
+                        if (!err2 && tailBuf && tailBuf.length > 8) {
+                            var tailParsed = parseMkvTrackMeta(tailBuf);
+                            sendMetaResult({
+                                ok: true,
+                                format: 'mkv',
+                                audio: tailParsed.audio || [],
+                                subtitles: tailParsed.subtitles || []
+                            }, true);
+                        } else {
+                            sendMetaResult({ ok: true, format: 'mkv', audio: [], subtitles: [] }, true);
+                        }
+                    });
+                    return;
+                }
+                if (parsed.format === 'mp4' && parsed.subtitles.length === 0 && parsed.audio.length === 0 && totalSize > TRACK_META_MAX_BYTES) {
+                    var hasKnownMoovOffset = Boolean(parsed.moovOffset && parsed.moovOffset > 0 && parsed.moovOffset < totalSize);
+                    var tailLen = hasKnownMoovOffset ? Math.min(3145728, Math.max(65536, totalSize - parsed.moovOffset)) : 524288;
+                    var tailStart = hasKnownMoovOffset ? parsed.moovOffset : Math.max(0, totalSize - tailLen);
+                    fetchMetaRange(finalMetaUrl, tailStart, tailLen, 2, function(err3, mp4TailBuf) {
+                        if (!err3 && mp4TailBuf && mp4TailBuf.length > 16) {
+                            var moovSlice = findMp4MoovSlice(mp4TailBuf);
+                            if (moovSlice) {
+                                var mp4TailParsed = parseMp4TrackMeta(moovSlice);
+                                sendMetaResult({
+                                    ok: true,
+                                    format: 'mp4',
+                                    audio: mp4TailParsed.audio || [],
+                                    subtitles: mp4TailParsed.subtitles || []
+                                }, true);
+                                return;
+                            }
+                        }
+                        sendMetaResult({ ok: true, format: 'mp4', audio: [], subtitles: [] }, true);
+                    });
+                    return;
+                }
+                sendMetaResult({
+                    ok: true,
+                    format: parsed.format || 'unknown',
+                    audio: parsed.audio || [],
+                    subtitles: parsed.subtitles || []
+                }, true);
+            });
+            return;
+        }
+
         if (parsedUrl.pathname === '/trailer-embed') {
             var embedVid = String((parsedUrl.query && parsedUrl.query.v) || '').trim();
             var embedAltsRaw = String((parsedUrl.query && parsedUrl.query.alts) || '').trim();
@@ -4894,6 +5763,7 @@ function startProxyServer(port) {
             var rawTargetUrl = String((parsedUrl.query && parsedUrl.query.url) || req.headers['x-target-url'] || '').trim();
             var isXmltvRoute = (parsedUrl.pathname === '/xmltv');
             var isM3uRoute = (parsedUrl.pathname === '/m3u');
+            var isXtreamRoute = (parsedUrl.pathname === '/xtream');
             var wantXmltvJson = isXmltvRoute && parsedUrl.query && String(parsedUrl.query.format || '').toLowerCase() === 'json';
             var bypassXmltvCache = isXmltvRoute && parsedUrl.query && String(parsedUrl.query.nocache || '') === '1';
             var isTextRoute = (isM3uRoute || isXmltvRoute);
@@ -4903,7 +5773,7 @@ function startProxyServer(port) {
             var remoteCookieOverride = sanitizeHeaderValue(req.headers['x-proxy-cookie'] || (parsedUrl.query && parsedUrl.query.cookie) || '');
             var xmltvBrowserUa = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
 
-            function startRemoteCatalogFetch(xmltvFilterTokens) {
+            var startRemoteCatalogFetch = function(xmltvFilterTokens) {
                 var filterHash = '';
                 if (Array.isArray(xmltvFilterTokens) && xmltvFilterTokens.length > 0) {
                     filterHash = '|f:' + crypto.createHash('md5').update(xmltvFilterTokens.join(',')).digest('hex').slice(0, 12);
@@ -4962,7 +5832,7 @@ function startProxyServer(port) {
                         } catch (eClose) {}
                     }
                 });
-                function sendCompactXmltvResult(compactObj) {
+                var sendCompactXmltvResult = function(compactObj) {
                     if (remoteDone) {
                         return;
                     }
@@ -4988,7 +5858,7 @@ function startProxyServer(port) {
                         });
                     }
                     res.end(compactJsonStr);
-                }
+                };
 
                 (function fetchRemoteWithRedirects(targetUrlStr, redirectsLeft, uaAttemptIdx) {
                     if (remoteDone) {
@@ -5012,6 +5882,10 @@ function startProxyServer(port) {
                         if (isXmltvRoute && uaAttemptIdx === 1) {
                             chosenUa = VLC_UA;
                         } else if (isM3uRoute && uaAttemptIdx === 1) {
+                            chosenUa = xmltvBrowserUa;
+                        } else if (isXtreamRoute && !remoteUaOverride && uaAttemptIdx === 1) {
+                            chosenUa = VLC_UA;
+                        } else if (isXtreamRoute && !remoteUaOverride && uaAttemptIdx === 2) {
                             chosenUa = xmltvBrowserUa;
                         }
                         var rHdrs = {
@@ -5042,6 +5916,9 @@ function startProxyServer(port) {
                         if (remoteCookieOverride && isM3uRoute) {
                             rHdrs.Cookie = remoteCookieOverride;
                         }
+                        var isFullXtreamDumpUrl = isXtreamRoute &&
+                            /[?&]action=(?:get_vod_streams|get_series)(?:&|$)/i.test(targetUrlStr) &&
+                            !/[?&]category_id=/i.test(targetUrlStr);
                         var rReq = hClient.request({
                             hostname: safeTarget.resolvedIp || safeTarget.hostname,
                             port: safeTarget.port,
@@ -5050,7 +5927,7 @@ function startProxyServer(port) {
                             headers: rHdrs,
                             servername: safeTarget.hostname,
                             agent: isHttpsTarget ? httpsAgent : httpAgent,
-                            timeout: isXmltvRoute ? 60000 : 35000,
+                            timeout: (isXmltvRoute || isFullXtreamDumpUrl) ? 60000 : 35000,
                             rejectUnauthorized: false
                         }, function(rRes) {
                             if ([301, 302, 303, 307, 308].indexOf(rRes.statusCode) !== -1 && rRes.headers.location) {
@@ -5062,6 +5939,11 @@ function startProxyServer(port) {
                             if ((isXmltvRoute || isM3uRoute) && (upstreamStatus === 401 || upstreamStatus === 403 || upstreamStatus === 406) && uaAttemptIdx === 0) {
                                 rRes.resume();
                                 fetchRemoteWithRedirects(rawTargetUrl, 8, 1);
+                                return;
+                            }
+                            if (isXtreamRoute && !remoteUaOverride && (upstreamStatus === 401 || upstreamStatus === 403 || upstreamStatus === 406) && uaAttemptIdx < 2) {
+                                rRes.resume();
+                                fetchRemoteWithRedirects(rawTargetUrl, 8, uaAttemptIdx + 1);
                                 return;
                             }
 
@@ -5095,7 +5977,7 @@ function startProxyServer(port) {
                                 var streamFailed = false;
                                 var maxZipBytes = 20 * 1024 * 1024;
 
-                                function abortOversizedXmltv(reasonMsg) {
+                                var abortOversizedXmltv = function(reasonMsg) {
                                     if (streamFailed) {
                                         return;
                                     }
@@ -5112,9 +5994,9 @@ function startProxyServer(port) {
                                             sendRemoteError(413, reasonMsg || 'XMLTV feed exceeds TV size limit');
                                         }
                                     }
-                                }
+                                };
 
-                                function finishStreamedXmltv() {
+                                var finishStreamedXmltv = function() {
                                     if (remoteDone || streamFailed) {
                                         return;
                                     }
@@ -5128,9 +6010,9 @@ function startProxyServer(port) {
                                     }
                                     var finalized = streamParser.finalize();
                                     sendCompactXmltvResult(finalized);
-                                }
+                                };
 
-                                function attachUtf8ToParser(readableSrc) {
+                                var attachUtf8ToParser = function(readableSrc) {
                                     var chunkBufs = [];
                                     var innerChecked = false;
                                     readableSrc.on('data', function(decChunk) {
@@ -5228,7 +6110,7 @@ function startProxyServer(port) {
                                             finishStreamedXmltv();
                                         }
                                     });
-                                }
+                                };
 
                                 if (contentEnc.indexOf('gzip') !== -1) {
                                     mode = 'pipe';
@@ -5437,7 +6319,7 @@ function startProxyServer(port) {
                         rReq.end();
                     });
                 })(rawTargetUrl, isXmltvRoute ? 8 : 5, 0);
-            }
+            };
 
             if (isXmltvRoute && req.method === 'POST') {
                 var filterBodyChunks = [];
@@ -5808,6 +6690,26 @@ function startDvrRecordingSession(opts, cb) {
     });
 }
 
+function launchScheduledDvrJob(targetJob, remMs) {
+    startDvrRecordingSession({
+        url: targetJob.url,
+        name: targetJob.chName + '_' + targetJob.progName,
+        ua: targetJob.ua,
+        referer: targetJob.referer,
+        scheduleId: targetJob.id,
+        stopAtMs: targetJob.stopTs * 1000,
+        maxDurationMs: remMs
+    }, function(startErr, sessObj) {
+        if (startErr || !sessObj) {
+            targetJob.status = 'failed';
+            targetJob.error = startErr ? startErr.message : 'Failed to start scheduled recording';
+        } else {
+            targetJob.fileName = sessObj.fileName || '';
+        }
+        saveScheduledDvrJobsSync();
+    });
+}
+
 function tickScheduledDvrJobs() {
     var nowMs = Date.now();
     var nowSec = Math.floor(nowMs / 1000);
@@ -5852,25 +6754,7 @@ function tickScheduledDvrJobs() {
                 cand.status = 'recording';
                 changed = true;
                 var remMs = Math.max(60000, Math.min(14400000, (cand.stopTs - nowSec) * 1000));
-                (function(targetJob) {
-                    startDvrRecordingSession({
-                        url: targetJob.url,
-                        name: targetJob.chName + '_' + targetJob.progName,
-                        ua: targetJob.ua,
-                        referer: targetJob.referer,
-                        scheduleId: targetJob.id,
-                        stopAtMs: targetJob.stopTs * 1000,
-                        maxDurationMs: remMs
-                    }, function(startErr, sessObj) {
-                        if (startErr || !sessObj) {
-                            targetJob.status = 'failed';
-                            targetJob.error = startErr ? startErr.message : 'Failed to start scheduled recording';
-                        } else {
-                            targetJob.fileName = sessObj.fileName || '';
-                        }
-                        saveScheduledDvrJobsSync();
-                    });
-                })(cand);
+                launchScheduledDvrJob(cand, remMs);
                 break;
             }
         }
@@ -5930,6 +6814,10 @@ module.exports = {
     resetAllProxySessions: resetAllProxySessions,
     bindPrematureClientAbort: bindPrematureClientAbort,
     pipeFileStreamSafely: pipeFileStreamSafely,
+    parseHlsMasterTrackMeta: parseHlsMasterTrackMeta,
+    parseMkvTrackMeta: parseMkvTrackMeta,
+    parseMp4TrackMeta: parseMp4TrackMeta,
+    extractTrackMetaFromBuffer: extractTrackMetaFromBuffer,
     getPairingPin: function() {
         return currentPairingPin;
     },
