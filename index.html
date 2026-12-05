@@ -3,9 +3,9 @@
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=1920, height=1080, initial-scale=1.0, user-scalable=no" />
-    <title>VortixTV v2.2.4 (MPEG-DASH + DRM)</title>
+    <title>VortixTV v2.2.5 (MPEG-DASH + DRM)</title>
     <script type="text/javascript" src="$WEBAPIS/webapis/webapis.js"></script>
-    <link rel="stylesheet" type="text/css" href="css/style.css" />
+    <link id="vortix-main-css" rel="stylesheet" type="text/css" href="css/style.css" />
 </head>
 <body class="theme-blue">
     <!-- Hardware Video Surface -->
@@ -41,315 +41,605 @@
         <div id="cols-wrap">
             <!-- Column 0: Modes -->
             <div id="col-modes" class="col focused">
-                <div class="col-header">MAIN MENU</div>
+                <div class="col-header" data-i18n="main_menu">MAIN MENU</div>
                 <div id="modes-list" class="col-list"></div>
             </div>
 
             <!-- Column 1: Categories -->
             <div id="col-cats" class="col">
-                <div id="cats-header" class="col-header">CATEGORIES</div>
+                <div id="cats-header" class="col-header" data-i18n="categories">CATEGORIES</div>
                 <div id="cats-list" class="col-list"></div>
             </div>
 
             <!-- Column 2: Channels / VOD / Series -->
             <div id="col-items" class="col">
-                <div id="items-header" class="col-header">CHANNELS</div>
+                <div id="items-header" class="col-header" data-i18n="channels">CHANNELS</div>
                 <div id="items-list" class="col-list"></div>
             </div>
 
             <!-- Column 3: Rich Preview & EPG -->
             <div id="col-info" class="col">
-                <div class="col-header">DETAILS &amp; EPG</div>
+                <div class="col-header" data-i18n="details_epg">DETAILS &amp; EPG</div>
                 <div id="preview-poster-wrap">
                     <img id="preview-poster" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="Poster" />
                 </div>
-                <div id="preview-title">Select an item</div>
+                <div id="preview-title" data-i18n="select_item">Select an item</div>
                 <div id="preview-meta"></div>
                 <div id="preview-epg-progress-wrap" class="preview-epg-bar-wrap">
                     <div id="preview-epg-progress-fill" class="preview-epg-bar-fill"></div>
                 </div>
                 <div id="preview-upnext-card" class="preview-upnext-card"></div>
-                <div id="preview-desc">Navigate with Left/Right/Up/Down arrows and press OK to play.</div>
+                <div id="preview-desc" data-i18n="nav_hint_default">Navigate with Left/Right/Up/Down arrows and press OK to play.</div>
+                <div id="preview-desc-hint" class="preview-desc-hint" aria-hidden="true"></div>
                 <div id="preview-quick-actions" class="quick-action-bar"></div>
             </div>
 
-            <!-- Standalone Settings Section (Replaces Columns 1-3 when Settings Mode is Active) -->
+            <!-- Standalone Categorized Settings Hub (Replaces Columns 1-3 when Settings Mode is Active) -->
             <div id="settings-modal" class="settings-section">
                 <div class="settings-workspace-box">
                     <div class="settings-workspace-header">
-                        <div class="settings-header-titles">
-                            <h2>
-                                <span class="settings-main-heading">Portal &amp; Profile Settings <small class="settings-eyebrow">SYSTEM &amp; PORTAL CONFIGURATION</small></span>
-                                <span class="settings-header-pills">
-                                    <span id="settings-conn-status" class="settings-conn-status">Ready</span>
-                                    <span id="settings-active-type-pill">Stalker MAC</span>
-                                </span>
-                            </h2>
+                        <div class="settings-header-left">
+                            <h2 class="settings-main-heading" data-i18n="settings_title">Settings</h2>
+                            <span id="settings-header-subtitle" class="settings-header-subtitle">General &mdash; Profiles &amp; Portal Credentials</span>
+                        </div>
+                        <div class="settings-header-meta">
+                            <span id="settings-active-type-pill" class="settings-meta-item settings-meta-protocol">Stalker MAC</span>
+                            <span class="settings-meta-sep" aria-hidden="true">&middot;</span>
+                            <span id="settings-conn-status" class="settings-conn-status" data-i18n="status_ready">Ready</span>
+                            <span class="settings-meta-sep" aria-hidden="true">&middot;</span>
+                            <span id="settings-version-pill" class="settings-meta-item settings-meta-version ltr-keep">v2.2.5</span>
                         </div>
                     </div>
 
-                    <div class="settings-workspace-grid">
-                        <!-- Left Pane: Portal Profile, Provider Protocol, Credentials & EPG Source -->
-                        <div class="settings-pane settings-pane-left">
-                            <div class="settings-card">
-                                <div class="settings-section-title">PORTAL PROFILE &amp; PROTOCOL</div>
-                                <div class="modal-row">
-                                    <div>
-                                        <label for="sel-profile">Active Profile</label>
-                                        <select id="sel-profile"></select>
-                                    </div>
-                                    <div>
-                                        <label for="inp-profile-name">Profile Name</label>
-                                        <input id="inp-profile-name" type="text" placeholder="Living Room IPTV" />
-                                    </div>
-                                </div>
-                                <label for="sel-provider-type">Provider Type (Click Tab or Cycle with Enter)</label>
-                                <div class="provider-tabs">
-                                    <div id="tab-prov-stalker" class="provider-tab active" data-prov="stalker">📡 Stalker MAC</div>
-                                    <div id="tab-prov-xtream" class="provider-tab" data-prov="xtream">🔑 Xtream Codes</div>
-                                    <div id="tab-prov-m3u" class="provider-tab" data-prov="m3u">📋 M3U Playlist</div>
-                                </div>
-                                <select id="sel-provider-type" style="display:none;">
-                                    <option value="stalker">Stalker MAC Portal (MAG STB)</option>
-                                    <option value="xtream">Xtream Codes API (Username &amp; Password)</option>
-                                    <option value="m3u">M3U / M3U8 Playlist (URL or Local File)</option>
-                                </select>
-                            </div>
+                    <div class="settings-hub-body">
+                        <!-- Settings Category Navigation Rail -->
+                        <nav id="settings-cat-rail" class="settings-cat-rail" aria-label="Settings Categories">
+                            <button type="button" id="settings-cat-general" class="settings-cat-item active" data-settings-cat="general" aria-current="true">
+                                <span class="settings-cat-icon" aria-hidden="true">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><line x1="6" y1="6.5" x2="6.01" y2="6.5"/><line x1="6" y1="17.5" x2="6.01" y2="17.5"/></svg>
+                                </span>
+                                <span class="settings-cat-copy">
+                                    <span class="settings-cat-title" data-i18n="settings_cat_general">General</span>
+                                    <span class="settings-cat-desc" data-i18n="settings_cat_general_desc">Profiles &amp; Portal Credentials</span>
+                                </span>
+                            </button>
 
-                            <div id="provider-fields-stalker" class="settings-card">
-                                <div class="settings-section-title">STALKER MAC CREDENTIALS</div>
-                                <label for="inp-portal">Portal Server URL</label>
-                                <input id="inp-portal" type="text" placeholder="http://example.com/stalker_portal/c/" />
-                                <label for="inp-mac">Device MAC Address</label>
-                                <input id="inp-mac" type="text" placeholder="00:1A:79:XX:XX:XX" />
-                            </div>
+                            <button type="button" id="settings-cat-appearance" class="settings-cat-item" data-settings-cat="appearance" aria-current="false">
+                                <span class="settings-cat-icon" aria-hidden="true">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+                                </span>
+                                <span class="settings-cat-copy">
+                                    <span class="settings-cat-title" data-i18n="settings_cat_appearance">Appearance</span>
+                                    <span class="settings-cat-desc" data-i18n="settings_cat_appearance_desc">UI Size, Theme &amp; Startup</span>
+                                </span>
+                            </button>
 
-                            <div id="provider-fields-xtream" class="settings-card" style="display:none;">
-                                <div class="settings-section-title">XTREAM CODES CREDENTIALS</div>
-                                <label for="inp-xtream-url">Server URL (http://host:port)</label>
-                                <input id="inp-xtream-url" type="text" placeholder="http://server.example.com:8080" />
-                                <div class="modal-row">
-                                    <div>
-                                        <label for="inp-xtream-user">Username</label>
-                                        <input id="inp-xtream-user" type="text" placeholder="username" />
-                                    </div>
-                                    <div>
-                                        <label for="inp-xtream-pass">Password</label>
-                                        <div class="pass-wrap">
-                                            <input id="inp-xtream-pass" type="password" placeholder="password" style="padding-right: 74px;" />
-                                            <span id="btn-xtream-pass-toggle" class="pass-toggle-btn" title="Show / Hide Password">Show</span>
+                            <button type="button" id="settings-cat-language" class="settings-cat-item" data-settings-cat="language" aria-current="false">
+                                <span class="settings-cat-icon" aria-hidden="true">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+                                </span>
+                                <span class="settings-cat-copy">
+                                    <span class="settings-cat-title" data-i18n="settings_cat_language">Language</span>
+                                    <span class="settings-cat-desc" data-i18n="settings_cat_language_desc">App Display Language</span>
+                                </span>
+                            </button>
+
+                            <button type="button" id="settings-cat-playback" class="settings-cat-item" data-settings-cat="playback" aria-current="false">
+                                <span class="settings-cat-icon" aria-hidden="true">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polygon points="10 8 16 12 10 16 10 8" fill="currentColor" stroke="none"/></svg>
+                                </span>
+                                <span class="settings-cat-copy">
+                                    <span class="settings-cat-title" data-i18n="settings_cat_playback">Playback</span>
+                                    <span class="settings-cat-desc" data-i18n="settings_cat_playback_desc">Buffer, Audio &amp; Subtitles</span>
+                                </span>
+                            </button>
+
+                            <button type="button" id="settings-cat-epg" class="settings-cat-item" data-settings-cat="epg" aria-current="false">
+                                <span class="settings-cat-icon" aria-hidden="true">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="9" y1="10" x2="9" y2="20"/></svg>
+                                </span>
+                                <span class="settings-cat-copy">
+                                    <span class="settings-cat-title" data-i18n="settings_cat_epg">EPG &amp; Network</span>
+                                    <span class="settings-cat-desc" data-i18n="settings_cat_epg_desc">XMLTV Guide &amp; Headers</span>
+                                </span>
+                            </button>
+
+                            <button type="button" id="settings-cat-parental" class="settings-cat-item" data-settings-cat="parental" aria-current="false">
+                                <span class="settings-cat-icon" aria-hidden="true">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                                </span>
+                                <span class="settings-cat-copy">
+                                    <span class="settings-cat-title" data-i18n="settings_cat_parental">Parental Controls</span>
+                                    <span class="settings-cat-desc" data-i18n="settings_cat_parental_desc">4-Digit PIN &amp; Content Lock</span>
+                                </span>
+                            </button>
+
+                            <button type="button" id="settings-cat-system" class="settings-cat-item" data-settings-cat="system" aria-current="false">
+                                <span class="settings-cat-icon" aria-hidden="true">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="3" width="12" height="18" rx="2"/><line x1="10" y1="17" x2="14" y2="17"/></svg>
+                                </span>
+                                <span class="settings-cat-copy">
+                                    <span class="settings-cat-title" data-i18n="settings_cat_system">System &amp; Remote</span>
+                                    <span class="settings-cat-desc" data-i18n="settings_cat_system_desc">Phone Setup &amp; Backup</span>
+                                </span>
+                            </button>
+
+                            <button type="button" id="settings-cat-about" class="settings-cat-item" data-settings-cat="about" aria-current="false">
+                                <span class="settings-cat-icon" aria-hidden="true">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+                                </span>
+                                <span class="settings-cat-copy">
+                                    <span class="settings-cat-title" data-i18n="settings_cat_about">About</span>
+                                    <span class="settings-cat-desc" data-i18n="settings_cat_about_desc">Version, GitHub &amp; Support</span>
+                                </span>
+                            </button>
+                        </nav>
+
+                        <!-- Right Detail Viewport + Persistent Action Footer -->
+                        <div class="settings-detail-stage">
+                            <div id="settings-panels-scroll" class="settings-panels-scroll">
+                                <!-- CATEGORY 1: GENERAL (Profiles & Stalker/Xtream/M3U Credentials) -->
+                                <section id="settings-panel-general" class="settings-cat-panel active" data-settings-cat="general" aria-label="General Settings">
+                                    <div class="settings-group">
+                                        <div class="settings-group-header">
+                                            <h3 class="settings-section-title" data-i18n="portal_profile">Portal Profile</h3>
+                                            <p class="settings-group-desc" data-i18n="portal_profile_desc">Manage multiple IPTV subscriptions and switch between profiles at any time.</p>
+                                        </div>
+                                        <div class="modal-row settings-field-row">
+                                            <div>
+                                                <label for="sel-profile" data-i18n="active_profile">Active Profile</label>
+                                                <select id="sel-profile"></select>
+                                            </div>
+                                            <div>
+                                                <label for="inp-profile-name" data-i18n="profile_name">Profile Name</label>
+                                                <input id="inp-profile-name" type="text" placeholder="Living Room IPTV" />
+                                            </div>
+                                        </div>
+                                        <div class="btn-row settings-inline-actions">
+                                            <button type="button" id="btn-profile-new" class="btn" data-i18n="btn_new_profile">+ New Profile</button>
+                                            <button type="button" id="btn-profile-del" class="btn btn-danger" data-i18n="btn_delete_profile">Delete Profile</button>
+                                            <button type="button" id="btn-test-conn" class="btn" data-i18n="btn_test_connection">Test Connection</button>
                                         </div>
                                     </div>
-                                </div>
+
+                                    <div class="settings-group">
+                                        <div class="settings-group-header">
+                                            <h3 class="settings-section-title" data-i18n="provider_protocol">Provider Protocol &amp; Credentials</h3>
+                                            <p class="settings-group-desc" data-i18n="provider_protocol_desc">Select your provider type below and enter its connection credentials.</p>
+                                        </div>
+                                        <label for="sel-provider-type" data-i18n="provider_type">Provider Type</label>
+                                        <div class="provider-tabs">
+                                            <button type="button" id="tab-prov-stalker" class="provider-tab active" data-prov="stalker">Stalker MAC</button>
+                                            <button type="button" id="tab-prov-xtream" class="provider-tab" data-prov="xtream">Xtream Codes</button>
+                                            <button type="button" id="tab-prov-m3u" class="provider-tab" data-prov="m3u">M3U Playlist</button>
+                                        </div>
+                                        <select id="sel-provider-type" style="display:none;">
+                                            <option value="stalker">Stalker MAC Portal (MAG STB)</option>
+                                            <option value="xtream">Xtream Codes API (Username &amp; Password)</option>
+                                            <option value="m3u">M3U / M3U8 Playlist (URL or Local File)</option>
+                                        </select>
+
+                                        <div id="provider-fields-stalker" class="settings-provider-fields">
+                                            <div class="settings-field-stack">
+                                                <label for="inp-portal" data-i18n="portal_server_url">Portal Server URL</label>
+                                                <input id="inp-portal" class="ltr-keep" type="text" placeholder="http://example.com/stalker_portal/c/" />
+                                            </div>
+                                            <div class="settings-field-stack">
+                                                <label for="inp-mac" data-i18n="device_mac">Device MAC Address</label>
+                                                <input id="inp-mac" class="ltr-keep" type="text" placeholder="00:1A:79:XX:XX:XX" />
+                                            </div>
+                                        </div>
+
+                                        <div id="provider-fields-xtream" class="settings-provider-fields" style="display:none;">
+                                            <div class="settings-field-stack">
+                                                <label for="inp-xtream-url" data-i18n="server_url">Server URL (http://host:port)</label>
+                                                <input id="inp-xtream-url" class="ltr-keep" type="text" placeholder="http://server.example.com:8080" />
+                                            </div>
+                                            <div class="modal-row settings-field-row">
+                                                <div>
+                                                    <label for="inp-xtream-user" data-i18n="username">Username</label>
+                                                    <input id="inp-xtream-user" class="ltr-keep" type="text" placeholder="username" />
+                                                </div>
+                                                <div>
+                                                    <label for="inp-xtream-pass" data-i18n="password">Password</label>
+                                                    <div class="pass-wrap">
+                                                        <input id="inp-xtream-pass" class="ltr-keep" type="password" placeholder="password" style="padding-right: 84px;" />
+                                                        <button type="button" id="btn-xtream-pass-toggle" class="pass-toggle-btn" title="Show / Hide Password" data-i18n="show">Show</button>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        <div id="provider-fields-m3u" class="settings-provider-fields" style="display:none;">
+                                            <div class="settings-field-stack">
+                                                <label for="inp-m3u-url" data-i18n="playlist_url">Playlist URL (M3U / M3U8)</label>
+                                                <input id="inp-m3u-url" class="ltr-keep" type="text" placeholder="https://example.com/playlist.m3u8" />
+                                            </div>
+                                            <div class="btn-row settings-m3u-file-row">
+                                                <button type="button" id="btn-m3u-file" class="btn settings-btn-auto" data-i18n="upload_m3u">Upload .M3U File</button>
+                                                <button type="button" id="btn-m3u-clear" class="btn settings-btn-auto" data-i18n="clear_local_file">Clear Local File</button>
+                                                <span id="m3u-file-status" class="settings-m3u-status" data-i18n="no_local_file">No local file loaded</span>
+                                                <input id="inp-m3u-file-hidden" type="file" accept=".m3u,.m3u8,audio/x-mpegurl,application/vnd.apple.mpegurl,text/plain" style="display:none;" />
+                                            </div>
+                                        </div>
+                                    </div>
+                                </section>
+
+                                <!-- CATEGORY 2: APPEARANCE (UI Size, UI Style, Startup & OSD) -->
+                                <section id="settings-panel-appearance" class="settings-cat-panel" data-settings-cat="appearance" aria-label="Appearance Settings">
+                                    <div class="settings-group">
+                                        <div class="settings-group-header">
+                                            <h3 class="settings-section-title" data-i18n="ui_style_title">UI Style &amp; Text Size</h3>
+                                            <p class="settings-group-desc" data-i18n="ui_style_desc">Customize accent colors and text scale for comfortable viewing from your couch.</p>
+                                        </div>
+                                        <div class="modal-row settings-field-row">
+                                            <div>
+                                                <label for="sel-theme" data-i18n="ui_color_theme">UI Color Theme</label>
+                                                <select id="sel-theme">
+                                                    <option value="blue">Classic Blue</option>
+                                                    <option value="purple">Royal Purple</option>
+                                                    <option value="cyan">Cyber Cyan</option>
+                                                    <option value="green">Emerald Green</option>
+                                                    <option value="red">Crimson Red</option>
+                                                    <option value="amber">Gold Amber</option>
+                                                    <option value="rose">Rose Quartz</option>
+                                                </select>
+                                                <span class="settings-field-hint">Accent color used across menus, focus rings, and guide progress bars.</span>
+                                            </div>
+                                            <div>
+                                                <label for="sel-ui-font-size" data-i18n="ui_font_size">UI Font Size</label>
+                                                <select id="sel-ui-font-size">
+                                                    <option value="compact" data-i18n="font_compact">Standard (Large TV)</option>
+                                                    <option value="large" selected="selected" data-i18n="font_large">Large (Default)</option>
+                                                    <option value="xlarge" data-i18n="font_xlarge">Extra Large (Small TV)</option>
+                                                </select>
+                                                <span class="settings-field-hint">Choose Extra Large for smaller screens or distant seating.</span>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <div class="settings-group">
+                                        <div class="settings-group-header">
+                                            <h3 class="settings-section-title" data-i18n="startup_osd_title">Startup &amp; On-Screen Display</h3>
+                                            <p class="settings-group-desc" data-i18n="startup_osd_desc">Control how VortixTV launches and how long player overlays remain visible.</p>
+                                        </div>
+                                        <div class="modal-row settings-field-row">
+                                            <div>
+                                                <label for="sel-startup-mode" data-i18n="startup_mode">Startup Mode</label>
+                                                <select id="sel-startup-mode">
+                                                    <option value="last_channel" selected="selected" data-i18n="startup_last_channel">Resume Last TV</option>
+                                                    <option value="guide" data-i18n="startup_guide">Open Main Guide</option>
+                                                    <option value="favorites" data-i18n="startup_favorites">Open ★ Favorites</option>
+                                                    <option value="profile_picker" data-i18n="startup_profile_picker">Profile Picker</option>
+                                                </select>
+                                                <span class="settings-field-hint">Screen shown automatically when opening the application.</span>
+                                            </div>
+                                            <div>
+                                                <label for="sel-osd-timeout" data-i18n="osd_timeout">OSD Info Bar Timeout</label>
+                                                <select id="sel-osd-timeout">
+                                                    <option value="3000" data-i18n="seconds_n" data-i18n-n="3">3 Seconds</option>
+                                                    <option value="5000" selected="selected" data-i18n="seconds_n" data-i18n-n="5">5 Seconds</option>
+                                                    <option value="8000" data-i18n="seconds_n" data-i18n-n="8">8 Seconds</option>
+                                                    <option value="10000" data-i18n="seconds_n" data-i18n-n="10">10 Seconds</option>
+                                                </select>
+                                                <span class="settings-field-hint">Auto-hide delay for the fullscreen channel and progress bar.</span>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </section>
+
+                                <!-- CATEGORY 3: LANGUAGE (App Display Language - 43 Global Languages + RTL) -->
+                                <section id="settings-panel-language" class="settings-cat-panel" data-settings-cat="language" aria-label="Language Settings">
+                                    <div class="settings-group">
+                                        <div class="settings-group-header">
+                                            <h3 class="settings-section-title" data-i18n="lang_section_title">Display Language</h3>
+                                            <p class="settings-group-desc" data-i18n="lang_section_desc">Choose your preferred language for menus, settings, guide, and player overlays. Changes apply immediately.</p>
+                                        </div>
+                                        <div class="lang-active-banner" id="lang-active-banner">
+                                            <div class="lang-active-meta">
+                                                <span class="lang-active-label" data-i18n="lang_active_label">Active Language</span>
+                                                <div class="lang-active-values">
+                                                    <span id="lang-active-native" class="lang-active-native">English</span>
+                                                    <span id="lang-active-english" class="lang-active-english">English</span>
+                                                </div>
+                                            </div>
+                                            <span id="lang-active-code" class="lang-active-code ltr-keep">EN</span>
+                                        </div>
+                                        <div id="language-picker-grid" class="language-picker-grid" role="listbox" aria-label="Display Languages"></div>
+                                    </div>
+                                </section>
+
+                                <!-- CATEGORY 4: PLAYBACK (All Playback-Related Settings) -->
+                                <section id="settings-panel-playback" class="settings-cat-panel" data-settings-cat="playback" aria-label="Playback Settings">
+                                    <div class="settings-group">
+                                        <div class="settings-group-header">
+                                            <h3 class="settings-section-title" data-i18n="streaming_buffering">Streaming &amp; Buffering</h3>
+                                            <p class="settings-group-desc" data-i18n="streaming_buffering_desc">Tune hardware AVPlay buffering speed and automatic playlist refresh intervals.</p>
+                                        </div>
+                                        <div class="modal-row settings-field-row">
+                                            <div>
+                                                <label for="sel-buffer-mode" data-i18n="buffer_profile">Buffer Profile</label>
+                                                <select id="sel-buffer-mode">
+                                                    <option value="fast" selected="selected" data-i18n="buffer_fast">Fast Zap (1s)</option>
+                                                    <option value="balanced" data-i18n="buffer_balanced">Balanced (2s)</option>
+                                                    <option value="stable" data-i18n="buffer_stable">Stable (4s)</option>
+                                                </select>
+                                                <span class="settings-field-hint">Use Balanced or Stable on slower Wi-Fi to reduce stream stalls.</span>
+                                            </div>
+                                            <div>
+                                                <label for="sel-playlist-auto-update" data-i18n="auto_update_playlist">Auto-Update Playlist</label>
+                                                <select id="sel-playlist-auto-update">
+                                                    <option value="startup" selected="selected" data-i18n="update_startup">Every Startup</option>
+                                                    <option value="6h" data-i18n="update_6h">Every 6 Hours</option>
+                                                    <option value="12h" data-i18n="update_12h">Every 12 Hours</option>
+                                                    <option value="24h" data-i18n="update_24h">Every 24 Hours</option>
+                                                    <option value="off" data-i18n="update_off">Manual Only</option>
+                                                </select>
+                                                <span class="settings-field-hint">Controls how often remote channel lists refresh in the background.</span>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <div class="settings-group">
+                                        <div class="settings-group-header">
+                                            <h3 class="settings-section-title" data-i18n="default_audio_sub">Default Audio &amp; Subtitle Languages</h3>
+                                            <p class="settings-group-desc" data-i18n="default_audio_sub_desc">Automatically select preferred language tracks when streams include multiple tracks.</p>
+                                        </div>
+                                        <div class="modal-row settings-field-row">
+                                            <div>
+                                                <label for="sel-pref-audio-lang" data-i18n="pref_audio_lang">Preferred Audio Language</label>
+                                                <select id="sel-pref-audio-lang">
+                                                    <option value="" data-i18n="stream_order_default">Default (Stream Order)</option>
+                                                    <option value="eng">English (EN)</option>
+                                                    <option value="ara">Arabic (AR)</option>
+                                                    <option value="spa">Spanish (ES)</option>
+                                                    <option value="fre">French (FR)</option>
+                                                    <option value="ger">German (DE)</option>
+                                                    <option value="tur">Turkish (TR)</option>
+                                                    <option value="por">Portuguese (PT)</option>
+                                                    <option value="ita">Italian (IT)</option>
+                                                    <option value="rus">Russian (RU)</option>
+                                                    <option value="hin">Hindi (HI)</option>
+                                                </select>
+                                                <span class="settings-field-hint">Falls back to the first stream track if the chosen language is unavailable.</span>
+                                            </div>
+                                            <div>
+                                                <label for="sel-pref-sub-lang" data-i18n="pref_sub_lang">Preferred Subtitle Language</label>
+                                                <select id="sel-pref-sub-lang">
+                                                    <option value="off" data-i18n="subs_off_default">Subtitles Off by Default</option>
+                                                    <option value="" data-i18n="stream_default">Stream Default</option>
+                                                    <option value="eng">English (EN)</option>
+                                                    <option value="ara">Arabic (AR)</option>
+                                                    <option value="spa">Spanish (ES)</option>
+                                                    <option value="fre">French (FR)</option>
+                                                    <option value="ger">German (DE)</option>
+                                                    <option value="tur">Turkish (TR)</option>
+                                                    <option value="por">Portuguese (PT)</option>
+                                                    <option value="ita">Italian (IT)</option>
+                                                    <option value="rus">Russian (RU)</option>
+                                                    <option value="hin">Hindi (HI)</option>
+                                                </select>
+                                                <span class="settings-field-hint">Can always be changed per channel or movie with the Blue button.</span>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </section>
+
+                                <!-- CATEGORY 5: EPG & NETWORK -->
+                                <section id="settings-panel-epg" class="settings-cat-panel" data-settings-cat="epg" aria-label="EPG and Network Settings">
+                                    <div class="settings-group">
+                                        <div class="settings-group-header">
+                                            <h3 class="settings-section-title" data-i18n="external_xmltv">External XMLTV Guide</h3>
+                                            <p class="settings-group-desc" data-i18n="external_xmltv_desc">Merge an external XMLTV feed and adjust schedule time-shift if guide hours appear offset.</p>
+                                        </div>
+                                        <div class="modal-row settings-field-row">
+                                            <div style="flex: 2;">
+                                                <label for="inp-epg-url" data-i18n="custom_epg_url">Custom XMLTV EPG URL (Optional)</label>
+                                                <input id="inp-epg-url" class="ltr-keep" type="text" placeholder="http://example.com/epg.xml or .xml.gz" />
+                                                <span class="settings-field-hint">Supports uncompressed .xml and gzipped .xml.gz XMLTV feeds.</span>
+                                            </div>
+                                            <div style="flex: 1;">
+                                                <label for="sel-epg-offset" data-i18n="epg_timeshift">EPG Time-Shift</label>
+                                                <select id="sel-epg-offset">
+                                                    <option value="-4">-4.0 Hours</option>
+                                                    <option value="-3">-3.0 Hours</option>
+                                                    <option value="-2">-2.0 Hours</option>
+                                                    <option value="-1">-1.0 Hour</option>
+                                                    <option value="0" selected="selected">0h (Auto UTC)</option>
+                                                    <option value="1">+1.0 Hour</option>
+                                                    <option value="2">+2.0 Hours</option>
+                                                    <option value="3">+3.0 Hours</option>
+                                                    <option value="4">+4.0 Hours</option>
+                                                </select>
+                                                <span class="settings-field-hint">Applies to programme start/end times.</span>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <div class="settings-group">
+                                        <div class="settings-group-header">
+                                            <h3 class="settings-section-title" data-i18n="http_headers">HTTP Stream Headers</h3>
+                                            <p class="settings-group-desc" data-i18n="http_headers_desc">Override the User-Agent or Referer header sent by the local proxy when providers require specific clients.</p>
+                                        </div>
+                                        <div class="modal-row settings-field-row">
+                                            <div style="flex: 0.95;">
+                                                <label for="sel-ua-preset" data-i18n="ua_preset">User-Agent Preset</label>
+                                                <select id="sel-ua-preset">
+                                                    <option value="default">Default (Auto)</option>
+                                                    <option value="vlc">VLC/3.0.20</option>
+                                                    <option value="tivimate">TiviMate/4.7.0</option>
+                                                    <option value="chrome">Chrome Desktop</option>
+                                                    <option value="tizen">Samsung Tizen TV</option>
+                                                    <option value="custom">Custom...</option>
+                                                </select>
+                                            </div>
+                                            <div style="flex: 1.45;">
+                                                <label for="inp-profile-ua" data-i18n="custom_ua">Custom User-Agent</label>
+                                                <input id="inp-profile-ua" class="ltr-keep" type="text" placeholder="Auto (VLC / MAG STB)" />
+                                            </div>
+                                        </div>
+                                        <div class="settings-field-stack">
+                                            <label for="inp-profile-referer" data-i18n="http_referer">HTTP Referer (Optional)</label>
+                                            <input id="inp-profile-referer" class="ltr-keep" type="text" placeholder="https://portal.example/" />
+                                            <span class="settings-field-hint">Leave blank unless your playlist provider checks the Referer header.</span>
+                                        </div>
+                                    </div>
+                                </section>
+
+                                <!-- CATEGORY 6: PARENTAL CONTROLS -->
+                                <section id="settings-panel-parental" class="settings-cat-panel" data-settings-cat="parental" aria-label="Parental Controls Settings">
+                                    <div class="settings-group">
+                                        <div class="settings-group-header">
+                                            <h3 class="settings-section-title" data-i18n="parental_pin_title">Parental Lock PIN</h3>
+                                            <p class="settings-group-desc" data-i18n="parental_pin_desc">Protect adult categories and restricted channels across Live TV, Movies, and Series with a 4-digit PIN.</p>
+                                        </div>
+                                        <div class="settings-parental-pin-wrap">
+                                            <label for="inp-pin" data-i18n="parental_pin_label">4-Digit Parental PIN</label>
+                                            <input id="inp-pin" class="ltr-keep" type="password" maxlength="4" placeholder="0000" />
+                                            <span class="settings-field-hint">Default PIN is <b>0000</b>. Change it to any 4 digits and press <b>Save &amp; Connect</b> to apply.</span>
+                                        </div>
+                                    </div>
+
+                                    <div class="settings-group">
+                                        <div class="settings-group-header">
+                                            <h3 class="settings-section-title" data-i18n="how_parental_works">How Parental Controls Work</h3>
+                                            <p class="settings-group-desc">Automatic protection for family-friendly viewing on Samsung Smart TVs.</p>
+                                        </div>
+                                        <div class="settings-info-list">
+                                            <div class="settings-info-row">
+                                                <span class="settings-info-key" data-i18n="protected_categories">Protected Categories</span>
+                                                <span class="settings-info-val" data-i18n="protected_categories_val">Adult, 18+, and XXX categories require PIN entry before opening.</span>
+                                            </div>
+                                            <div class="settings-info-row">
+                                                <span class="settings-info-key" data-i18n="session_unlock">Session Unlock</span>
+                                                <span class="settings-info-val" data-i18n="session_unlock_val">Once unlocked, restricted categories re-lock automatically when you close VortixTV.</span>
+                                            </div>
+                                            <div class="settings-info-row">
+                                                <span class="settings-info-key" data-i18n="hide_categories">Hide Categories</span>
+                                                <span class="settings-info-val" data-i18n="hide_categories_val">You can also hide or pin any category in the main guide using the Yellow remote button.</span>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </section>
+
+                                <!-- CATEGORY 7: SYSTEM & REMOTE -->
+                                <section id="settings-panel-system" class="settings-cat-panel" data-settings-cat="system" aria-label="System and Remote Settings">
+                                    <div class="settings-group">
+                                        <div class="settings-group-header">
+                                            <h3 class="settings-section-title" data-i18n="phone_wifi_setup">Phone / PC Wi-Fi Setup</h3>
+                                            <p class="settings-group-desc" data-i18n="phone_wifi_setup_desc">Avoid typing long URLs on the TV remote &mdash; push portals, M3U files, subtitles, or backups from your phone or PC.</p>
+                                        </div>
+                                        <div id="lan-setup-banner" class="lan-setup-banner">
+                                            <div class="lan-setup-left">
+                                                <div class="lan-setup-title-row">
+                                                    <span class="lan-setup-eyebrow" data-i18n="wifi_remote_setup">WI-FI REMOTE SETUP</span>
+                                                    <span id="lan-setup-qr-badge" class="lan-wifi-status" data-i18n="wifi_ready">Wi-Fi Ready</span>
+                                                </div>
+                                                <div class="lan-setup-copy">
+                                                    <span data-i18n="wifi_setup_copy">Open the Setup URL on a phone or PC &mdash; or scan the QR code &mdash; to push credentials, M3U playlists, or backups straight to your TV.</span>
+                                                </div>
+                                                <div class="lan-url-box">
+                                                    <span class="lan-url-label" data-i18n="setup_url_label">SETUP URL</span>
+                                                    <u id="lan-setup-url" class="ltr-keep">http://127.0.0.1:3001/setup</u>
+                                                </div>
+                                            </div>
+                                            <div class="lan-setup-right">
+                                                <div class="lan-setup-meta">
+                                                    <div class="lan-pin-card">
+                                                        <div class="lan-pin-labels">
+                                                            <span class="lan-pin-caption" data-i18n="pairing_pin_caption">4-DIGIT PAIRING PIN</span>
+                                                            <span class="lan-pin-sub" data-i18n="pairing_pin_sub">Enter on phone or PC to pair</span>
+                                                        </div>
+                                                        <span id="lan-pairing-pin-badge" class="lan-pin-pill ltr-keep">PIN: 4829</span>
+                                                    </div>
+                                                    <span class="lan-scan-hint" data-i18n="scan_qr_camera" data-i18n-suffix=" &rarr;">Scan QR with Camera &rarr;</span>
+                                                </div>
+                                                <div id="lan-setup-qr-wrap" class="lan-qr-box" title="Scan or visit URL on phone"></div>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <div class="settings-group">
+                                        <div class="settings-group-header">
+                                            <h3 class="settings-section-title" data-i18n="backup_cache_title">Backup &amp; Cache Maintenance</h3>
+                                            <p class="settings-group-desc" data-i18n="backup_cache_desc">Export your profiles and favorites, restore from a backup, or clear cached playlist data.</p>
+                                        </div>
+                                        <div class="btn-row settings-system-actions">
+                                            <button type="button" id="btn-backup-export" class="btn" data-i18n="btn_export_backup">Export Backup</button>
+                                            <button type="button" id="btn-backup-import" class="btn" data-i18n="btn_import_backup">Import Backup</button>
+                                            <button type="button" id="btn-restart" class="btn btn-warn" data-i18n="btn_clear_cache">Clear Cache &amp; Reload</button>
+                                        </div>
+                                    </div>
+                                </section>
+
+                                <!-- CATEGORY 8: ABOUT (Version, GitHub Repo Link & Ko-fi QR Code) -->
+                                <section id="settings-panel-about" class="settings-cat-panel" data-settings-cat="about" aria-label="About VortixTV">
+                                    <div class="settings-group about-group-compact">
+                                        <div class="settings-group-header about-header-row">
+                                            <div class="about-header-copy">
+                                                <h3 class="settings-section-title">VortixTV</h3>
+                                                <p class="settings-group-desc" data-i18n="about_tagline">Native Samsung Tizen 4.0+ Smart TV IPTV Player for Stalker MAC, Xtream Codes, M3U/M3U8, and MPEG-DASH.</p>
+                                            </div>
+                                            <button type="button" id="btn-about-release-check" class="btn about-check-btn" data-i18n="btn_check_release">Check for New Release</button>
+                                        </div>
+                                        <div class="settings-info-list about-info-list about-info-grid">
+                                            <div class="settings-info-row about-info-cell">
+                                                <span class="settings-info-key" data-i18n="app_version">App Version</span>
+                                                <span id="about-app-version" class="settings-info-val settings-mono ltr-keep">v2.2.5</span>
+                                            </div>
+                                            <div class="settings-info-row about-info-cell">
+                                                <span class="settings-info-key" data-i18n="platform">Platform</span>
+                                                <span class="settings-info-val ltr-keep">Samsung Tizen OS 4.0+</span>
+                                            </div>
+                                            <div class="settings-info-row about-info-cell">
+                                                <span class="settings-info-key">GitHub</span>
+                                                <span id="about-github-url" class="settings-info-val settings-mono settings-link-val ltr-keep">https://github.com/Rusty24h/VortixTV</span>
+                                            </div>
+                                            <div class="settings-info-row about-info-cell">
+                                                <span class="settings-info-key" data-i18n="release_status">Release Status</span>
+                                                <span id="about-release-status" class="settings-info-val" data-i18n="checking_releases">Checking GitHub Releases...</span>
+                                            </div>
+                                        </div>
+                                        <div id="about-release-banner" class="about-release-banner" style="display:none;">
+                                            <div class="about-release-banner-title" id="about-release-banner-title">New Update Available on GitHub</div>
+                                            <p class="about-release-banner-desc" id="about-release-banner-desc">A newer version of VortixTV is available. Please open Apps2Samsung to install the latest update.</p>
+                                        </div>
+                                    </div>
+
+                                    <div class="settings-group">
+                                        <div class="settings-group-header">
+                                            <h3 class="settings-section-title" data-i18n="support_dev">Support Development</h3>
+                                            <p class="settings-group-desc" data-i18n="support_dev_desc">VortixTV is free and open-source. Support future updates by scanning the Ko-fi QR code below.</p>
+                                        </div>
+                                        <div class="about-kofi-card">
+                                            <div class="about-kofi-copy">
+                                                <div class="about-kofi-eyebrow" data-i18n="support_kofi_eyebrow">SUPPORT ON KO-FI</div>
+                                                <p class="about-kofi-desc" data-i18n="support_kofi_desc">Scan this QR code with your phone camera or visit the link below to buy the developer a coffee and help keep VortixTV growing.</p>
+                                                <div class="about-kofi-url-box">
+                                                    <span class="about-kofi-url-label">KO-FI</span>
+                                                    <span id="about-kofi-url" class="settings-mono ltr-keep">https://ko-fi.com/rusty24h</span>
+                                                </div>
+                                            </div>
+                                            <div class="about-kofi-qr-side">
+                                                <div id="about-kofi-qr-wrap" class="about-kofi-qr-box" title="Scan to visit https://ko-fi.com/rusty24h"></div>
+                                                <span class="about-kofi-scan-caption" data-i18n="scan_phone_camera">Scan with Phone Camera</span>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </section>
                             </div>
 
-                            <div id="provider-fields-m3u" class="settings-card" style="display:none;">
-                                <div class="settings-section-title">M3U / M3U8 PLAYLIST SOURCE</div>
-                                <label for="inp-m3u-url">Playlist URL (or upload local file below)</label>
-                                <input id="inp-m3u-url" type="text" placeholder="https://example.com/playlist.m3u8" />
-                                <div class="btn-row" style="margin-top:8px;margin-bottom:2px;align-items:center;">
-                                    <div id="btn-m3u-file" class="btn" style="flex:0 0 auto; padding: 8px 14px;">📂 Upload .M3U</div>
-                                    <div id="btn-m3u-clear" class="btn" style="flex:0 0 auto; padding: 8px 12px; background:#374151;">✕ Clear</div>
-                                    <span id="m3u-file-status" style="font-size:15px;color:#93c5fd;padding-left:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;">No local file loaded</span>
-                                    <input id="inp-m3u-file-hidden" type="file" accept=".m3u,.m3u8,audio/x-mpegurl,application/vnd.apple.mpegurl,text/plain" style="display:none;" />
-                                </div>
-                            </div>
-
-                            <div class="settings-card">
-                                <div class="settings-section-title">EXTERNAL XMLTV &amp; STREAM HEADERS</div>
-                                <label for="inp-epg-url" style="margin-top:0;">Custom XMLTV EPG URL (Optional — Auto-Detected by Default)</label>
-                                <input id="inp-epg-url" type="text" placeholder="http://example.com/epg.xml or .xml.gz" />
-                                <div class="modal-row modal-row-compact" style="margin-top:6px;">
-                                    <div style="flex:0.85;">
-                                        <label for="sel-ua-preset">User-Agent Preset</label>
-                                        <select id="sel-ua-preset">
-                                            <option value="default">Default (Auto)</option>
-                                            <option value="vlc">VLC/3.0.20</option>
-                                            <option value="tivimate">TiviMate/4.7.0</option>
-                                            <option value="chrome">Chrome Desktop</option>
-                                            <option value="tizen">Samsung Tizen TV</option>
-                                            <option value="custom">Custom...</option>
-                                        </select>
-                                    </div>
-                                    <div style="flex:1.15;">
-                                        <label for="inp-profile-ua">Custom User-Agent</label>
-                                        <input id="inp-profile-ua" type="text" placeholder="Auto (VLC / MAG STB)" />
-                                    </div>
-                                    <div style="flex:1;">
-                                        <label for="inp-profile-referer">HTTP Referer</label>
-                                        <input id="inp-profile-referer" type="text" placeholder="https://portal.example/" />
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-
-                        <!-- Right Pane: Theme & Security, Playback & EPG Engine, Profile & System Actions -->
-                        <div class="settings-pane settings-pane-right">
-                            <div class="settings-card">
-                                <div class="settings-section-title">APPEARANCE &amp; PARENTAL LOCK</div>
-                                <div class="modal-row">
-                                    <div>
-                                        <label for="sel-theme">UI Color Theme</label>
-                                        <select id="sel-theme">
-                                            <option value="blue">Classic Blue</option>
-                                            <option value="purple">Royal Purple</option>
-                                            <option value="cyan">Cyber Cyan</option>
-                                            <option value="green">Emerald Green</option>
-                                            <option value="red">Crimson Red</option>
-                                            <option value="amber">Gold Amber</option>
-                                            <option value="rose">Rose Quartz</option>
-                                        </select>
-                                    </div>
-                                    <div>
-                                        <label for="inp-pin">Parental PIN (4 Digits)</label>
-                                        <input id="inp-pin" type="password" maxlength="4" placeholder="0000" />
-                                    </div>
-                                </div>
-                            </div>
-
-                            <div class="settings-card">
-                                <div class="settings-section-title">PLAYBACK, BUFFER &amp; EPG ENGINE</div>
-                                <div class="modal-row modal-row-compact">
-                                    <div>
-                                        <label for="sel-epg-offset">EPG Time-Shift</label>
-                                        <select id="sel-epg-offset">
-                                            <option value="-4">-4.0 Hours</option>
-                                            <option value="-3">-3.0 Hours</option>
-                                            <option value="-2">-2.0 Hours</option>
-                                            <option value="-1">-1.0 Hour</option>
-                                            <option value="0" selected="selected">0h (Auto UTC)</option>
-                                            <option value="1">+1.0 Hour</option>
-                                            <option value="2">+2.0 Hours</option>
-                                            <option value="3">+3.0 Hours</option>
-                                            <option value="4">+4.0 Hours</option>
-                                        </select>
-                                    </div>
-                                    <div>
-                                        <label for="sel-buffer-mode">Buffer Profile</label>
-                                        <select id="sel-buffer-mode">
-                                            <option value="fast" selected="selected">Fast Zap (1s)</option>
-                                            <option value="balanced">Balanced (2s)</option>
-                                            <option value="stable">Stable (4s)</option>
-                                        </select>
-                                    </div>
-                                    <div>
-                                        <label for="sel-startup-mode">Startup Mode</label>
-                                        <select id="sel-startup-mode">
-                                            <option value="last_channel" selected="selected">Resume Last TV</option>
-                                            <option value="guide">Open Main Guide</option>
-                                            <option value="favorites">Open ★ Favorites</option>
-                                            <option value="profile_picker">Profile Picker</option>
-                                        </select>
-                                    </div>
-                                    <div>
-                                        <label for="sel-osd-timeout">OSD Timeout</label>
-                                        <select id="sel-osd-timeout">
-                                            <option value="3000">3 Seconds</option>
-                                            <option value="5000" selected="selected">5 Seconds</option>
-                                            <option value="8000">8 Seconds</option>
-                                            <option value="10000">10 Seconds</option>
-                                        </select>
-                                    </div>
-                                </div>
-                                <div class="modal-row modal-row-compact" style="margin-top:6px;">
-                                    <div>
-                                        <label for="sel-pref-audio-lang">Preferred Audio Language</label>
-                                        <select id="sel-pref-audio-lang">
-                                            <option value="">Default (Stream Order)</option>
-                                            <option value="eng">English (EN)</option>
-                                            <option value="ara">Arabic (AR)</option>
-                                            <option value="spa">Spanish (ES)</option>
-                                            <option value="fre">French (FR)</option>
-                                            <option value="ger">German (DE)</option>
-                                            <option value="tur">Turkish (TR)</option>
-                                            <option value="por">Portuguese (PT)</option>
-                                            <option value="ita">Italian (IT)</option>
-                                            <option value="rus">Russian (RU)</option>
-                                            <option value="hin">Hindi (HI)</option>
-                                        </select>
-                                    </div>
-                                    <div>
-                                        <label for="sel-pref-sub-lang">Preferred Subtitle Language</label>
-                                        <select id="sel-pref-sub-lang">
-                                            <option value="off">Subtitles Off by Default</option>
-                                            <option value="">Stream Default</option>
-                                            <option value="eng">English (EN)</option>
-                                            <option value="ara">Arabic (AR)</option>
-                                            <option value="spa">Spanish (ES)</option>
-                                            <option value="fre">French (FR)</option>
-                                            <option value="ger">German (DE)</option>
-                                            <option value="tur">Turkish (TR)</option>
-                                            <option value="por">Portuguese (PT)</option>
-                                            <option value="ita">Italian (IT)</option>
-                                            <option value="rus">Russian (RU)</option>
-                                            <option value="hin">Hindi (HI)</option>
-                                        </select>
-                                    </div>
-                                    <div>
-                                        <label for="sel-playlist-auto-update">Auto-Update Playlist</label>
-                                        <select id="sel-playlist-auto-update">
-                                            <option value="startup" selected="selected">Every Startup</option>
-                                            <option value="6h">Every 6 Hours</option>
-                                            <option value="12h">Every 12 Hours</option>
-                                            <option value="24h">Every 24 Hours</option>
-                                            <option value="off">Manual Only</option>
-                                        </select>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <div class="settings-card settings-actions-card">
-                                <div class="settings-section-title">PROFILE ACTIONS &amp; SYSTEM MAINTENANCE</div>
-                                <div class="btn-row settings-primary-actions">
-                                    <div id="btn-save" class="btn btn-primary">✓ Save &amp; Connect</div>
-                                    <div id="btn-profile-new" class="btn">+ New Profile</div>
-                                    <div id="btn-profile-del" class="btn btn-danger">Delete Profile</div>
-                                    <div id="btn-cancel" class="btn">Cancel</div>
-                                </div>
-                                <div class="btn-row settings-secondary-actions">
-                                    <div id="btn-test-conn" class="btn">⚡ Test Connection</div>
-                                    <div id="btn-backup-export" class="btn">⬇ Export Backup</div>
-                                    <div id="btn-backup-import" class="btn">⬆ Import Backup</div>
-                                    <div id="btn-restart" class="btn btn-warn">Clear Cache &amp; Reload</div>
-                                </div>
+                            <!-- Persistent Bottom Action Bar -->
+                            <div class="settings-footer-bar">
                                 <div class="settings-nav-hint">
-                                    <span><b>D-Pad:</b> Navigate Controls</span> &bull;
-                                    <span><b>Left at Edge:</b> Sidebar</span> &bull;
-                                    <span><b>OK:</b> Edit / Toggle</span>
+                                    <span><b>D-Pad:</b> <span data-i18n="help_navigate">Navigate</span></span> &middot;
+                                    <span><b>OK:</b> <span data-i18n="help_select_toggle">Select / Toggle</span></span>
+                                </div>
+                                <div class="settings-footer-actions">
+                                    <button type="button" id="btn-cancel" class="btn" data-i18n="btn_cancel">Cancel</button>
+                                    <button type="button" id="btn-save" class="btn btn-primary" data-i18n="btn_save_connect" data-i18n-prefix="&#10003; ">&#10003; Save &amp; Connect</button>
                                 </div>
                             </div>
-                        </div>
-                    </div>
-
-                    <div id="lan-setup-banner" class="lan-setup-banner">
-                        <div class="lan-setup-left">
-                            <div class="lan-setup-title-row">
-                                <span class="lan-setup-eyebrow">📱 PHONE / PC REMOTE SETUP &amp; WI-FI PAIRING</span>
-                                <span class="lan-setup-step-tag">Instant Push &amp; Backup</span>
-                            </div>
-                            <div class="lan-setup-copy">
-                                <span>Open the Setup URL below on any phone or PC on your Wi-Fi — or scan the QR code — to push Portal URLs, M3U playlists, .SRT/.VTT subtitles, or full backups directly to your TV.</span>
-                            </div>
-                            <div class="lan-url-box">
-                                <span class="lan-url-label">SETUP URL</span>
-                                <u id="lan-setup-url">http://127.0.0.1:3001/setup</u>
-                            </div>
-                        </div>
-                        <div class="lan-setup-right">
-                            <div class="lan-setup-meta">
-                                <div class="lan-pin-card">
-                                    <div class="lan-pin-labels">
-                                        <span class="lan-pin-caption">4-DIGIT PAIRING PIN</span>
-                                        <span class="lan-pin-sub">Enter on phone / PC to pair</span>
-                                    </div>
-                                    <span id="lan-pairing-pin-badge" class="lan-setup-pill lan-pin-pill">🔑 PIN: 4829</span>
-                                </div>
-                                <div class="lan-status-row">
-                                    <span id="lan-setup-qr-badge" class="lan-setup-pill lan-wifi-pill">Wi-Fi Ready</span>
-                                    <span class="lan-scan-hint">Scan QR with Camera ➔</span>
-                                </div>
-                            </div>
-                            <div id="lan-setup-qr-wrap" class="lan-qr-box" title="Scan or visit URL on phone"></div>
                         </div>
                     </div>
                 </div>
@@ -358,10 +648,10 @@
 
         <div id="help-bar">
             <div class="key-hints">
-                <span class="key-hint-pill"><span class="keycap keycap-color red"><i class="dot red"></i>RED</span> Sort / Audio</span>
-                <span class="key-hint-pill"><span class="keycap keycap-color green"><i class="dot green"></i>GREEN</span> Search / Aspect</span>
-                <span class="key-hint-pill"><span class="keycap keycap-color yellow"><i class="dot yellow"></i>YELLOW</span> Fav / Pin Cat</span>
-                <span class="key-hint-pill"><span class="keycap keycap-color blue"><i class="dot blue"></i>BLUE</span> Filter / Subs</span>
+                <span class="key-hint-pill"><span class="keycap keycap-color red"><i class="dot red"></i>RED</span> <span data-i18n="help_sort_audio">Sort / Audio</span></span>
+                <span class="key-hint-pill"><span class="keycap keycap-color green"><i class="dot green"></i>GREEN</span> <span data-i18n="help_search_aspect">Search / Aspect</span></span>
+                <span class="key-hint-pill"><span class="keycap keycap-color yellow"><i class="dot yellow"></i>YELLOW</span> <span data-i18n="help_fav_pin">Fav / Pin Cat</span></span>
+                <span class="key-hint-pill"><span class="keycap keycap-color blue"><i class="dot blue"></i>BLUE</span> <span data-i18n="help_filter_subs">Filter / Subs</span></span>
             </div>
             <div id="help-context-actions" class="keycap-hints"></div>
         </div>
@@ -373,8 +663,8 @@
     <!-- Fullscreen Quick Channel Zapper Drawer -->
     <div id="mini-zap-drawer">
         <div id="mini-zap-header">
-            <span id="mini-zap-title">Quick Channel Switcher</span>
-            <span id="mini-zap-sub">LIVE</span>
+            <span id="mini-zap-title" data-i18n="mini_zap_title">Quick Channel Switcher</span>
+            <span id="mini-zap-sub" data-i18n="osd_live">LIVE</span>
         </div>
         <div id="mini-zap-list" class="col-list"></div>
         <div id="mini-zap-footer">UP/DOWN: Select &bull; OK: Switch &bull; YELLOW: Favs &bull; GUIDE: Guide &bull; BACK: Close</div>
@@ -383,8 +673,8 @@
     <!-- Interactive Audio & Subtitle Track Picker Modal -->
     <div id="tracks-modal">
         <div id="tracks-modal-box">
-            <div id="tracks-modal-title">Audio &amp; Subtitle Tracks</div>
-            <div id="tracks-modal-subtitle">Select a stream track</div>
+            <div id="tracks-modal-title" data-i18n="tracks_title">Audio &amp; Subtitle Tracks</div>
+            <div id="tracks-modal-subtitle" data-i18n="tracks_subtitle">Select a stream track</div>
             <div id="tracks-list" class="col-list"></div>
             <div id="tracks-style-bar">
                 <span id="tracks-style-color">Color: White</span>
@@ -401,51 +691,51 @@
         <div id="osd-header">
             <div id="osd-station-block">
                 <div id="osd-logo-box" class="osd-logo-box">TV</div>
-                <span id="osd-ch-num" class="osd-ch-num"></span>
+                <span id="osd-ch-num" class="osd-ch-num ltr-keep"></span>
                 <div id="osd-title">Channel Name</div>
             </div>
             <div id="osd-right-meta">
                 <div id="osd-tech-badges"></div>
-                <div id="osd-status">LIVE</div>
+                <div id="osd-status" data-i18n="osd_live">LIVE</div>
             </div>
         </div>
-        <div class="epg-row epg-row-now"><span class="epg-tag-pill now">NOW</span><b id="epg-now">Loading EPG...</b><em id="osd-epg-rem" class="osd-epg-rem"></em></div>
+        <div class="epg-row epg-row-now"><span class="epg-tag-pill now" data-i18n="osd_now">NOW</span><b id="epg-now" data-i18n="osd_loading_epg">Loading EPG...</b><em id="osd-epg-rem" class="osd-epg-rem"></em></div>
         <div id="osd-epg-progress-wrap" class="osd-epg-bar-wrap"><div id="osd-epg-progress-fill" class="osd-epg-bar-fill"></div></div>
-        <div class="epg-row epg-row-next"><span class="epg-tag-pill next">NEXT</span><b id="epg-next">Loading EPG...</b></div>
+        <div class="epg-row epg-row-next"><span class="epg-tag-pill next" data-i18n="osd_next">NEXT</span><b id="epg-next" data-i18n="osd_loading_epg">Loading EPG...</b></div>
         <div id="vod-progress-wrap">
             <div id="vod-progress-bar"></div>
             <div id="vod-seek-marker"></div>
         </div>
         <div id="vod-time-row">
-            <span id="vod-time-cur">00:00</span>
+            <span id="vod-time-cur" class="ltr-keep">00:00</span>
             <span id="vod-seek-preview"></span>
-            <span id="vod-time-dur">00:00</span>
+            <span id="vod-time-dur" class="ltr-keep">00:00</span>
         </div>
     </div>
 
     <!-- Auto-Play Next Episode Banner -->
     <div id="next-ep-banner">
-        <div id="next-ep-title">Next Episode Starting Soon...</div>
-        <div id="next-ep-sub">Press OK to Play Now &bull; Press BACK to Cancel</div>
+        <div id="next-ep-title" data-i18n="next_ep_title">Next Episode Starting Soon...</div>
+        <div id="next-ep-sub" data-i18n="next_ep_sub">Press OK to Play Now &bull; Press BACK to Cancel</div>
     </div>
 
     <!-- Global Search Modal -->
     <div id="search-modal" class="modal">
         <div class="modal-box search-modal-box">
-            <h2>Global Search (Live, EPG Programs, Movies &amp; Series)</h2>
+            <h2 data-i18n="global_search_title">Global Search (Live, EPG Programs, Movies &amp; Series)</h2>
             <div id="search-scope-bar" class="search-scope-bar">
-                <div class="search-scope-tab active" data-scope="all">All</div>
-                <div class="search-scope-tab" data-scope="epg">📅 EPG Programs</div>
-                <div class="search-scope-tab" data-scope="live">📺 Live TV</div>
-                <div class="search-scope-tab" data-scope="vod">🎬 Movies</div>
-                <div class="search-scope-tab" data-scope="series">📁 Series</div>
+                <div class="search-scope-tab active" data-scope="all" data-i18n="scope_all">All</div>
+                <div class="search-scope-tab" data-scope="epg" data-i18n="scope_epg" data-i18n-prefix="📅 ">📅 EPG Programs</div>
+                <div class="search-scope-tab" data-scope="live" data-i18n="mode_live" data-i18n-prefix="📺 ">📺 Live TV</div>
+                <div class="search-scope-tab" data-scope="vod" data-i18n="mode_vod" data-i18n-prefix="🎬 ">🎬 Movies</div>
+                <div class="search-scope-tab" data-scope="series" data-i18n="mode_series" data-i18n-prefix="📁 ">📁 Series</div>
             </div>
-            <label for="inp-search">Search Keyword</label>
+            <label for="inp-search" data-i18n="search_keyword">Search Keyword</label>
             <div class="search-input-row">
-                <input id="inp-search" type="text" placeholder="Type channel, EPG show, actor, year, movie or series..." />
-                <div id="btn-search-clear" class="btn search-clear-btn" title="Clear Search (YELLOW)">✕ Clear</div>
+                <input id="inp-search" type="text" placeholder="Type channel, EPG show, actor, year, movie or series..." data-i18n-placeholder="search_placeholder" />
+                <div id="btn-search-clear" class="btn search-clear-btn" title="Clear Search (YELLOW)" data-i18n="btn_clear" data-i18n-prefix="✕ ">✕ Clear</div>
             </div>
-            <div id="search-status-bar" class="search-status-bar">Recent Searches &bull; Type to search Live, EPG, Movies &amp; Series</div>
+            <div id="search-status-bar" class="search-status-bar" data-i18n="search_status_idle">Recent Searches &bull; Type to search Live, EPG, Movies &amp; Series</div>
             <div id="search-results" class="col-list"></div>
             <div id="search-modal-hint" class="search-modal-hint">UP/DOWN: Tabs / Input / Results &bull; RED: Switch Scope &bull; YELLOW: Clear &bull; OK: Open / Play &bull; BACK: Close</div>
         </div>
@@ -454,13 +744,13 @@
     <!-- Column Filter Modal -->
     <div id="filter-modal" class="modal">
         <div class="modal-box filter-modal-box">
-            <h2 id="filter-modal-title">Filter List</h2>
-            <label for="inp-filter">Filter Keyword (Live Multi-Word Match)</label>
-            <input id="inp-filter" type="text" placeholder="Type keyword(s) to filter current column..." />
+            <h2 id="filter-modal-title" data-i18n="filter_list_title">Filter List</h2>
+            <label for="inp-filter" data-i18n="filter_list_title">Filter Keyword (Live Multi-Word Match)</label>
+            <input id="inp-filter" type="text" placeholder="Type keyword(s) to filter current column..." data-i18n-placeholder="filter_placeholder" />
             <div id="filter-status-msg" class="search-status-bar">Type to filter live &bull; Supports multi-word matching</div>
             <div class="btn-row">
-                <div id="btn-filter-apply" class="btn">✓ Done / Keep</div>
-                <div id="btn-filter-clear" class="btn">✕ Clear [YELLOW]</div>
+                <div id="btn-filter-apply" class="btn" data-i18n="btn_done" data-i18n-prefix="✓ ">✓ Done / Keep</div>
+                <div id="btn-filter-clear" class="btn" data-i18n="btn_clear" data-i18n-prefix="✕ " data-i18n-suffix=" [YELLOW]">✕ Clear [YELLOW]</div>
             </div>
             <div id="filter-modal-hint" class="search-modal-hint">Type: Live Filter &bull; UP/DOWN: Actions &bull; YELLOW: Clear &bull; OK: Confirm &bull; BACK: Cancel</div>
         </div>
@@ -470,7 +760,7 @@
     <div id="epg-modal" class="modal">
         <div class="modal-box wide">
             <div class="epg-modal-header-row">
-                <h2 id="epg-modal-title" style="margin-bottom:0;">Channel EPG Guide</h2>
+                <h2 id="epg-modal-title" style="margin-bottom:0;" data-i18n="epg_guide_title">Channel EPG Guide</h2>
                 <div class="epg-header-actions">
                     <div id="btn-epg-rec" class="epg-view-toggle-btn epg-rec-btn" style="margin-right:10px;">● Schedule Rec [RED]</div>
                     <div id="btn-epg-offset" class="epg-view-toggle-btn" style="margin-right:10px;">🕒 Offset: 0h [YELLOW]</div>
@@ -480,7 +770,7 @@
             <div id="epg-modal-body">
                 <div id="epg-modal-list" class="col-list"></div>
                 <div id="epg-modal-info">
-                    <div id="epg-modal-prog-title">Select a program</div>
+                    <div id="epg-modal-prog-title" data-i18n="select_program">Select a program</div>
                     <div id="epg-modal-prog-time"></div>
                     <div id="epg-modal-desc">Program details, Catch-Up archive, Scheduled Recordings, and Reminders appear here.</div>
                     <div id="epg-modal-hint">UP/DOWN: Select &bull; OK: Watch / Catch-Up / ⏰ Remind &bull; RED: Schedule Rec &bull; YELLOW: Offset &bull; GREEN: 2D Grid &bull; BACK: Close</div>
@@ -490,7 +780,7 @@
                 <div id="epg-grid-timeline" class="epg-grid-timeline"></div>
                 <div id="epg-grid-rows" class="epg-grid-rows"></div>
                 <div id="epg-grid-footer" class="epg-grid-footer">
-                    <div id="epg-grid-sel-title" class="epg-grid-sel-title">Select a channel &amp; time slot</div>
+                    <div id="epg-grid-sel-title" class="epg-grid-sel-title" data-i18n="select_program">Select a channel &amp; time slot</div>
                     <div id="epg-grid-sel-desc" class="epg-grid-sel-desc">UP/DOWN: Channel &bull; LEFT/RIGHT: Time Slot &bull; OK: Watch / Catch-Up / ⏰ Remind &bull; RED: Schedule Rec &bull; YELLOW: Offset &bull; GREEN: List View</div>
                 </div>
             </div>
@@ -500,13 +790,13 @@
     <!-- Parental PIN Verification Modal -->
     <div id="pin-modal" class="modal">
         <div class="modal-box">
-            <h2>Parental Control</h2>
-            <label for="inp-pin-verify">Enter 4-Digit Parental PIN (Use Remote Numbers 0-9 or OK)</label>
-            <input id="inp-pin-verify" type="password" maxlength="4" placeholder="****" />
+            <h2 data-i18n="parental_control_title">Parental Control</h2>
+            <label for="inp-pin-verify" data-i18n="enter_pin_label">Enter 4-Digit Parental PIN (Use Remote Numbers 0-9 or OK)</label>
+            <input id="inp-pin-verify" class="ltr-keep" type="password" maxlength="4" placeholder="****" />
             <div id="pin-status-msg"></div>
             <div class="btn-row">
-                <div id="btn-pin-unlock" class="btn">Unlock</div>
-                <div id="btn-pin-cancel" class="btn">Cancel</div>
+                <div id="btn-pin-unlock" class="btn" data-i18n="btn_unlock">Unlock</div>
+                <div id="btn-pin-cancel" class="btn" data-i18n="btn_cancel">Cancel</div>
             </div>
         </div>
     </div>
@@ -515,10 +805,10 @@
     <div id="trailer-modal" class="modal">
         <div id="trailer-modal-box" class="modal-box wide trailer-modal-box">
             <div class="epg-modal-header-row">
-                <h2 id="trailer-modal-title" style="margin-bottom:0;">🎬 Official Trailer</h2>
+                <h2 id="trailer-modal-title" style="margin-bottom:0;" data-i18n="trailer_title" data-i18n-prefix="🎬 ">🎬 Official Trailer</h2>
                 <div class="epg-header-actions">
                     <div id="btn-trailer-native" class="epg-view-toggle-btn" style="margin-right:10px;">📺 Open in YouTube TV App [GREEN]</div>
-                    <div id="btn-trailer-close" class="epg-view-toggle-btn">✕ Close Trailer [BACK]</div>
+                    <div id="btn-trailer-close" class="epg-view-toggle-btn" data-i18n="btn_close" data-i18n-prefix="✕ " data-i18n-suffix=" [BACK]">✕ Close Trailer [BACK]</div>
                 </div>
             </div>
             <div id="trailer-frame-wrap" class="trailer-frame-wrap"></div>
@@ -529,10 +819,10 @@
     <!-- Netflix-Style "Who's Watching?" Profile Switcher Modal -->
     <div id="profile-picker-modal" class="modal profile-picker-backdrop">
         <div id="profile-picker-box" class="profile-picker-container">
-            <h1 id="profile-picker-title" class="profile-picker-title">Who's watching?</h1>
+            <h1 id="profile-picker-title" class="profile-picker-title" data-i18n="whos_watching">Who's watching?</h1>
             <div id="profile-picker-grid" class="profile-picker-grid"></div>
             <div class="profile-picker-actions">
-                <div id="btn-manage-profiles" class="profile-manage-btn">Manage Profiles</div>
+                <div id="btn-manage-profiles" class="profile-manage-btn" data-i18n="manage_profiles">Manage Profiles</div>
             </div>
             <div id="profile-picker-hint" class="profile-picker-hint">D-PAD: Select Profile &bull; DOWN (Bottom Row): Manage Profiles &bull; OK: Watch &bull; YELLOW: Edit Profile &bull; BACK: Close</div>
         </div>
@@ -542,7 +832,7 @@
     <div id="dvr-modal" class="modal">
         <div class="modal-box wide">
             <div class="epg-modal-header-row">
-                <h2 id="dvr-modal-title" style="margin-bottom:0;">📼 DVR Recordings &amp; Storage</h2>
+                <h2 id="dvr-modal-title" style="margin-bottom:0;" data-i18n="dvr_title" data-i18n-prefix="📼 ">📼 DVR Recordings &amp; Storage</h2>
                 <div class="epg-header-actions">
                     <span id="dvr-storage-info" class="epg-view-toggle-btn" style="cursor:default;">Persistent Storage</span>
                 </div>
@@ -557,7 +847,7 @@
                         <div id="btn-dvr-usb" class="btn">💾 Export to USB</div>
                         <div id="btn-dvr-delete" class="btn btn-danger">✕ Delete Clip</div>
                         <div id="btn-dvr-stop" class="btn btn-warn" style="display:none;">■ Stop Recording</div>
-                        <div id="btn-dvr-close" class="btn">Close</div>
+                        <div id="btn-dvr-close" class="btn" data-i18n="btn_close">Close</div>
                     </div>
                     <div id="dvr-modal-hint">UP/DOWN: Select Clip &bull; LEFT/RIGHT: Action &bull; OK: Execute &bull; BACK: Close<br />Phone/PC LAN download also available at /setup with your 4-digit PIN.</div>
                 </div>
@@ -568,14 +858,62 @@
     <!-- Clean Application Exit Confirmation Modal (Tizen 4.0+ Certified UX) -->
     <div id="exit-modal" class="modal">
         <div class="modal-box exit-modal-box">
-            <h2>Exit VortixTV?</h2>
-            <p id="exit-modal-msg" class="exit-modal-msg">Stop playback, close active streams, and exit VortixTV cleanly.</p>
+            <h2 data-i18n="exit_title">Exit VortixTV?</h2>
+            <p id="exit-modal-msg" class="exit-modal-msg" data-i18n="exit_msg">Stop playback, close active streams, and exit VortixTV cleanly.</p>
             <div class="btn-row exit-modal-actions">
-                <div id="btn-exit-confirm" class="btn btn-danger"><svg class="exit-power-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M12 2v10"/><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/></svg><span>Exit App</span></div>
-                <div id="btn-exit-fullscreen" class="btn btn-primary" style="display:none;">▶ Return to Video</div>
-                <div id="btn-exit-cancel" class="btn">Cancel</div>
+                <div id="btn-exit-confirm" class="btn btn-danger"><svg class="exit-power-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M12 2v10"/><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/></svg><span data-i18n="mode_exit">Exit App</span></div>
+                <div id="btn-exit-fullscreen" class="btn btn-primary" style="display:none;" data-i18n="return_to_video" data-i18n-prefix="▶ ">▶ Return to Video</div>
+                <div id="btn-exit-cancel" class="btn" data-i18n="btn_cancel">Cancel</div>
             </div>
             <div class="exit-modal-hint">LEFT / RIGHT: Choose &bull; OK: Confirm &bull; BACK: Cancel</div>
+        </div>
+    </div>
+
+    <!-- One-Time Ko-fi Support Prompt Modal -->
+    <div id="kofi-support-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="kofi-modal-title">
+        <div class="modal-box kofi-modal-box">
+            <div class="kofi-modal-layout">
+                <div class="kofi-modal-left">
+                    <div class="kofi-modal-eyebrow" data-i18n="kofi_eyebrow">SUPPORT VORTIXTV</div>
+                    <h2 id="kofi-modal-title" data-i18n="kofi_title">Enjoying VortixTV?</h2>
+                    <p class="kofi-modal-desc" data-i18n="kofi_desc">VortixTV is free and open-source for Samsung Smart TVs. If it improves your TV experience, scan the QR code with your phone to support development on Ko-fi.</p>
+                    <div class="about-kofi-url-box kofi-modal-url-box">
+                        <span class="about-kofi-url-label">KO-FI</span>
+                        <span id="kofi-modal-url" class="settings-mono ltr-keep">https://ko-fi.com/rusty24h</span>
+                    </div>
+                    <p class="kofi-modal-once-note" data-i18n="kofi_once_note">This message is only shown once. You can always find it later in Settings &rarr; About.</p>
+                </div>
+                <div class="kofi-modal-right">
+                    <div id="kofi-modal-qr-wrap" class="kofi-modal-qr-box" title="Scan to visit https://ko-fi.com/rusty24h"></div>
+                    <span class="about-kofi-scan-caption" data-i18n="scan_phone_camera">Scan with Phone Camera</span>
+                </div>
+            </div>
+            <div class="btn-row kofi-modal-actions">
+                <button type="button" id="btn-kofi-dismiss" class="btn btn-primary" data-i18n="btn_continue_app">Continue to VortixTV</button>
+            </div>
+            <div class="kofi-modal-hint">OK / BACK: Dismiss</div>
+        </div>
+    </div>
+
+    <!-- GitHub New Release Notification Modal (Prompts User to Update via Apps2Samsung) -->
+    <div id="release-notify-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="release-notify-title">
+        <div class="modal-box release-notify-box">
+            <div class="release-notify-eyebrow" data-i18n="release_modal_eyebrow">NEW GITHUB RELEASE</div>
+            <h2 id="release-notify-title" data-i18n="release_modal_title">Update Available for VortixTV</h2>
+            <div class="release-notify-versions">
+                <span class="release-ver-chip">Installed: <b id="release-notify-current" class="settings-mono ltr-keep">v2.2.5</b></span>
+                <span class="release-ver-arrow">&rarr;</span>
+                <span class="release-ver-chip release-ver-chip-new">Latest: <b id="release-notify-latest" class="settings-mono ltr-keep">v2.2.6</b></span>
+            </div>
+            <p id="release-notify-desc" class="release-notify-desc">A new release of VortixTV is now out on GitHub. Open <b>Apps2Samsung</b> to update the app to the latest version.</p>
+            <div class="release-notify-step">
+                <span class="release-step-label" data-i18n="release_how_to">HOW TO UPDATE</span>
+                <span class="release-step-text" data-i18n="release_how_to_desc">Open Apps2Samsung on your TV or device, select VortixTV, and install the latest release.</span>
+            </div>
+            <div class="btn-row kofi-modal-actions">
+                <button type="button" id="btn-release-notify-dismiss" class="btn btn-primary" data-i18n="btn_got_it">Got It</button>
+            </div>
+            <div class="kofi-modal-hint">OK / BACK: Dismiss</div>
         </div>
     </div>
 
@@ -583,12 +921,13 @@
     <div id="vod-loading-overlay" class="vod-loading-overlay">
         <div class="vod-loading-spinner-wrap">
             <div class="vod-loading-spinner"></div>
-            <span id="vod-loading-pct" class="vod-loading-pct">0%</span>
+            <span id="vod-loading-pct" class="vod-loading-pct ltr-keep">0%</span>
         </div>
     </div>
 
     <script type="text/javascript">if (typeof window.globalThis === "undefined") { window.globalThis = window; }</script>
     <script type="text/javascript" src="lib/shaka-player.compiled.js"></script>
+    <script type="text/javascript" src="i18n.js"></script>
     <script type="text/javascript" src="app.js"></script>
 </body>
 </html>
