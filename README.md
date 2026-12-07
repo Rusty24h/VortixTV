@@ -124,7 +124,7 @@
    - Enter your Samsung TV's local IP address in **Apps2Samsung** to connect.
    - Sign in with your free **Samsung Account** when prompted so Apps2Samsung can generate your TV's **Partner** certificate automatically.
 4. **Install Tizen IPTV Player**:
-   - Browse the **Community Packages** list (under the **IPTV** category) and select **Tizen IPTV Player** (`Rusty24h/VortixTV`).
+   - Browse the **Community Packages** list (under the **IPTV** category) and select **VortixTV** (`Rusty24h/VortixTV`).
    - Click **Install** — Apps2Samsung will automatically download `VortixTV.wgt`, sign it for your TV's DUID with a Partner certificate, and install it on your TV!
 
 ---
