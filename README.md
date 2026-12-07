@@ -124,8 +124,8 @@
    - Enter your Samsung TV's local IP address in **Apps2Samsung** to connect.
    - Sign in with your free **Samsung Account** when prompted so Apps2Samsung can generate your TV's **Partner** certificate automatically.
 4. **Install Tizen IPTV Player**:
-   - Browse the **Community Packages** list (under the **IPTV** category) and select **Tizen IPTV Player** (`Rusty24h/Tizen-IPTV-Player`).
-   - Click **Install** — Apps2Samsung will automatically download `SmartSTBcloneV2.wgt`, sign it for your TV's DUID with a Partner certificate, and install it on your TV!
+   - Browse the **Community Packages** list (under the **IPTV** category) and select **Tizen IPTV Player** (`Rusty24h/VortixTV`).
+   - Click **Install** — Apps2Samsung will automatically download `VortixTV.wgt`, sign it for your TV's DUID with a Partner certificate, and install it on your TV!
 
 ---
 
@@ -207,10 +207,8 @@ tizen package -t wgt -s <YourCertificateProfileName> -- .
 sdb devices
 
 # 3. Install on the TV
-tizen install -s <TV_DEVICE_ID> -n SmartSTBcloneV2.wgt
+tizen install -s <TV_DEVICE_ID> -n VortixTV.wgt
 
-# 4. (Optional) Launch the app directly from terminal
-tizen run -s <TV_DEVICE_ID> -p smartstbv2.SmartSTBclone
 ```
 
 ---
@@ -222,6 +220,7 @@ public/tizen/
 ├── config.xml                 
 ├── index.html                 
 ├── app.js
+├── i18n.js
 ├── lib/
 │   └── shaka-player.compiled.js    
 ├── icon.png                   
