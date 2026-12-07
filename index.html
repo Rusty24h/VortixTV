@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=1920, height=1080, initial-scale=1.0, user-scalable=no" />
-    <title>VortixTV v2.2.5 (MPEG-DASH + DRM)</title>
+    <title>VortixTV v2.2.6 (MPEG-DASH + DRM)</title>
     <script type="text/javascript" src="$WEBAPIS/webapis/webapis.js"></script>
     <link id="vortix-main-css" rel="stylesheet" type="text/css" href="css/style.css" />
 </head>
@@ -23,11 +23,19 @@
     <div id="ui-overlay">
         <div id="top-bar">
             <div id="top-left">
-                <div id="app-brand">VortixTV</div>
+                <div id="app-brand">
+                    <span class="brand-emblem" aria-hidden="true">
+                        <svg viewBox="0 0 28 28" width="26" height="26" fill="none">
+                            <rect x="1.5" y="1.5" width="25" height="25" rx="7" stroke="currentColor" stroke-width="2" opacity="0.9"/>
+                            <polygon points="10.5,8.5 20.5,14 10.5,19.5" fill="currentColor"/>
+                        </svg>
+                    </span>
+                    <span class="brand-wordmark">Vortix<span class="brand-accent">TV</span></span>
+                </div>
             </div>
             <div id="top-right">
                 <div id="top-status-cluster" class="status-cluster">
-                    <div id="profile-badge">⚡ Default</div>
+                    <div id="profile-badge">Default</div>
                     <span id="account-exp-badge" class="account-exp-badge"></span>
                     <div id="filter-badge"></div>
                     <div id="sleep-timer-badge"></div>
@@ -87,7 +95,7 @@
                             <span class="settings-meta-sep" aria-hidden="true">&middot;</span>
                             <span id="settings-conn-status" class="settings-conn-status" data-i18n="status_ready">Ready</span>
                             <span class="settings-meta-sep" aria-hidden="true">&middot;</span>
-                            <span id="settings-version-pill" class="settings-meta-item settings-meta-version ltr-keep">v2.2.5</span>
+                            <span id="settings-version-pill" class="settings-meta-item settings-meta-version ltr-keep">v2.2.6</span>
                         </div>
                     </div>
 
@@ -326,6 +334,50 @@
                                             </div>
                                         </div>
                                     </div>
+
+                                    <div class="settings-group">
+                                        <div class="settings-group-header">
+                                            <h3 class="settings-section-title" data-i18n="guide_overlay_section">Guide Overlay, EPG Preview &amp; Unified Playlists</h3>
+                                            <p class="settings-group-desc" data-i18n="guide_overlay_desc">Configure 2D EPG mini-player preview, transparent guide overlays, and merged multi-playlist browsing.</p>
+                                        </div>
+                                        <div class="modal-row settings-field-row">
+                                            <div>
+                                                <label for="sel-epg-transparency" data-i18n="epg_transparency_label">2D EPG Guide Transparency</label>
+                                                <select id="sel-epg-transparency">
+                                                    <option value="opaque" selected="selected" data-i18n="epg_trans_opaque">Opaque (Solid Obsidian)</option>
+                                                    <option value="semi" data-i18n="epg_trans_semi">Semi-Transparent (82%)</option>
+                                                    <option value="translucent" data-i18n="epg_trans_translucent">Translucent (64% over Video)</option>
+                                                </select>
+                                                <span class="settings-field-hint" data-i18n="epg_transparency_hint">Controls background opacity when viewing the 2D TV Guide over live channels.</span>
+                                            </div>
+                                            <div>
+                                                <label for="sel-epg-mini-player" data-i18n="epg_mini_player_label">2D EPG Live Mini-Player</label>
+                                                <select id="sel-epg-mini-player">
+                                                    <option value="on" selected="selected" data-i18n="epg_mini_on">Enabled (Corner Live Preview)</option>
+                                                    <option value="off" data-i18n="epg_mini_off">Disabled (Full-Height Grid)</option>
+                                                </select>
+                                                <span class="settings-field-hint" data-i18n="epg_mini_player_hint">Displays the active channel in a corner preview box inside the 2D TV Guide.</span>
+                                            </div>
+                                        </div>
+                                        <div class="modal-row settings-field-row" style="margin-top:14px;">
+                                            <div>
+                                                <label for="sel-guide-overlay-mode" data-i18n="guide_overlay_mode_label">Channel List over Video</label>
+                                                <select id="sel-guide-overlay-mode">
+                                                    <option value="standard" selected="selected" data-i18n="guide_overlay_standard">Standard Backdrop</option>
+                                                    <option value="transparent" data-i18n="guide_overlay_transparent">Transparent Glass over Live Video</option>
+                                                </select>
+                                                <span class="settings-field-hint" data-i18n="guide_overlay_mode_hint">See the playing live channel behind the channel guide while browsing.</span>
+                                            </div>
+                                            <div>
+                                                <label for="sel-merged-playlists" data-i18n="merged_playlists_label">Merged "All Playlists" View</label>
+                                                <select id="sel-merged-playlists">
+                                                    <option value="off" selected="selected" data-i18n="merged_playlists_off">Single Active Profile</option>
+                                                    <option value="on" data-i18n="merged_playlists_on">Merge All Configured Playlists</option>
+                                                </select>
+                                                <span class="settings-field-hint" data-i18n="merged_playlists_hint">Combine Live TV categories &amp; channels from all saved profiles into one unified guide.</span>
+                                            </div>
+                                        </div>
+                                    </div>
                                 </section>
 
                                 <!-- CATEGORY 3: LANGUAGE (App Display Language - 43 Global Languages + RTL) -->
@@ -423,6 +475,88 @@
                                             </div>
                                         </div>
                                     </div>
+
+                                    <div class="settings-group">
+                                        <div class="settings-group-header">
+                                            <h3 class="settings-section-title" data-i18n="audio_sync_section">Audio Sync, Pass-Through &amp; Frame-Rate</h3>
+                                            <p class="settings-group-desc" data-i18n="audio_sync_desc">Fine-tune A/V lip-sync delay, digital audio output mode, and automatic frame-rate matching.</p>
+                                        </div>
+                                        <div class="modal-row settings-field-row">
+                                            <div>
+                                                <label for="sel-audio-delay" data-i18n="audio_delay_label">Audio Sync Offset (A/V Delay)</label>
+                                                <select id="sel-audio-delay">
+                                                    <option value="-500">-500 ms</option>
+                                                    <option value="-300">-300 ms</option>
+                                                    <option value="-200">-200 ms</option>
+                                                    <option value="-100">-100 ms</option>
+                                                    <option value="-50">-50 ms</option>
+                                                    <option value="0" selected="selected" data-i18n="audio_delay_default">0 ms (Default)</option>
+                                                    <option value="50">+50 ms</option>
+                                                    <option value="100">+100 ms</option>
+                                                    <option value="200">+200 ms</option>
+                                                    <option value="300">+300 ms</option>
+                                                    <option value="500">+500 ms</option>
+                                                </select>
+                                                <span class="settings-field-hint" data-i18n="audio_delay_hint">Also adjustable live in 50ms steps inside the Audio/Subs drawer.</span>
+                                            </div>
+                                            <div>
+                                                <label for="sel-audio-passthrough" data-i18n="audio_passthrough_label">Audio Output / Pass-Through</label>
+                                                <select id="sel-audio-passthrough">
+                                                    <option value="auto" selected="selected" data-i18n="audio_pt_auto">Auto (TV Default)</option>
+                                                    <option value="pcm" data-i18n="audio_pt_pcm">PCM Stereo Decode</option>
+                                                    <option value="passthrough" data-i18n="audio_pt_bitstream">Dolby / Bitstream Pass-Through</option>
+                                                </select>
+                                                <span class="settings-field-hint" data-i18n="audio_passthrough_hint">Forward AC3/EAC3/DTS to HDMI-ARC / optical soundbars when supported.</span>
+                                            </div>
+                                        </div>
+                                        <div class="modal-row settings-field-row" style="margin-top:14px;">
+                                            <div>
+                                                <label for="sel-afr-mode" data-i18n="afr_mode_label">Auto Frame-Rate Matching (AFR)</label>
+                                                <select id="sel-afr-mode">
+                                                    <option value="off" selected="selected" data-i18n="afr_off">Off (TV Native Refresh)</option>
+                                                    <option value="on" data-i18n="afr_on">On (Match 24p / 50Hz / 60Hz)</option>
+                                                </select>
+                                                <span class="settings-field-hint" data-i18n="afr_mode_hint">Requests native stream frame-rate cadence on supported Samsung panels.</span>
+                                            </div>
+                                            <div>
+                                                <label for="sel-timeshift-enabled" data-i18n="timeshift_label">Live Time-Shift Pause &amp; Rewind</label>
+                                                <select id="sel-timeshift-enabled">
+                                                    <option value="on" selected="selected" data-i18n="timeshift_on">Enabled (Rolling Local Buffer)</option>
+                                                    <option value="off" data-i18n="timeshift_off">Disabled (Direct Live Only)</option>
+                                                </select>
+                                                <span class="settings-field-hint" data-i18n="timeshift_hint">Pause and rewind live TV using the proxy rolling ring buffer (up to 5 min).</span>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <div class="settings-group">
+                                        <div class="settings-group-header">
+                                            <h3 class="settings-section-title" data-i18n="reconnect_boot_section">Auto-Reconnect &amp; TV Boot Launch</h3>
+                                            <p class="settings-group-desc" data-i18n="reconnect_boot_desc">Recover automatically from live stream drops and configure auto-start behavior on TV power-on.</p>
+                                        </div>
+                                        <div class="modal-row settings-field-row">
+                                            <div>
+                                                <label for="sel-auto-reconnect" data-i18n="auto_reconnect_label">Auto-Reconnect on Live Drop</label>
+                                                <select id="sel-auto-reconnect">
+                                                    <option value="0" data-i18n="reconnect_off">Off (Manual Retry)</option>
+                                                    <option value="2" data-i18n="reconnect_2">2 Attempts</option>
+                                                    <option value="3" selected="selected" data-i18n="reconnect_3">3 Attempts (Default)</option>
+                                                    <option value="5" data-i18n="reconnect_5">5 Attempts</option>
+                                                    <option value="10" data-i18n="reconnect_10">10 Attempts (Aggressive)</option>
+                                                </select>
+                                                <span class="settings-field-hint" data-i18n="auto_reconnect_hint">Automatically retries dropped live streams with progressive backoff.</span>
+                                            </div>
+                                            <div>
+                                                <label for="sel-auto-boot" data-i18n="auto_boot_label">Auto-Start on TV Boot</label>
+                                                <select id="sel-auto-boot">
+                                                    <option value="off" selected="selected" data-i18n="boot_off">Off</option>
+                                                    <option value="app" data-i18n="boot_app">Launch App on Boot</option>
+                                                    <option value="last_channel" data-i18n="boot_last_channel">Launch &amp; Resume Last Channel</option>
+                                                </select>
+                                                <span class="settings-field-hint" data-i18n="auto_boot_hint">Sets TV auto-launch preference and resumes your last live channel automatically.</span>
+                                            </div>
+                                        </div>
+                                    </div>
                                 </section>
 
                                 <!-- CATEGORY 5: EPG & NETWORK -->
@@ -452,6 +586,21 @@
                                                     <option value="4">+4.0 Hours</option>
                                                 </select>
                                                 <span class="settings-field-hint">Applies to programme start/end times.</span>
+                                            </div>
+                                        </div>
+                                        <div class="modal-row settings-field-row" style="margin-top:14px;">
+                                            <div style="flex: 2;">
+                                                <label for="inp-epg-extra-urls" data-i18n="epg_extra_urls_label">Additional XMLTV EPG Sources (Priority Fallback)</label>
+                                                <input id="inp-epg-extra-urls" class="ltr-keep" type="text" placeholder="https://epg2.example/guide.xml.gz, https://epg3.example/epg.xml" />
+                                                <span class="settings-field-hint" data-i18n="epg_extra_urls_hint">Comma-separated fallback XMLTV URLs (up to 4 extra sources). Primary URL has highest priority.</span>
+                                            </div>
+                                            <div style="flex: 1;">
+                                                <label for="sel-logo-priority" data-i18n="logo_priority_label">Channel Logo Priority</label>
+                                                <select id="sel-logo-priority">
+                                                    <option value="playlist" selected="selected" data-i18n="logo_priority_playlist">Playlist Logo First</option>
+                                                    <option value="epg" data-i18n="logo_priority_epg">EPG Guide Logo First</option>
+                                                </select>
+                                                <span class="settings-field-hint" data-i18n="logo_priority_hint">Choose whether channel icons prefer M3U/Xtream logos or XMLTV EPG icons.</span>
                                             </div>
                                         </div>
                                     </div>
@@ -570,6 +719,41 @@
                                             <button type="button" id="btn-restart" class="btn btn-warn" data-i18n="btn_clear_cache">Clear Cache &amp; Reload</button>
                                         </div>
                                     </div>
+
+                                    <div class="settings-group">
+                                        <div class="settings-group-header">
+                                            <h3 class="settings-section-title" data-i18n="keymap_section">Custom Remote Button Remapping</h3>
+                                            <p class="settings-group-desc" data-i18n="keymap_desc">Reassign remote keys (OK, Color Buttons, Arrows, CH+/CH-) independently for Player Mode and Guide Mode.</p>
+                                        </div>
+                                        <div class="btn-row settings-system-actions">
+                                            <button type="button" id="btn-open-keymap" class="btn btn-primary" data-i18n="btn_open_keymap">Configure Remote Keymap</button>
+                                        </div>
+                                    </div>
+
+                                    <div class="settings-group">
+                                        <div class="settings-group-header">
+                                            <h3 class="settings-section-title" data-i18n="nas_section">SMB / NAS &amp; LAN Recording Storage</h3>
+                                            <p class="settings-group-desc" data-i18n="nas_desc">Forward finished DVR recordings to a mounted NAS folder (/mnt/..., /media/...) or a LAN WebDAV share (http://192.168.x.x/...).</p>
+                                        </div>
+                                        <div class="modal-row settings-field-row">
+                                            <div style="flex: 2;">
+                                                <label for="inp-nas-target" data-i18n="nas_target_label">NAS / LAN Target Path or WebDAV URL</label>
+                                                <input id="inp-nas-target" class="ltr-keep" type="text" placeholder="/mnt/nas/recordings or http://192.168.1.50:8080/dvr" />
+                                                <span class="settings-field-hint" data-i18n="nas_target_hint">Restricted to local LAN addresses or mounted storage paths for security.</span>
+                                            </div>
+                                            <div style="flex: 1;">
+                                                <label for="sel-nas-auto-export" data-i18n="nas_auto_export_label">Auto-Copy Recordings</label>
+                                                <select id="sel-nas-auto-export">
+                                                    <option value="off" selected="selected" data-i18n="nas_manual_only">Manual Copy Only</option>
+                                                    <option value="on" data-i18n="nas_auto_on_stop">Auto-Copy When Stopped</option>
+                                                </select>
+                                            </div>
+                                        </div>
+                                        <div class="btn-row settings-system-actions" style="margin-top:12px;">
+                                            <button type="button" id="btn-nas-test" class="btn" data-i18n="btn_nas_test">Save &amp; Test NAS Target</button>
+                                            <span id="nas-test-status" class="nas-test-status" data-i18n="nas_status_local">Local TV storage active</span>
+                                        </div>
+                                    </div>
                                 </section>
 
                                 <!-- CATEGORY 8: ABOUT (Version, GitHub Repo Link & Ko-fi QR Code) -->
@@ -585,7 +769,7 @@
                                         <div class="settings-info-list about-info-list about-info-grid">
                                             <div class="settings-info-row about-info-cell">
                                                 <span class="settings-info-key" data-i18n="app_version">App Version</span>
-                                                <span id="about-app-version" class="settings-info-val settings-mono ltr-keep">v2.2.5</span>
+                                                <span id="about-app-version" class="settings-info-val settings-mono ltr-keep">v2.2.6</span>
                                             </div>
                                             <div class="settings-info-row about-info-cell">
                                                 <span class="settings-info-key" data-i18n="platform">Platform</span>
@@ -676,9 +860,16 @@
             <div id="tracks-modal-title" data-i18n="tracks_title">Audio &amp; Subtitle Tracks</div>
             <div id="tracks-modal-subtitle" data-i18n="tracks_subtitle">Select a stream track</div>
             <div id="tracks-list" class="col-list"></div>
+            <div id="tracks-audio-sync-bar" class="tracks-audio-sync-bar">
+                <span class="tracks-sync-label" data-i18n="tracks_audio_sync">Audio Sync (A/V Delay):</span>
+                <button type="button" id="btn-audio-sync-minus" class="tracks-sync-btn">-50ms</button>
+                <span id="tracks-audio-sync-val" class="tracks-sync-val ltr-keep">0 ms</span>
+                <button type="button" id="btn-audio-sync-plus" class="tracks-sync-btn">+50ms</button>
+                <button type="button" id="btn-audio-sync-reset" class="tracks-sync-btn" data-i18n="btn_reset">Reset</button>
+            </div>
             <div id="tracks-style-bar">
                 <span id="tracks-style-color">Color: White</span>
-                <span id="tracks-style-delay">Sync: 0ms</span>
+                <span id="tracks-style-delay">Sub Sync: 0ms</span>
                 <span id="tracks-style-speed">Speed: 1.0x</span>
                 <span id="tracks-style-size">Size: Normal</span>
             </div>
@@ -705,6 +896,15 @@
         <div id="vod-progress-wrap">
             <div id="vod-progress-bar"></div>
             <div id="vod-seek-marker"></div>
+        </div>
+        <div id="osd-timeshift-bar" class="osd-timeshift-bar" style="display:none;">
+            <span id="osd-ts-badge" class="osd-ts-badge" data-i18n="osd_timeshift">TIMESHIFT</span>
+            <button type="button" id="btn-ts-rew" class="osd-ts-btn">-15s</button>
+            <button type="button" id="btn-ts-toggle" class="osd-ts-btn" data-i18n="btn_pause_live">Pause Live</button>
+            <button type="button" id="btn-ts-fwd" class="osd-ts-btn">+15s</button>
+            <button type="button" id="btn-ts-live" class="osd-ts-btn osd-ts-btn-live" data-i18n="btn_jump_live">Jump to Live</button>
+            <div class="osd-ts-track"><div id="osd-ts-fill" class="osd-ts-fill"></div></div>
+            <span id="osd-ts-status" class="osd-ts-status ltr-keep">LIVE EDGE</span>
         </div>
         <div id="vod-time-row">
             <span id="vod-time-cur" class="ltr-keep">00:00</span>
@@ -762,9 +962,9 @@
             <div class="epg-modal-header-row">
                 <h2 id="epg-modal-title" style="margin-bottom:0;" data-i18n="epg_guide_title">Channel EPG Guide</h2>
                 <div class="epg-header-actions">
-                    <div id="btn-epg-rec" class="epg-view-toggle-btn epg-rec-btn" style="margin-right:10px;">● Schedule Rec [RED]</div>
+                    <div id="btn-epg-rec" class="epg-view-toggle-btn epg-rec-btn" style="margin-right:10px;" data-i18n="btn_epg_schedule_rec" data-i18n-prefix="● " data-i18n-suffix=" [RED]">● Schedule Rec [RED]</div>
                     <div id="btn-epg-offset" class="epg-view-toggle-btn" style="margin-right:10px;">🕒 Offset: 0h [YELLOW]</div>
-                    <div id="btn-epg-view-toggle" class="epg-view-toggle-btn">📅 Switch to 2D Multi-Channel Grid [GREEN]</div>
+                    <div id="btn-epg-view-toggle" class="epg-view-toggle-btn" data-i18n="btn_epg_switch_grid" data-i18n-prefix="📅 " data-i18n-suffix=" [GREEN]">📅 Switch to 2D Multi-Channel Grid [GREEN]</div>
                 </div>
             </div>
             <div id="epg-modal-body">
@@ -777,11 +977,28 @@
                 </div>
             </div>
             <div id="epg-grid-container" class="epg-grid-container">
+                <div id="epg-grid-top-bar" class="epg-grid-top-bar">
+                    <div id="epg-grid-preview-box" class="epg-grid-preview-box">
+                        <video id="epg-mini-video" class="epg-mini-video" autoplay playsinline muted></video>
+                        <div id="epg-mini-placeholder" class="epg-mini-placeholder">
+                            <span class="epg-mini-live-dot"></span>
+                            <span id="epg-mini-ch-label" data-i18n="epg_live_preview">Live Preview</span>
+                        </div>
+                        <div class="epg-mini-badge-row">
+                            <span class="epg-mini-live-pill" data-i18n="osd_live">LIVE</span>
+                            <span id="epg-mini-ch-name" class="epg-mini-ch-name" data-i18n="epg_no_active_stream">No Active Stream</span>
+                        </div>
+                    </div>
+                    <div id="epg-grid-preview-meta" class="epg-grid-preview-meta">
+                        <div id="epg-grid-sel-title" class="epg-grid-sel-title" data-i18n="select_program">Select a channel &amp; time slot</div>
+                        <div id="epg-grid-sel-time" class="epg-grid-sel-time ltr-keep"></div>
+                        <div id="epg-grid-sel-desc" class="epg-grid-sel-desc">UP/DOWN: Channel &bull; LEFT/RIGHT: Time Slot &bull; OK: Watch / Catch-Up / Remind &bull; RED: Schedule Rec &bull; YELLOW: Offset &bull; GREEN: List View</div>
+                    </div>
+                </div>
                 <div id="epg-grid-timeline" class="epg-grid-timeline"></div>
                 <div id="epg-grid-rows" class="epg-grid-rows"></div>
                 <div id="epg-grid-footer" class="epg-grid-footer">
-                    <div id="epg-grid-sel-title" class="epg-grid-sel-title" data-i18n="select_program">Select a channel &amp; time slot</div>
-                    <div id="epg-grid-sel-desc" class="epg-grid-sel-desc">UP/DOWN: Channel &bull; LEFT/RIGHT: Time Slot &bull; OK: Watch / Catch-Up / ⏰ Remind &bull; RED: Schedule Rec &bull; YELLOW: Offset &bull; GREEN: List View</div>
+                    <span class="epg-grid-footer-hint">UP/DOWN: Channel &bull; LEFT/RIGHT: Time Slot &bull; OK: Watch / Catch-Up &bull; RED: Schedule Rec &bull; YELLOW: Offset &bull; GREEN: List View &bull; BACK: Close</span>
                 </div>
             </div>
         </div>
@@ -845,6 +1062,7 @@
                     <div class="dvr-action-buttons">
                         <div id="btn-dvr-play" class="btn">▶ Play Clip</div>
                         <div id="btn-dvr-usb" class="btn">💾 Export to USB</div>
+                        <div id="btn-dvr-nas" class="btn" data-i18n="btn_dvr_copy_nas">Copy to NAS / LAN</div>
                         <div id="btn-dvr-delete" class="btn btn-danger">✕ Delete Clip</div>
                         <div id="btn-dvr-stop" class="btn btn-warn" style="display:none;">■ Stop Recording</div>
                         <div id="btn-dvr-close" class="btn" data-i18n="btn_close">Close</div>
@@ -901,9 +1119,9 @@
             <div class="release-notify-eyebrow" data-i18n="release_modal_eyebrow">NEW GITHUB RELEASE</div>
             <h2 id="release-notify-title" data-i18n="release_modal_title">Update Available for VortixTV</h2>
             <div class="release-notify-versions">
-                <span class="release-ver-chip">Installed: <b id="release-notify-current" class="settings-mono ltr-keep">v2.2.5</b></span>
+                <span class="release-ver-chip">Installed: <b id="release-notify-current" class="settings-mono ltr-keep">v2.2.6</b></span>
                 <span class="release-ver-arrow">&rarr;</span>
-                <span class="release-ver-chip release-ver-chip-new">Latest: <b id="release-notify-latest" class="settings-mono ltr-keep">v2.2.6</b></span>
+                <span class="release-ver-chip release-ver-chip-new">Latest: <b id="release-notify-latest" class="settings-mono ltr-keep">v2.2.7</b></span>
             </div>
             <p id="release-notify-desc" class="release-notify-desc">A new release of VortixTV is now out on GitHub. Open <b>Apps2Samsung</b> to update the app to the latest version.</p>
             <div class="release-notify-step">
@@ -913,7 +1131,7 @@
             <div class="btn-row kofi-modal-actions">
                 <button type="button" id="btn-release-notify-dismiss" class="btn btn-primary" data-i18n="btn_got_it">Got It</button>
             </div>
-            <div class="kofi-modal-hint">OK / BACK: Dismiss</div>
+            <div id="release-notify-hint" class="kofi-modal-hint">Auto-closing in 10s &bull; OK / BACK: Dismiss</div>
         </div>
     </div>
 
@@ -922,6 +1140,189 @@
         <div class="vod-loading-spinner-wrap">
             <div class="vod-loading-spinner"></div>
             <span id="vod-loading-pct" class="vod-loading-pct ltr-keep">0%</span>
+        </div>
+    </div>
+
+    <!-- Multi-View Split-Screen (PiP / 1x2 / 2x2) Overlay -->
+    <div id="multiview-overlay" class="multiview-overlay" aria-label="Multi-View Split-Screen">
+        <div class="mv-topbar">
+            <div class="mv-brand">
+                <span class="mv-title" data-i18n="mv_title">MULTI-VIEW</span>
+                <span id="mv-layout-label" class="mv-layout-chip" data-i18n="mv_layout_2x2">2x2 Grid</span>
+                <span id="mv-hw-note" class="mv-hw-note"></span>
+            </div>
+            <div class="mv-toolbar">
+                <button type="button" id="btn-mv-layout" class="mv-ctrl-btn" data-i18n="mv_btn_layout" data-i18n-suffix=" [GREEN]">Layout: 1x2 / 2x2 [GREEN]</button>
+                <button type="button" id="btn-mv-pick" class="mv-ctrl-btn" data-i18n="mv_btn_pick" data-i18n-suffix=" [YELLOW]">Change Channel [YELLOW]</button>
+                <button type="button" id="btn-mv-fullscreen" class="mv-ctrl-btn" data-i18n="mv_btn_fullscreen" data-i18n-suffix=" [BLUE]">Fullscreen Focused [BLUE]</button>
+                <button type="button" id="btn-mv-close" class="mv-ctrl-btn mv-ctrl-danger" data-i18n="mv_btn_close" data-i18n-suffix=" [BACK]">Exit Multi-View [BACK]</button>
+            </div>
+        </div>
+        <div id="mv-grid" class="mv-grid mv-layout-2x2">
+            <div class="mv-tile" data-tile="0"><video class="mv-video" id="mv-video-0" autoplay playsinline></video><span class="mv-tile-status" id="mv-status-0"></span><div class="mv-tile-hud"><span class="mv-tile-num">1</span><span class="mv-tile-name" id="mv-name-0">Empty Slot — Press YELLOW to Assign</span><span class="mv-audio-badge" id="mv-audio-0">AUDIO</span></div></div>
+            <div class="mv-tile" data-tile="1"><video class="mv-video" id="mv-video-1" autoplay playsinline></video><span class="mv-tile-status" id="mv-status-1"></span><div class="mv-tile-hud"><span class="mv-tile-num">2</span><span class="mv-tile-name" id="mv-name-1">Empty Slot — Press YELLOW to Assign</span><span class="mv-audio-badge" id="mv-audio-1">MUTED</span></div></div>
+            <div class="mv-tile" data-tile="2"><video class="mv-video" id="mv-video-2" autoplay playsinline></video><span class="mv-tile-status" id="mv-status-2"></span><div class="mv-tile-hud"><span class="mv-tile-num">3</span><span class="mv-tile-name" id="mv-name-2">Empty Slot — Press YELLOW to Assign</span><span class="mv-audio-badge" id="mv-audio-2">MUTED</span></div></div>
+            <div class="mv-tile" data-tile="3"><video class="mv-video" id="mv-video-3" autoplay playsinline></video><span class="mv-tile-status" id="mv-status-3"></span><div class="mv-tile-hud"><span class="mv-tile-num">4</span><span class="mv-tile-name" id="mv-name-3">Empty Slot — Press YELLOW to Assign</span><span class="mv-audio-badge" id="mv-audio-3">MUTED</span></div></div>
+        </div>
+        <div id="mv-picker-drawer" class="mv-picker-drawer" style="display:none;">
+            <div class="mv-picker-header">
+                <div class="mv-picker-top-row">
+                    <span id="mv-picker-title">Assign Channel to Tile 1</span>
+                    <button type="button" id="btn-mv-picker-close" class="mv-ctrl-btn" data-i18n="btn_close">Close</button>
+                </div>
+                <div class="mv-picker-search-row">
+                    <input id="inp-mv-filter" type="text" placeholder="Filter live channels..." data-i18n-placeholder="mv_picker_placeholder" />
+                </div>
+            </div>
+            <div id="mv-picker-list" class="mv-picker-list"></div>
+        </div>
+        <div class="mv-footer-hint">ARROWS: Move Tile &bull; OK: Switch Audio Focus &bull; YELLOW: Pick Channel &bull; GREEN: Toggle 1x2 / 2x2 &bull; BLUE: Fullscreen Tile &bull; BACK: Exit</div>
+    </div>
+
+    <!-- Custom Channel Groups / Folders Manager Modal -->
+    <div id="custom-groups-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="cg-modal-title">
+        <div class="modal-box wide cg-modal-box">
+            <div class="epg-modal-header-row">
+                <h2 id="cg-modal-title" style="margin-bottom:0;" data-i18n="cg_title">Custom Channel Groups &amp; Folders</h2>
+                <button type="button" id="btn-cg-close" class="btn" data-i18n="btn_close" data-i18n-suffix=" [BACK]">Close [BACK]</button>
+            </div>
+            <div class="cg-create-row">
+                <input id="inp-cg-name" type="text" maxlength="48" placeholder="New group name (e.g., Sports Mix, Kids, News)..." data-i18n-placeholder="cg_placeholder" />
+                <button type="button" id="btn-cg-create" class="btn btn-primary" data-i18n="cg_btn_create">+ Create Group</button>
+            </div>
+            <div class="cg-body-grid">
+                <div class="cg-pane">
+                    <div class="cg-pane-title" data-i18n="cg_your_groups">Your Custom Groups</div>
+                    <div id="cg-groups-list" class="col-list cg-list"></div>
+                </div>
+                <div class="cg-pane">
+                    <div id="cg-assign-title" class="cg-pane-title" data-i18n="cg_assign_channel">Assign Selected Channel</div>
+                    <div id="cg-assign-channel-label" class="cg-channel-chip" data-i18n="cg_no_channel">No channel selected</div>
+                    <div id="cg-assign-list" class="col-list cg-list"></div>
+                </div>
+            </div>
+            <div class="cg-footer-hint" data-i18n="cg_footer_hint">Create custom folders and add channels from any category or playlist. Groups appear directly in Live TV Categories.</div>
+        </div>
+    </div>
+
+    <!-- Channel & Group Editor Modal (Includes Per-Channel EPG & Stream Overrides) -->
+    <div id="channel-editor-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="ce-modal-title">
+        <div class="modal-box wide ce-modal-box">
+            <div class="epg-modal-header-row">
+                <h2 id="ce-modal-title" style="margin-bottom:0;" data-i18n="ce_title">Channel &amp; Group Editor</h2>
+                <div class="ce-tabs">
+                    <button type="button" id="btn-ce-tab-channel" class="btn btn-primary" data-i18n="ce_tab_channel">Channel Editor</button>
+                    <button type="button" id="btn-ce-tab-group" class="btn" data-i18n="ce_tab_group">Group Editor</button>
+                </div>
+            </div>
+            <div id="ce-panel-channel" class="ce-panel">
+                <div class="ce-grid">
+                    <div class="ce-col">
+                        <div class="modal-row settings-field-row">
+                            <div style="flex: 2;">
+                                <label for="inp-ce-name" data-i18n="ce_channel_name">Custom Channel Name</label>
+                                <input id="inp-ce-name" type="text" maxlength="80" placeholder="Original channel name" />
+                            </div>
+                            <div style="flex: 0.8;">
+                                <label for="inp-ce-num" data-i18n="ce_channel_num">Channel #</label>
+                                <input id="inp-ce-num" class="ltr-keep" type="text" maxlength="6" placeholder="Auto" />
+                            </div>
+                        </div>
+                        <div class="settings-field-stack" style="margin-top:10px;">
+                            <label for="inp-ce-logo" data-i18n="ce_logo_url">Custom Logo URL (https://...)</label>
+                            <input id="inp-ce-logo" class="ltr-keep" type="text" placeholder="Leave blank for playlist/EPG logo" />
+                        </div>
+                        <div class="modal-row settings-field-row" style="margin-top:10px;">
+                            <div style="flex: 1.5;">
+                                <label for="inp-ce-epg-id" data-i18n="ce_epg_id">Manual EPG Channel ID</label>
+                                <input id="inp-ce-epg-id" class="ltr-keep" type="text" placeholder="Auto or pick from EPG list ->" />
+                            </div>
+                            <div style="flex: 1;">
+                                <label for="sel-ce-epg-offset" data-i18n="ce_epg_offset">Channel EPG Offset</label>
+                                <select id="sel-ce-epg-offset">
+                                    <option value="" data-i18n="ce_use_global_offset">Use Global Offset</option>
+                                    <option value="-6">-6.0h</option>
+                                    <option value="-4">-4.0h</option>
+                                    <option value="-2">-2.0h</option>
+                                    <option value="-1">-1.0h</option>
+                                    <option value="-0.5">-0.5h</option>
+                                    <option value="0">0.0h</option>
+                                    <option value="0.5">+0.5h</option>
+                                    <option value="1">+1.0h</option>
+                                    <option value="2">+2.0h</option>
+                                    <option value="4">+4.0h</option>
+                                    <option value="6">+6.0h</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="modal-row settings-field-row" style="margin-top:10px;">
+                            <div style="flex: 1.3;">
+                                <label for="inp-ce-ua" data-i18n="ce_user_agent">Per-Channel User-Agent</label>
+                                <input id="inp-ce-ua" class="ltr-keep" type="text" placeholder="Inherit profile User-Agent" />
+                            </div>
+                            <div style="flex: 1;">
+                                <label for="sel-ce-catchup" data-i18n="ce_catchup_type">Catch-up Type</label>
+                                <select id="sel-ce-catchup">
+                                    <option value="auto" data-i18n="ce_catchup_auto">Auto Detect</option>
+                                    <option value="xtream">Xtream Timeshift</option>
+                                    <option value="flussonic">Flussonic Archive</option>
+                                    <option value="append">Append Query</option>
+                                    <option value="shift">Shift Format</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="settings-field-stack" style="margin-top:10px;">
+                            <label for="inp-ce-referer" data-i18n="ce_referer">Per-Channel HTTP Referer</label>
+                            <input id="inp-ce-referer" class="ltr-keep" type="text" placeholder="Inherit profile Referer" />
+                        </div>
+                    </div>
+                    <div class="ce-col ce-epg-picker-col">
+                        <label for="inp-ce-epg-search" data-i18n="ce_epg_search">Search Loaded XMLTV Channels (Manual EPG Match)</label>
+                        <input id="inp-ce-epg-search" type="text" placeholder="Search EPG ID or channel name..." />
+                        <div id="ce-epg-candidates" class="col-list ce-epg-list"></div>
+                    </div>
+                </div>
+                <div class="btn-row ce-actions">
+                    <button type="button" id="btn-ce-save" class="btn btn-primary" data-i18n="ce_btn_save">Save Channel Changes</button>
+                    <button type="button" id="btn-ce-reset" class="btn btn-warn" data-i18n="ce_btn_reset">Reset Overrides</button>
+                    <button type="button" id="btn-ce-close" class="btn" data-i18n="btn_close" data-i18n-suffix=" [BACK]">Close [BACK]</button>
+                </div>
+            </div>
+            <div id="ce-panel-group" class="ce-panel" style="display:none;">
+                <div class="ce-group-box">
+                    <div id="ce-group-active-label" class="cg-channel-chip">Selected Category: All Channels</div>
+                    <div class="settings-field-stack" style="margin-top:12px;">
+                        <label for="inp-ce-group-name" data-i18n="ce_group_name">Custom Category Display Name</label>
+                        <input id="inp-ce-group-name" type="text" maxlength="64" placeholder="Enter custom name for this category..." />
+                    </div>
+                    <div class="btn-row ce-actions" style="margin-top:16px;">
+                        <button type="button" id="btn-ce-group-save" class="btn btn-primary" data-i18n="ce_btn_group_save">Save Category Name</button>
+                        <button type="button" id="btn-ce-group-up" class="btn" data-i18n="ce_btn_group_up">Move Category Up</button>
+                        <button type="button" id="btn-ce-group-down" class="btn" data-i18n="ce_btn_group_down">Move Category Down</button>
+                        <button type="button" id="btn-ce-group-reset" class="btn btn-warn" data-i18n="ce_btn_group_reset">Reset Name &amp; Order</button>
+                        <button type="button" id="btn-ce-group-close" class="btn" data-i18n="btn_close" data-i18n-suffix=" [BACK]">Close [BACK]</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Custom Remote Button Remapping Modal -->
+    <div id="keymap-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="km-modal-title">
+        <div class="modal-box wide km-modal-box">
+            <div class="epg-modal-header-row">
+                <h2 id="km-modal-title" style="margin-bottom:0;" data-i18n="keymap_section">Custom Remote Button Remapping</h2>
+                <div class="ce-tabs">
+                    <button type="button" id="btn-km-tab-player" class="btn btn-primary" data-i18n="km_tab_player">Player Mode</button>
+                    <button type="button" id="btn-km-tab-guide" class="btn" data-i18n="km_tab_guide">Guide Mode</button>
+                </div>
+            </div>
+            <div id="km-list" class="col-list km-list"></div>
+            <div class="btn-row ce-actions">
+                <button type="button" id="btn-km-reset" class="btn btn-warn" data-i18n="km_btn_reset">Reset Defaults</button>
+                <button type="button" id="btn-km-close" class="btn btn-primary" data-i18n="km_btn_save_close" data-i18n-suffix=" [BACK]">Save &amp; Close [BACK]</button>
+            </div>
+            <div class="cg-footer-hint" data-i18n="km_footer_hint">Press OK / Click any key row to cycle its assigned action. Changes persist automatically.</div>
         </div>
     </div>
 
