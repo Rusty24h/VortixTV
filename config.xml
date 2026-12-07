@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<widget xmlns="http://www.w3.org/ns/widgets" xmlns:tizen="http://tizen.org/ns/widgets" id="http://vortixtvv2/VortixTV" version="2.2.5" viewmodes="maximized">
+<widget xmlns="http://www.w3.org/ns/widgets" xmlns:tizen="http://tizen.org/ns/widgets" id="http://vortixtvv2/VortixTV" version="2.2.6" viewmodes="maximized">
     <name>VortixTV</name>
     <icon src="icon.png"/>
     <content src="index.html"/>
@@ -28,7 +28,7 @@
         <tizen:content src="service/proxy.js"/>
         <tizen:name>StalkerProxyV2</tizen:name>
         <tizen:icon src="icon.png"/>
-        <tizen:description>Local Header Proxy v2.2.5</tizen:description>
+        <tizen:description>Local Header Proxy v2.2.6</tizen:description>
     </tizen:service>
     <tizen:setting screen-orientation="landscape" context-menu="enable" background-support="disable" encryption="disable" install-location="auto" hwkey-event="enable"/>
 </widget>
