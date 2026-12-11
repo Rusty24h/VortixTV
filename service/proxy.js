@@ -105,6 +105,11 @@ var pendingRemoteRestoreJson = null;
 var pendingRemoteM3uContent = '';
 var pendingRemoteSubtitle = null;
 var memoryExternalSubtitle = null;
+var pendingRemoteIntegrations = null;
+var pendingRemoteSyncCode = null;
+var lanSyncCodeStore = {};
+var latestTvSyncCodePayload = '';
+var LAN_SYNC_CODE_TTL_MS = 24 * 60 * 60 * 1000;
 var MAG_UA = 'Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 (KHTML, like Gecko) MAG200 stbapp ver: 2 rev: 250 Safari/533.3';
 var VLC_UA = 'VLC/3.0.20 LibVLC/3.0.20';
 var streamTelemetryMap = {};
@@ -1432,7 +1437,7 @@ function proxyDashAndDrmRequest(targetUrlStr, customHdrsObj, clientReq, clientRe
                     var resHeaders = {
                         'Access-Control-Allow-Origin': '*',
                         'Access-Control-Allow-Headers': '*',
-                        'Access-Control-Expose-Headers': '*',
+                        'Access-Control-Expose-Headers': 'X-Final-Url, Content-Length, Content-Type, Content-Range, Accept-Ranges, Date, ETag',
                         'Access-Control-Allow-Methods': 'GET, POST, HEAD, OPTIONS',
                         'X-Final-Url': candidateUrl
                     };
@@ -1451,7 +1456,7 @@ function proxyDashAndDrmRequest(targetUrlStr, customHdrsObj, clientReq, clientRe
                     for (var ui = 0; ui < upKeys.length; ui++) {
                         var uk = upKeys[ui];
                         var lowUk = String(uk || '').toLowerCase();
-                        if (!skipRes[lowUk] && !/^access-control-allow-/i.test(uk) && upRes.headers[uk] !== undefined) {
+                        if (!skipRes[lowUk] && !/^access-control-(?:allow|expose)-/i.test(uk) && upRes.headers[uk] !== undefined) {
                             resHeaders[uk] = upRes.headers[uk];
                         }
                     }
@@ -2064,37 +2069,285 @@ function escapeHtmlText(rawStr) {
         .replace(/'/g, '&#39;');
 }
 
+function normalizeSubtitleSearchResults(rawItems, sourceName) {
+    var out = [];
+    if (!Array.isArray(rawItems)) {
+        return out;
+    }
+    for (var i = 0; i < rawItems.length && out.length < 25; i++) {
+        var row = rawItems[i];
+        if (!row || typeof row !== 'object') {
+            continue;
+        }
+        var attrs = row.attributes || row;
+        var files = Array.isArray(attrs.files) ? attrs.files : [];
+        var firstFile = files[0] || {};
+        var dlUrl = String(
+            attrs.SubDownloadLink ||
+            attrs.downloadUrl ||
+            attrs.url ||
+            (attrs.SubtitlesLink && /\.(srt|vtt|gz)(\?|$)/i.test(String(attrs.SubtitlesLink)) ? attrs.SubtitlesLink : '') ||
+            ''
+        ).trim();
+        var fileId = firstFile.file_id || attrs.IDSubtitleFile || row.id || '';
+        if (!dlUrl && !fileId) {
+            continue;
+        }
+        if (dlUrl && /\.gz$/i.test(dlUrl.split('?')[0]) === false && /\.zip$/i.test(dlUrl.split('?')[0])) {
+            continue;
+        }
+        var title = cleanProbedMetaStr(
+            attrs.MovieReleaseName ||
+            attrs.release ||
+            attrs.MovieName ||
+            (attrs.feature_details && attrs.feature_details.movie_name) ||
+            firstFile.file_name ||
+            attrs.SubFileName ||
+            'Subtitle Track'
+        );
+        var lang = cleanProbedMetaStr(attrs.ISO639 || attrs.SubLanguageID || attrs.language || 'en').slice(0, 12);
+        var fmt = cleanProbedMetaStr(attrs.SubFormat || firstFile.format || 'srt').toLowerCase();
+        if (fmt !== 'vtt' && fmt !== 'srt') {
+            fmt = 'srt';
+        }
+        var dlCount = Number(attrs.SubDownloadsCnt || attrs.download_count || attrs.downloads || 0) || 0;
+        out.push({
+            id: String(fileId || ('sub_' + i)),
+            fileId: fileId ? String(fileId) : '',
+            title: title || ('Subtitle #' + (i + 1)),
+            lang: lang || 'en',
+            format: fmt,
+            downloads: dlCount,
+            downloadUrl: dlUrl,
+            source: String(sourceName || 'OpenSubtitles')
+        });
+    }
+    return out;
+}
+
+function generateLanSyncCode() {
+    var attempts = 0;
+    while (attempts < 40) {
+        var code = String(Math.floor(100000 + Math.random() * 900000));
+        if (!lanSyncCodeStore[code]) {
+            return code;
+        }
+        attempts++;
+    }
+    return String(Date.now()).slice(-6);
+}
+
+function pruneLanSyncCodeStore() {
+    var now = Date.now();
+    var keys = Object.keys(lanSyncCodeStore);
+    for (var i = 0; i < keys.length; i++) {
+        var entry = lanSyncCodeStore[keys[i]];
+        if (!entry || (now - (entry.ts || 0)) > LAN_SYNC_CODE_TTL_MS) {
+            delete lanSyncCodeStore[keys[i]];
+        }
+    }
+    var rem = Object.keys(lanSyncCodeStore);
+    if (rem.length > 32) {
+        rem.sort(function(a, b) {
+            return (lanSyncCodeStore[a].ts || 0) - (lanSyncCodeStore[b].ts || 0);
+        });
+        for (var j = 0; j < rem.length - 32; j++) {
+            delete lanSyncCodeStore[rem[j]];
+        }
+    }
+}
+
+function fetchUrlBufferSafe(targetUrl, opts, callback, redirectsLeft) {
+    var options = opts || {};
+    var remRedirects = typeof redirectsLeft === 'number' ? redirectsLeft : 3;
+    var maxBytes = Number(options.maxBytes) || 5242880;
+    var timeoutMs = Number(options.timeoutMs) || 8000;
+    var method = String(options.method || 'GET').toUpperCase();
+    validateSafeUpstreamUrl(targetUrl, function(valErr, safeTarget) {
+        if (valErr) {
+            return callback(valErr);
+        }
+        var mod = safeTarget.protocol === 'https:' ? https : http;
+        var reqHdrs = {
+            'User-Agent': String(options.userAgent || 'VortixTV/2.2.7'),
+            'Accept': String(options.accept || '*/*'),
+            'Accept-Encoding': 'gzip, deflate'
+        };
+        if (options.headers && typeof options.headers === 'object') {
+            var hk = Object.keys(options.headers);
+            for (var hi = 0; hi < hk.length; hi++) {
+                var hKey = hk[hi];
+                var hVal = sanitizeHeaderValue(options.headers[hKey]);
+                if (hVal) {
+                    reqHdrs[hKey] = hVal;
+                }
+            }
+        }
+        if (method === 'POST' && options.bodyText && !reqHdrs['Content-Length']) {
+            reqHdrs['Content-Length'] = String(Buffer.byteLength(String(options.bodyText), 'utf8'));
+        }
+        var reqOpts = {
+            hostname: safeTarget.resolvedIp || safeTarget.hostname,
+            port: safeTarget.port,
+            path: safeTarget.path,
+            method: method,
+            headers: Object.assign({ Host: safeTarget.host }, reqHdrs),
+            servername: safeTarget.hostname,
+            rejectUnauthorized: false,
+            agent: safeTarget.protocol === 'https:' ? httpsInsecureDirectAgent : false
+        };
+        var done = false;
+        var finish = function(err, resPayload) {
+            if (done) {
+                return;
+            }
+            done = true;
+            callback(err, resPayload);
+        };
+        var t0 = Date.now();
+        var upReq = mod.request(reqOpts, function(upRes) {
+            var code = upRes.statusCode || 0;
+            if ((code === 301 || code === 302 || code === 303 || code === 307 || code === 308) && upRes.headers && upRes.headers.location && remRedirects > 0) {
+                try { upRes.resume(); } catch (eRes) {}
+                var nextUrl = url.resolve(targetUrl, String(upRes.headers.location));
+                return fetchUrlBufferSafe(nextUrl, options, finish, remRedirects - 1);
+            }
+            if (method === 'HEAD') {
+                try { upRes.resume(); } catch (eHRes) {}
+                return finish(null, {
+                    statusCode: code,
+                    headers: upRes.headers || {},
+                    latencyMs: Math.max(1, Date.now() - t0),
+                    buffer: allocBufferUtf8('')
+                });
+            }
+            var chunks = [];
+            var total = 0;
+            var aborted = false;
+            upRes.on('data', function(c) {
+                if (aborted) {
+                    return;
+                }
+                var b = Buffer.isBuffer(c) ? c : allocBufferUtf8(c);
+                total += b.length;
+                if (total > maxBytes) {
+                    aborted = true;
+                    try { upReq.abort(); } catch (eAb) {}
+                    return finish(new Error('Upstream payload exceeds byte limit'));
+                }
+                chunks.push(b);
+            });
+            upRes.on('end', function() {
+                if (aborted) {
+                    return;
+                }
+                var rawBuf = Buffer.concat(chunks);
+                var enc = String((upRes.headers && upRes.headers['content-encoding']) || '').toLowerCase();
+                decompressArchiveOrEncodingBuffer(rawBuf, enc, function(decBuf) {
+                    finish(null, {
+                        statusCode: code,
+                        headers: upRes.headers || {},
+                        latencyMs: Math.max(1, Date.now() - t0),
+                        buffer: decBuf || rawBuf
+                    });
+                });
+            });
+            upRes.on('error', function(resErr) {
+                finish(resErr);
+            });
+        });
+        upReq.on('socket', function(sock) {
+            guardUpstreamSocketLookup(sock, upReq);
+        });
+        upReq.setTimeout(timeoutMs, function() {
+            try { upReq.abort(); } catch (eT) {}
+            finish(new Error('Upstream request timeout'));
+        });
+        upReq.on('error', function(reqErr) {
+            finish(reqErr);
+        });
+        if (method === 'POST' && options.bodyText) {
+            upReq.write(String(options.bodyText), 'utf8');
+        }
+        upReq.end();
+    });
+}
+
 function buildRemoteSetupHtml(endpointUrl) {
     var safeEndpointText = escapeHtmlText(endpointUrl);
     return [
-        '<!DOCTYPE html><html><head><meta charset="utf-8">',
+        '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">',
         '<meta name="viewport" content="width=device-width,initial-scale=1">',
-        '<title>VortixTV v2.2.6 Companion Setup & Backup</title>',
+        '<title>VortixTV v2.2.7 Companion Setup & Backup</title>',
         '<style>',
-        'body{font-family:system-ui,-apple-system,sans-serif;background:#070b14;color:#f8fafc;margin:0;padding:18px;}',
-        '.card{max-width:540px;margin:0 auto 16px auto;background:#111827;border:1px solid #1f2937;border-radius:14px;padding:20px;box-shadow:0 12px 30px rgba(0,0,0,0.55);}',
-        'h2{margin-top:0;color:#38bdf8;font-size:20px;display:flex;align-items:center;justify-content:space-between;}',
-        'h3{margin-top:0;color:#fde047;font-size:16px;}',
-        'label{display:block;font-size:13px;color:#94a3b8;margin-top:12px;margin-bottom:4px;font-weight:600;}',
-        'input,select,textarea{width:100%;box-sizing:border-box;padding:10px 12px;border-radius:8px;border:1px solid #374151;background:#090d16;color:#fff;font-size:15px;}',
-        '.pin-input{font-family:monospace;font-size:22px;font-weight:900;letter-spacing:6px;text-align:center;border-color:#f59e0b;color:#fde047;}',
-        'button{width:100%;margin-top:12px;padding:12px;border:none;border-radius:8px;background:#2563eb;color:#fff;font-size:15px;font-weight:700;cursor:pointer;}',
+        ':root{--bg:#060a14;--panel:#0f172a;--panel2:#131d33;--line:#1e293b;--accent:#38bdf8;--brand:#2563eb;--ok:#10b981;--warn:#f59e0b;--bad:#ef4444;--text:#f8fafc;--muted:#94a3b8;}',
+        '*{box-sizing:border-box;}',
+        'body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:radial-gradient(circle at top right,#172554 0%,#060a14 55%);color:var(--text);margin:0;padding:18px 14px 48px;min-height:100vh;}',
+        '.wrap{max-width:720px;margin:0 auto;}',
+        '.hero{background:linear-gradient(135deg,#0f172a 0%,#172038 100%);border:1px solid #263554;border-radius:16px;padding:18px 20px;margin-bottom:14px;box-shadow:0 16px 38px rgba(0,0,0,0.45);}',
+        '.hero-top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;}',
+        '.brand{font-size:21px;font-weight:900;letter-spacing:-0.02em;}',
+        '.brand span{color:var(--accent);}',
+        '.ver-pill{font-size:11px;font-weight:700;padding:4px 10px;border-radius:999px;background:rgba(56,189,248,0.14);color:#7dd3fc;border:1px solid rgba(56,189,248,0.35);}',
+        '.hero-sub{margin:8px 0 0;font-size:13px;color:var(--muted);line-height:1.45;}',
+        '.pin-bar{background:var(--panel);border:1px solid #2a3958;border-radius:14px;padding:14px 18px;margin-bottom:14px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;}',
+        '.pin-left{flex:1;min-width:190px;}',
+        '.pin-label{font-size:12px;font-weight:700;color:#fde047;text-transform:uppercase;letter-spacing:0.06em;margin-bottom:6px;display:block;}',
+        '.pin-controls{display:flex;align-items:center;gap:10px;}',
+        '.pin-input{width:130px;padding:9px 10px;border-radius:10px;border:1px solid #f59e0b;background:#070b14;color:#fde047;font-family:monospace;font-size:21px;font-weight:900;letter-spacing:6px;text-align:center;}',
+        '.pin-badge{font-size:12px;font-weight:700;padding:6px 12px;border-radius:999px;background:#1e293b;color:#cbd5e1;border:1px solid #334155;}',
+        '.pin-badge.ok{background:rgba(16,185,129,0.18);color:#6ee7b7;border-color:rgba(16,185,129,0.5);}',
+        '.pin-badge.err{background:rgba(239,68,68,0.18);color:#fca5a5;border-color:rgba(239,68,68,0.45);}',
+        '.tabs{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:14px;}',
+        '.tab-btn{margin:0;padding:11px 8px;border-radius:11px;border:1px solid var(--line);background:var(--panel);color:var(--muted);font-size:13px;font-weight:700;cursor:pointer;text-align:center;transition:0.15s;}',
+        '.tab-btn.active{background:linear-gradient(135deg,#2563eb,#1d4ed8);border-color:#60a5fa;color:#fff;box-shadow:0 6px 18px rgba(37,99,235,0.35);}',
+        '.tab-panel{display:none;}',
+        '.tab-panel.active{display:block;}',
+        '.card{background:var(--panel);border:1px solid var(--line);border-radius:15px;padding:18px 20px;margin-bottom:14px;box-shadow:0 12px 28px rgba(0,0,0,0.38);}',
+        '.card-hdr{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;padding-bottom:10px;border-bottom:1px solid var(--line);}',
+        '.card-hdr h3{margin:0;font-size:16px;font-weight:800;color:#e2e8f0;}',
+        '.card-tag{font-size:11px;font-weight:700;color:#93c5fd;background:rgba(37,99,235,0.2);padding:3px 9px;border-radius:999px;white-space:nowrap;flex-shrink:0;}',
+        '.card-desc{font-size:13px;color:var(--muted);margin:0 0 12px;line-height:1.45;}',
+        'label{display:block;font-size:12px;color:#cbd5e1;margin-top:11px;margin-bottom:5px;font-weight:600;}',
+        'input,select,textarea{width:100%;padding:10px 12px;border-radius:9px;border:1px solid #334155;background:#070b14;color:#fff;font-size:14px;}',
+        'input:focus,select:focus,textarea:focus{outline:none;border-color:#38bdf8;box-shadow:0 0 0 2px rgba(56,189,248,0.2);}',
+        'button{width:100%;margin-top:12px;padding:11px 14px;border:none;border-radius:9px;background:var(--brand);color:#fff;font-size:14px;font-weight:700;cursor:pointer;}',
         'button.sec{background:#059669;}',
         'button.amber{background:#d97706;}',
         'button.danger{background:#dc2626;}',
-        'button.sm{margin-top:0;padding:7px 10px;font-size:12px;width:auto;}',
-        '.row{display:flex;gap:10px;}',
-        '.msg{margin-top:12px;font-size:14px;text-align:center;font-weight:600;}',
-        '.m3u-drop{border:1px dashed #3b82f6;border-radius:10px;padding:12px;margin-top:10px;background:rgba(30,58,138,0.18);}',
-        '.dvr-list{margin-top:12px;max-height:220px;overflow-y:auto;}',
-        '.dvr-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border:1px solid #1f2937;border-radius:8px;background:#090d16;margin-bottom:8px;}',
+        'button.ghost{background:#1e293b;border:1px solid #334155;color:#e2e8f0;}',
+        'button.sm{margin-top:0;padding:8px 12px;font-size:12px;width:auto;}',
+        '.row{display:flex;gap:10px;flex-wrap:wrap;}',
+        '.row > *{flex:1;min-width:160px;}',
+        '.msg{margin-top:11px;font-size:13px;text-align:center;font-weight:600;min-height:18px;color:#cbd5e1;}',
+        '.m3u-drop{border:1px dashed #3b82f6;border-radius:10px;padding:12px;margin-top:10px;background:rgba(30,58,138,0.16);}',
+        'details.adv{margin-top:14px;border:1px solid #24324d;border-radius:10px;padding:10px 12px;background:var(--panel2);}',
+        'details.adv summary{cursor:pointer;font-size:13px;font-weight:700;color:#93c5fd;}',
+        '.dvr-list{margin-top:12px;max-height:260px;overflow-y:auto;}',
+        '.dvr-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 11px;border:1px solid #1e293b;border-radius:9px;background:#070b14;margin-bottom:8px;}',
         '.dvr-meta{font-size:12px;color:#cbd5e1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;}',
-        '</style></head><body>',
-        '<div class="card">',
-        '<h2><span>VortixTV v2.2.6 LAN Companion</span><span style="font-size:12px;background:#1e3a8a;color:#93c5fd;padding:3px 8px;border-radius:99px;">PIN Guarded</span></h2>',
-        '<p style="font-size:13px;color:#cbd5e1;margin-top:0;">Enter the 4-digit pairing PIN shown on your Samsung TV screen (' + safeEndpointText + ').</p>',
-        '<label>🔑 4-Digit TV Pairing PIN (Required)</label>',
-        '<input id="pin" class="pin-input" maxlength="4" placeholder="0000" inputmode="numeric">',
+        '.sync-code-box{font-family:monospace;font-size:20px;font-weight:900;letter-spacing:4px;text-align:center;color:#7dd3fc;}',
+        '@media (max-width:560px){.tabs{grid-template-columns:repeat(2,1fr);}}',
+        '</style></head><body><div class="wrap">',
+        '<header class="hero"><div class="hero-top">',
+        '<div class="brand">Vortix<span>TV</span> LAN Companion</div>',
+        '<span class="ver-pill">v2.2.7 &bull; ' + safeEndpointText + '</span>',
+        '</div><p class="hero-sub">Configure portals, API integrations, subtitles, cross-device sync codes, backups, and DVR recordings directly from your phone or computer.</p></header>',
+        '<section class="pin-bar" aria-label="TV Pairing PIN">',
+        '<div class="pin-left"><span class="pin-label">🔑 4-Digit TV Pairing PIN (Required)</span>',
+        '<div class="pin-controls"><input id="pin" class="pin-input" maxlength="4" placeholder="0000" inputmode="numeric">',
+        '<button type="button" class="ghost sm" onclick="verifyPinAction()">Verify PIN</button></div></div>',
+        '<span id="pinVerifyBadge" class="pin-badge">Enter PIN to Pair</span>',
+        '</section>',
+        '<nav class="tabs" role="tablist">',
+        '<button type="button" id="tab-btn-portals" class="tab-btn active" onclick="showTab(\'portals\')">📺 Portals &amp; M3U</button>',
+        '<button type="button" id="tab-btn-integrations" class="tab-btn" onclick="showTab(\'integrations\')">🎬 APIs &amp; Subs</button>',
+        '<button type="button" id="tab-btn-sync" class="tab-btn" onclick="showTab(\'sync\')">🔄 Sync &amp; Backup</button>',
+        '<button type="button" id="tab-btn-media" class="tab-btn" onclick="showTab(\'media\')">📼 Favs &amp; DVR</button>',
+        '</nav>',
+        '<section id="sec-portals" class="tab-panel active"><div class="card">',
+        '<div class="card-hdr"><h3>Provider Credentials &amp; Playlist</h3><span class="card-tag">Stalker / Xtream / M3U</span></div>',
+        '<p class="card-desc">Push a new Stalker MAC portal, Xtream Codes account, or M3U/M3U8 playlist straight to your TV.</p>',
         '<label>Profile Name</label><input id="name" placeholder="Living Room TV" value="Living Room 4K">',
         '<label>Provider Type</label><select id="type" onchange="syncType()"><option value="stalker">Stalker MAC Portal</option><option value="xtream">Xtream Codes API</option><option value="m3u">M3U / M3U8 Playlist</option></select>',
         '<div id="grp-stalker">',
@@ -2112,60 +2365,65 @@ function buildRemoteSetupHtml(endpointUrl) {
         '<label style="margin-top:0;color:#93c5fd;">📂 Or Upload .M3U / .M3U8 File from Device</label>',
         '<input id="m3uFile" type="file" accept=".m3u,.m3u8,audio/x-mpegurl,application/vnd.apple.mpegurl,text/plain" onchange="handleM3uFileSelect()">',
         '<div id="m3uFileInfo" style="font-size:12px;color:#cbd5e1;margin-top:6px;">No local playlist file selected</div>',
-        '</div>',
-        '</div>',
+        '</div></div>',
+        '<details class="adv"><summary>Advanced XMLTV EPG &amp; Custom HTTP Headers</summary>',
         '<label>Custom XMLTV EPG URL (Optional)</label><input id="epgUrl" placeholder="http://example.com/epg.xml.gz">',
         '<label>EPG Time-Shift Offset (Hours)</label><select id="epgOffsetHours"><option value="-4">-4h</option><option value="-3">-3h</option><option value="-2">-2h</option><option value="-1">-1h</option><option value="0" selected>0h (Auto UTC)</option><option value="1">+1h</option><option value="2">+2h</option><option value="3">+3h</option><option value="4">+4h</option></select>',
         '<div class="row">',
-        '<div style="flex:1;"><label>User-Agent Override (Optional)</label><input id="userAgent" placeholder="Default / VLC / TiviMate"></div>',
-        '<div style="flex:1;"><label>HTTP Referer Override (Optional)</label><input id="httpReferer" placeholder="https://example.com/"></div>',
-        '</div>',
+        '<div><label>User-Agent Override</label><input id="userAgent" placeholder="Default / VLC / TiviMate"></div>',
+        '<div><label>HTTP Referer Override</label><input id="httpReferer" placeholder="https://example.com/"></div>',
+        '</div></details>',
         '<button id="sendBtn" onclick="pushCfg()">🚀 Push Profile / M3U to TV Now</button>',
         '<div id="status" class="msg"></div>',
+        '</div></section>',
+        '<section id="sec-integrations" class="tab-panel">',
+        '<div class="card"><div class="card-hdr"><h3>TMDB, Trakt &amp; OpenSubtitles Keys</h3><span class="card-tag">Privacy Local</span></div>',
+        '<p class="card-desc">Paste optional personal API tokens from your phone keyboard so you never have to type long keys on the TV remote.</p>',
+        '<label>TMDB API Key (Movies &amp; Series Posters / Cast / Trailers)</label><input id="tmdbKey" placeholder="Optional TMDB v3 API Key">',
+        '<div class="row">',
+        '<div><label>Trakt Username</label><input id="traktUser" placeholder="username"></div>',
+        '<div><label>Trakt Access Token</label><input id="traktToken" type="password" placeholder="Optional OAuth token"></div>',
         '</div>',
-        '<div class="card">',
-        '<h3>💬 External Subtitle Upload (.SRT / .VTT)</h3>',
-        '<p style="font-size:13px;color:#94a3b8;margin-top:0;">Send an external .SRT or .VTT subtitle file from your phone or PC directly to your TV player using the 4-digit PIN above.</p>',
+        '<label>OpenSubtitles API Key (Optional for Online Search)</label><input id="openSubKey" type="password" placeholder="Optional OpenSubtitles REST API key">',
+        '<button class="sec" onclick="pushIntegrations()">💾 Save Integrations to TV</button>',
+        '<div id="integrationsStatus" class="msg"></div></div>',
+        '<div class="card"><div class="card-hdr"><h3>External Subtitle Upload (.SRT / .VTT)</h3><span class="card-tag">Max 5 MB</span></div>',
+        '<p class="card-desc">Send a local .SRT or .VTT subtitle file straight to the active TV video player.</p>',
         '<label>Subtitle Track Label (Optional)</label><input id="subName" placeholder="e.g. English (External)">',
-        '<div class="m3u-drop">',
-        '<label style="margin-top:0;color:#93c5fd;">📄 Choose .SRT or .VTT File (Max 5 MB)</label>',
+        '<div class="m3u-drop"><label style="margin-top:0;color:#93c5fd;">📄 Choose .SRT or .VTT File</label>',
         '<input id="subFile" type="file" accept=".srt,.vtt,text/vtt,application/x-subrip,text/plain" onchange="handleSubFileSelect()">',
-        '<div id="subFileInfo" style="font-size:12px;color:#cbd5e1;margin-top:6px;">No subtitle file selected</div>',
-        '</div>',
-        '<div class="row">',
-        '<button id="sendSubBtn" onclick="pushSubtitle()">💬 Send Subtitle to TV</button>',
-        '<button class="danger" onclick="clearRemoteSubtitle()" style="max-width:130px;">✕ Clear</button>',
-        '</div>',
-        '<div id="subStatus" class="msg"></div>',
-        '</div>',
-        '<div class="card">',
-        '<h3>📦 Full Backup & Restore via LAN</h3>',
-        '<p style="font-size:13px;color:#94a3b8;margin-top:0;">Download a .JSON file of all TV profiles, favorites, watch history, &amp; preferences, or upload/paste a backup file to restore onto your TV.</p>',
-        '<div class="row">',
-        '<button class="sec" onclick="downloadBackup()">⬇ Download .JSON Backup</button>',
-        '<button class="amber" onclick="restoreBackup()">⬆ Restore Backup to TV</button>',
-        '</div>',
-        '<div class="m3u-drop">',
-        '<label style="margin-top:0;color:#93c5fd;">📄 Upload .JSON Backup File (Max 5 MB)</label>',
+        '<div id="subFileInfo" style="font-size:12px;color:#cbd5e1;margin-top:6px;">No subtitle file selected</div></div>',
+        '<div class="row"><button id="sendSubBtn" onclick="pushSubtitle()">💬 Send Subtitle to TV</button>',
+        '<button class="danger" onclick="clearRemoteSubtitle()" style="max-width:140px;">✕ Clear</button></div>',
+        '<div id="subStatus" class="msg"></div></div></section>',
+        '<section id="sec-sync" class="tab-panel">',
+        '<div class="card"><div class="card-hdr"><h3>Cross-Device Sync Code</h3><span class="card-tag">VTX1 / 6-Digit</span></div>',
+        '<p class="card-desc">Transfer profiles, favorites, custom groups, keymaps, aspect presets, and watchlist rules with a short 6-digit LAN code or portable VTX1 string.</p>',
+        '<div class="row"><div><label>6-Digit LAN Sync Code</label><input id="syncLanCode" class="sync-code-box" maxlength="6" placeholder="123456" inputmode="numeric"></div>',
+        '<div style="display:flex;align-items:flex-end;gap:8px;"><button class="ghost" onclick="pullLanSyncCode()">⬇ Pull Code</button><button class="sec" onclick="pushLanSyncCode()">⬆ Push to TV</button></div></div>',
+        '<label>Portable Sync Code Payload (VTX1:...)</label><textarea id="syncCodeInput" rows="3" placeholder="VTX1:..."></textarea>',
+        '<div id="syncCodeStatus" class="msg"></div></div>',
+        '<div class="card"><div class="card-hdr"><h3>Full .JSON Backup &amp; Restore</h3><span class="card-tag">Profiles &amp; Data</span></div>',
+        '<p class="card-desc">Download all TV profiles, favorites, watch history &amp; settings as JSON, or restore from a saved backup file.</p>',
+        '<div class="row"><button class="sec" onclick="downloadBackup()">⬇ Download .JSON Backup</button><button class="amber" onclick="restoreBackup()">⬆ Restore Backup to TV</button></div>',
+        '<div class="m3u-drop"><label style="margin-top:0;color:#93c5fd;">📄 Upload .JSON Backup File (Max 5 MB)</label>',
         '<input id="backupFile" type="file" accept=".json,application/json" onchange="handleBackupFileSelect()">',
-        '<div id="backupFileInfo" style="font-size:12px;color:#cbd5e1;margin-top:6px;">No backup file selected (or paste JSON below)</div>',
-        '</div>',
-        '<label>Backup JSON Payload (Auto-filled on Download or Paste to Restore)</label>',
-        '<textarea id="backupJson" rows="4" placeholder=\'{"version":2,"profiles":[...]}\'></textarea>',
-        '<div id="backupStatus" class="msg"></div>',
-        '</div>',
-        '<div class="card">',
-        '<h3>📋 Favorites .M3U &amp; 📼 DVR Recordings</h3>',
-        '<p style="font-size:13px;color:#94a3b8;margin-top:0;">Download your TV Favorites .M3U playlist or manage &amp; download recorded .TS clips stored on the TV.</p>',
-        '<div class="row">',
-        '<button class="sec" onclick="downloadFavoritesM3u()">⬇ Download Favorites .M3U</button>',
-        '<button onclick="refreshDvrList()">🔄 Load DVR Clips</button>',
-        '</div>',
-        '<div id="dvrList" class="dvr-list"></div>',
-        '<div id="lanMediaStatus" class="msg"></div>',
-        '</div>',
+        '<div id="backupFileInfo" style="font-size:12px;color:#cbd5e1;margin-top:6px;">No backup file selected (or paste JSON below)</div></div>',
+        '<label>Backup JSON Payload</label><textarea id="backupJson" rows="4" placeholder=\'{"version":2,"profiles":[...]}\'></textarea>',
+        '<div id="backupStatus" class="msg"></div></div></section>',
+        '<section id="sec-media" class="tab-panel"><div class="card">',
+        '<div class="card-hdr"><h3>Favorites .M3U &amp; DVR Recordings</h3><span class="card-tag">LAN Export</span></div>',
+        '<p class="card-desc">Export your TV Favorites list as .M3U or download and manage recorded .TS DVR clips stored on the TV.</p>',
+        '<div class="row"><button class="sec" onclick="downloadFavoritesM3u()">⬇ Download Favorites .M3U</button><button onclick="refreshDvrList()">🔄 Load DVR Clips</button></div>',
+        '<div id="dvrList" class="dvr-list"></div><div id="lanMediaStatus" class="msg"></div>',
+        '</div></section></div>',
         '<script>',
         'var uploadedM3uName="";var uploadedM3uRaw="";var uploadedSubName="";var uploadedSubRaw="";var uploadedBackupRaw="";',
+        'function showTab(name){var tabs=["portals","integrations","sync","media"];for(var i=0;i<tabs.length;i++){var t=tabs[i];var btn=document.getElementById("tab-btn-"+t);var pan=document.getElementById("sec-"+t);if(btn)btn.className="tab-btn"+(t===name?" active":"");if(pan)pan.className="tab-panel"+(t===name?" active":"");}}',
+        'function verifyPinAction(){var pin=document.getElementById("pin").value;var b=document.getElementById("pinVerifyBadge");if(!pin){b.className="pin-badge err";b.textContent="Enter 4-Digit PIN";return;}b.textContent="Checking...";fetch("/remote-setup",{method:"POST",headers:{"Content-Type":"application/json","X-Vortix-Pin":pin},body:JSON.stringify({action:"verify_pin",pin:pin})}).then(function(r){return r.json();}).then(function(d){if(d.ok){b.className="pin-badge ok";b.textContent="Paired with TV ✓";}else{b.className="pin-badge err";b.textContent="✕ "+(d.error||"Invalid PIN");}}).catch(function(e){b.className="pin-badge err";b.textContent="✕ "+e.message;});}',
+        'function pushIntegrations(){var pin=document.getElementById("pin").value;var st=document.getElementById("integrationsStatus");st.textContent="⏳ Sending API keys to TV...";fetch("/remote-setup",{method:"POST",headers:{"Content-Type":"application/json","X-Vortix-Pin":pin},body:JSON.stringify({action:"save_integrations",pin:pin,tmdbApiKey:document.getElementById("tmdbKey").value,traktUser:document.getElementById("traktUser").value,traktToken:document.getElementById("traktToken").value,openSubApiKey:document.getElementById("openSubKey").value})}).then(function(r){return r.json();}).then(function(d){st.textContent=d.ok?"✓ API keys queued for TV! Settings will update automatically.":"✕ "+(d.error||"Failed");}).catch(function(e){st.textContent="✕ "+e.message;});}',
+        'function pushLanSyncCode(){var pin=document.getElementById("pin").value;var raw=String(document.getElementById("syncCodeInput").value||"").trim();var code=String(document.getElementById("syncLanCode").value||"").trim();var st=document.getElementById("syncCodeStatus");if(!raw&&!code){st.textContent="⚠ Paste a VTX1:... sync code or enter a 6-digit code.";return;}st.textContent="⏳ Pushing sync code to TV...";fetch("/remote-setup",{method:"POST",headers:{"Content-Type":"application/json","X-Vortix-Pin":pin},body:JSON.stringify({action:"push_sync_code",pin:pin,code:code,payload:raw})}).then(function(r){return r.json();}).then(function(d){if(d.ok){if(d.code)document.getElementById("syncLanCode").value=d.code;st.textContent="✓ Sync code sent to TV ("+(d.code||"VTX1")+")!";}else{st.textContent="✕ "+(d.error||"Failed");}}).catch(function(e){st.textContent="✕ "+e.message;});}',
+        'function pullLanSyncCode(){var pin=document.getElementById("pin").value;var code=String(document.getElementById("syncLanCode").value||"").trim();var st=document.getElementById("syncCodeStatus");st.textContent="⏳ Fetching sync payload...";fetch("/remote-setup",{method:"POST",headers:{"Content-Type":"application/json","X-Vortix-Pin":pin},body:JSON.stringify({action:"pull_sync_code",pin:pin,code:code})}).then(function(r){return r.json();}).then(function(d){if(d.ok){if(d.code)document.getElementById("syncLanCode").value=d.code;if(d.payload)document.getElementById("syncCodeInput").value=d.payload;st.textContent="✓ Sync payload loaded"+(d.code?" (Code: "+d.code+")":"")+".";}else{st.textContent="✕ "+(d.error||"Not found");}}).catch(function(e){st.textContent="✕ "+e.message;});}',
         'function syncType(){var t=document.getElementById("type").value;document.getElementById("grp-stalker").style.display=(t==="stalker"?"block":"none");document.getElementById("grp-xtream").style.display=(t==="xtream"?"block":"none");document.getElementById("grp-m3u").style.display=(t==="m3u"?"block":"none");}',
         'function handleM3uFileSelect(){var inp=document.getElementById("m3uFile");var info=document.getElementById("m3uFileInfo");var f=inp&&inp.files?inp.files[0]:null;uploadedM3uName="";uploadedM3uRaw="";if(!f){if(info)info.textContent="No local playlist file selected";return;}if(!/\\.(m3u8?|txt)$/i.test(f.name)){if(info)info.textContent="⚠ Please choose a .m3u or .m3u8 file";return;}if(f.size>22020096){if(info)info.textContent="⚠ File exceeds 21 MB limit";return;}if(info)info.textContent="Reading "+f.name+"...";var r=new FileReader();r.onload=function(){var txt=String(r.result||"");if(!/#ext/i.test(txt)&&!/^https?:\\/\\//im.test(txt)){if(info)info.textContent="⚠ Invalid M3U/M3U8 content";return;}uploadedM3uName=f.name;uploadedM3uRaw=txt;if(info)info.textContent="✓ Ready: "+f.name+" ("+Math.round(txt.length/1024)+" KB)";};r.readAsText(f);}',
         'function handleSubFileSelect(){var inp=document.getElementById("subFile");var info=document.getElementById("subFileInfo");var f=inp&&inp.files?inp.files[0]:null;uploadedSubName="";uploadedSubRaw="";if(!f){if(info)info.textContent="No subtitle file selected";return;}if(!/\\.(srt|vtt)$/i.test(f.name)){if(info)info.textContent="⚠ Please choose a .srt or .vtt file";return;}if(f.size>5242880){if(info)info.textContent="⚠ Subtitle file exceeds 5 MB limit";return;}if(info)info.textContent="Reading "+f.name+"...";var r=new FileReader();r.onload=function(){var txt=String(r.result||"");var cues=txt.match(/-->/g);if(!cues||cues.length===0){if(info)info.textContent="⚠ Invalid subtitle file (no cue timestamps found)";return;}uploadedSubName=f.name;uploadedSubRaw=txt;var lbl=document.getElementById("subName");if(lbl&&!lbl.value){lbl.value=f.name.replace(/\\.(srt|vtt)$/i,"");}if(info)info.textContent="✓ Ready: "+f.name+" ("+Math.max(1,Math.round(txt.length/1024))+" KB • ~"+cues.length+" cues)";};r.readAsText(f);}',
@@ -2420,7 +2678,7 @@ function computeStreamDiagnosticVerdict(entry) {
         };
     }
 
-    if (entry.totalBytes === 0 && (!entry.active || elapsedMs >= 3000)) {
+    if (entry.totalBytes === 0 && (!entry.active || elapsedMs >= 9000)) {
         var idleReason = 'Connected to provider (' + (code ? 'HTTP ' + code : 'waiting') + '), but 0 bytes received after ' + (elapsedMs / 1000).toFixed(1) + 's. Event/channel is likely off-air.';
         return {
             status: 'provider_error',
@@ -2478,6 +2736,7 @@ if (https.globalAgent) {
 var safeLookup = createSafeDnsLookup();
 var httpAgent = new http.Agent({ keepAlive: true, keepAliveMsecs: 15000, maxSockets: 64, maxFreeSockets: 16, lookup: safeLookup });
 var httpsAgent = new https.Agent({ keepAlive: true, keepAliveMsecs: 15000, maxSockets: 64, maxFreeSockets: 16, rejectUnauthorized: false, lookup: safeLookup });
+var httpsInsecureDirectAgent = new https.Agent({ keepAlive: false, rejectUnauthorized: false });
 
 var activeCatalogAbortFns = [];
 var trailerSearchCache = {};
@@ -5284,6 +5543,157 @@ function startProxyServer(port) {
             return;
         }
 
+        if (parsedUrl.pathname === '/speed-diag') {
+            var diagPortalUrl = (parsedUrl.query && parsedUrl.query.portalUrl) ? String(parsedUrl.query.portalUrl).trim() : '';
+            var diagOut = {
+                ok: true,
+                portalLatencyMs: null,
+                portalStatus: 0,
+                portalError: '',
+                downloadMbps: null,
+                downloadBytes: 0,
+                downloadElapsedMs: 0,
+                testedAt: Date.now()
+            };
+            var pendingTasks = 1;
+            var responded = false;
+            function finishDiagTask() {
+                pendingTasks--;
+                if (pendingTasks <= 0 && !responded) {
+                    responded = true;
+                    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                    res.end(JSON.stringify(diagOut));
+                }
+            }
+            // Task 1: Bounded 1 MB throughput sample (max 4.5s)
+            (function runBandwidthSample() {
+                var bwDone = false;
+                var bwStart = Date.now();
+                var bwBytes = 0;
+                var bwReq = null;
+                var bwTimer = setTimeout(function() {
+                    if (!bwDone) {
+                        bwDone = true;
+                        try { if (bwReq) bwReq.abort(); } catch (eA) {}
+                        var elMs = Math.max(50, Date.now() - bwStart);
+                        if (bwBytes > 16384) {
+                            diagOut.downloadBytes = bwBytes;
+                            diagOut.downloadElapsedMs = elMs;
+                            diagOut.downloadMbps = Math.round(((bwBytes * 8) / (elMs / 1000) / 1000000) * 10) / 10;
+                        }
+                        finishDiagTask();
+                    }
+                }, 4500);
+                try {
+                    bwReq = https.request({
+                        hostname: 'speed.cloudflare.com',
+                        port: 443,
+                        path: '/__down?bytes=1048576',
+                        method: 'GET',
+                        headers: { 'User-Agent': MAG_UA, 'Accept': '*/*', 'Connection': 'close' }
+                    }, function(bwRes) {
+                        var firstDataTs = 0;
+                        bwRes.on('data', function(chunk) {
+                            if (!firstDataTs) { firstDataTs = Date.now(); }
+                            bwBytes += chunk.length;
+                            if (bwBytes >= 1048576) {
+                                try { bwRes.destroy(); } catch (eD) {}
+                            }
+                        });
+                        bwRes.on('end', function() {
+                            if (bwDone) return;
+                            bwDone = true;
+                            clearTimeout(bwTimer);
+                            var elMs = Math.max(25, Date.now() - (firstDataTs || bwStart));
+                            diagOut.downloadBytes = bwBytes;
+                            diagOut.downloadElapsedMs = elMs;
+                            if (bwBytes > 4096) {
+                                diagOut.downloadMbps = Math.round(((bwBytes * 8) / (elMs / 1000) / 1000000) * 10) / 10;
+                            }
+                            finishDiagTask();
+                        });
+                        bwRes.on('error', function() {
+                            if (bwDone) return;
+                            bwDone = true;
+                            clearTimeout(bwTimer);
+                            finishDiagTask();
+                        });
+                    });
+                    bwReq.on('error', function() {
+                        if (bwDone) return;
+                        bwDone = true;
+                        clearTimeout(bwTimer);
+                        finishDiagTask();
+                    });
+                    bwReq.end();
+                } catch (eBw) {
+                    if (!bwDone) {
+                        bwDone = true;
+                        clearTimeout(bwTimer);
+                        finishDiagTask();
+                    }
+                }
+            })();
+            // Task 2: Optional SSRF-safe IPTV portal TTFB ping
+            if (diagPortalUrl && /^https?:\/\//i.test(diagPortalUrl)) {
+                pendingTasks++;
+                validateSafeUpstreamUrl(diagPortalUrl, function(ssrfErr, safeTarget) {
+                    if (ssrfErr || !safeTarget) {
+                        diagOut.portalError = 'Blocked or invalid portal URL';
+                        finishDiagTask();
+                        return;
+                    }
+                    var pDone = false;
+                    var pStart = Date.now();
+                    var pReq = null;
+                    var pTimer = setTimeout(function() {
+                        if (!pDone) {
+                            pDone = true;
+                            try { if (pReq) pReq.abort(); } catch (ePa) {}
+                            diagOut.portalError = 'Portal timeout (>4s)';
+                            finishDiagTask();
+                        }
+                    }, 4000);
+                    try {
+                        var pClient = safeTarget.protocol === 'https:' ? https : http;
+                        pReq = pClient.request({
+                            hostname: safeTarget.resolvedIp || safeTarget.hostname,
+                            port: safeTarget.port || (safeTarget.protocol === 'https:' ? 443 : 80),
+                            path: safeTarget.path || '/',
+                            method: 'HEAD',
+                            headers: { 'Host': safeTarget.host, 'User-Agent': MAG_UA, 'Connection': 'close' },
+                            servername: safeTarget.protocol === 'https:' ? safeTarget.hostname : undefined,
+                            rejectUnauthorized: false
+                        }, function(pRes) {
+                            if (pDone) return;
+                            pDone = true;
+                            clearTimeout(pTimer);
+                            diagOut.portalLatencyMs = Math.max(1, Date.now() - pStart);
+                            diagOut.portalStatus = pRes.statusCode || 0;
+                            try { pRes.resume(); } catch (ePr) {}
+                            finishDiagTask();
+                        });
+                        pReq.on('error', function(err) {
+                            if (pDone) return;
+                            pDone = true;
+                            clearTimeout(pTimer);
+                            diagOut.portalError = String((err && err.message) || 'Unreachable');
+                            finishDiagTask();
+                        });
+                        pReq.end();
+                    } catch (ePrq) {
+                        if (!pDone) {
+                            pDone = true;
+                            clearTimeout(pTimer);
+                            diagOut.portalError = 'Portal probe error';
+                            finishDiagTask();
+                        }
+                    }
+                });
+            }
+            return;
+        }
+
         if (parsedUrl.pathname === '/lan-info') {
             var detectedIp = getLocalLanIp();
             var setupEndpoint = 'http://' + detectedIp + ':' + activeListenPort + '/setup';
@@ -5494,6 +5904,63 @@ function startProxyServer(port) {
                                 return;
                             }
                         }
+                        if (parsedCfg.action === 'verify_pin') {
+                            res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                            res.end(JSON.stringify({ ok: true, paired: true, ts: Date.now() }));
+                            return;
+                        }
+                        if (parsedCfg.action === 'save_integrations') {
+                            pendingRemoteIntegrations = {
+                                ts: Date.now(),
+                                tmdbApiKey: String(parsedCfg.tmdbApiKey || '').trim().slice(0, 256),
+                                traktUser: String(parsedCfg.traktUser || '').trim().slice(0, 128),
+                                traktToken: String(parsedCfg.traktToken || '').trim().slice(0, 512),
+                                openSubApiKey: String(parsedCfg.openSubApiKey || '').trim().slice(0, 256)
+                            };
+                            res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                            res.end(JSON.stringify({ ok: true, ts: pendingRemoteIntegrations.ts }));
+                            return;
+                        }
+                        if (parsedCfg.action === 'push_sync_code') {
+                            var pushPayload = String(parsedCfg.payload || '').trim().slice(0, 2097152);
+                            var pushCode = String(parsedCfg.code || '').replace(/[^0-9]/g, '').slice(0, 6);
+                            if (!pushPayload && pushCode && lanSyncCodeStore[pushCode]) {
+                                pushPayload = lanSyncCodeStore[pushCode].payload;
+                            }
+                            if (!pushPayload) {
+                                res.writeHead(400, { 'Content-Type': 'application/json' });
+                                res.end(JSON.stringify({ ok: false, error: 'Missing sync payload or valid 6-digit code' }));
+                                return;
+                            }
+                            if (!pushCode || pushCode.length !== 6) {
+                                pushCode = generateLanSyncCode();
+                            }
+                            pruneLanSyncCodeStore();
+                            lanSyncCodeStore[pushCode] = { payload: pushPayload, ts: Date.now() };
+                            pendingRemoteSyncCode = { ts: Date.now(), code: pushCode, payload: pushPayload };
+                            res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                            res.end(JSON.stringify({ ok: true, code: pushCode, ts: pendingRemoteSyncCode.ts }));
+                            return;
+                        }
+                        if (parsedCfg.action === 'pull_sync_code') {
+                            var reqSyncCode = String(parsedCfg.code || '').replace(/[^0-9]/g, '').slice(0, 6);
+                            var pulledEntry = reqSyncCode ? lanSyncCodeStore[reqSyncCode] : null;
+                            if (!pulledEntry && latestTvSyncCodePayload) {
+                                var genCode = generateLanSyncCode();
+                                pruneLanSyncCodeStore();
+                                lanSyncCodeStore[genCode] = { payload: latestTvSyncCodePayload, ts: Date.now() };
+                                pulledEntry = lanSyncCodeStore[genCode];
+                                reqSyncCode = genCode;
+                            }
+                            if (!pulledEntry) {
+                                res.writeHead(404, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                                res.end(JSON.stringify({ ok: false, error: 'No sync code available. Generate one on TV Settings first.' }));
+                                return;
+                            }
+                            res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                            res.end(JSON.stringify({ ok: true, code: reqSyncCode, payload: pulledEntry.payload }));
+                            return;
+                        }
                         if (parsedCfg.action === 'export_backup') {
                             var bkSummary = validateBackupPayload(memoryBackupJson || '{}');
                             res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
@@ -5683,11 +6150,15 @@ function startProxyServer(port) {
                 var outSetup = pendingRemoteSetup;
                 var outRestore = pendingRemoteRestoreJson;
                 var outM3uText = pendingRemoteM3uContent;
+                var outIntegrations = pendingRemoteIntegrations;
+                var outSyncCode = pendingRemoteSyncCode;
                 if (consumeAll) {
                     pendingRemoteSetup = null;
                     pendingRemoteRestoreJson = null;
                     pendingRemoteM3uContent = '';
                     pendingRemoteSubtitle = null;
+                    pendingRemoteIntegrations = null;
+                    pendingRemoteSyncCode = null;
                 }
                 res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
                 res.end(JSON.stringify({
@@ -5695,11 +6166,255 @@ function startProxyServer(port) {
                     pendingRestore: outRestore,
                     uploadedM3uText: outM3uText,
                     pendingSubtitle: outSubtitle,
+                    pendingIntegrations: outIntegrations,
+                    pendingSyncCode: outSyncCode,
                     pin: currentPairingPin,
                     pairingPin: currentPairingPin
                 }));
                 return;
             }
+        }
+
+        if (parsedUrl.pathname === '/sync-code') {
+            if (!isLoopback) {
+                res.writeHead(403, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ ok: false, error: 'Restricted to TV loopback' }));
+                return;
+            }
+            if (req.method === 'POST') {
+                var scParts = [];
+                var scBytes = 0;
+                var scTooLarge = false;
+                req.on('data', function(ch) {
+                    if (scTooLarge) return;
+                    var b = Buffer.isBuffer(ch) ? ch : allocBufferUtf8(ch);
+                    scBytes += b.length;
+                    if (scBytes > 2097152) { scTooLarge = true; scParts = []; return; }
+                    scParts.push(b);
+                });
+                req.on('end', function() {
+                    if (scTooLarge) {
+                        res.writeHead(413, { 'Content-Type': 'application/json' });
+                        res.end(JSON.stringify({ ok: false, error: 'Payload too large' }));
+                        return;
+                    }
+                    try {
+                        var scBody = JSON.parse(Buffer.concat(scParts).toString('utf8') || '{}');
+                        var scPayload = String(scBody.payload || '').trim();
+                        if (!scPayload) {
+                            res.writeHead(400, { 'Content-Type': 'application/json' });
+                            res.end(JSON.stringify({ ok: false, error: 'Missing sync payload' }));
+                            return;
+                        }
+                        pruneLanSyncCodeStore();
+                        var scCode = generateLanSyncCode();
+                        lanSyncCodeStore[scCode] = { payload: scPayload, ts: Date.now() };
+                        latestTvSyncCodePayload = scPayload;
+                        res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                        res.end(JSON.stringify({ ok: true, code: scCode, ttlHours: 24 }));
+                    } catch (eSc) {
+                        res.writeHead(400, { 'Content-Type': 'application/json' });
+                        res.end(JSON.stringify({ ok: false, error: 'Invalid JSON' }));
+                    }
+                });
+                return;
+            }
+            if (req.method === 'GET') {
+                var lookupCode = String((parsedUrl.query && parsedUrl.query.code) || '').replace(/[^0-9]/g, '');
+                pruneLanSyncCodeStore();
+                var foundSc = lookupCode ? lanSyncCodeStore[lookupCode] : null;
+                if (!foundSc) {
+                    res.writeHead(404, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                    res.end(JSON.stringify({ ok: false, error: 'Sync code expired or not found' }));
+                    return;
+                }
+                res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                res.end(JSON.stringify({ ok: true, code: lookupCode, payload: foundSc.payload }));
+                return;
+            }
+        }
+
+        if (parsedUrl.pathname === '/subtitles-search' && req.method === 'GET') {
+            if (!isLoopback) {
+                res.writeHead(403, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ ok: false, error: 'Restricted to TV loopback' }));
+                return;
+            }
+            var subQ = String((parsedUrl.query && parsedUrl.query.q) || '').trim();
+            var subLang = String((parsedUrl.query && parsedUrl.query.lang) || 'en').trim().toLowerCase().replace(/[^a-z,-]/g, '');
+            var osApiKey = String(req.headers['x-opensubtitles-key'] || (parsedUrl.query && parsedUrl.query.apikey) || '').trim();
+            if (!subQ) {
+                res.writeHead(400, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ ok: false, results: [], error: 'Missing query' }));
+                return;
+            }
+            if (osApiKey) {
+                var v1Url = 'https://api.opensubtitles.com/api/v1/subtitles?query=' + encodeURIComponent(subQ) + (subLang && subLang !== 'all' ? '&languages=' + encodeURIComponent(subLang.slice(0, 2)) : '');
+                fetchUrlBufferSafe(v1Url, {
+                    maxBytes: 1048576,
+                    timeoutMs: 7000,
+                    userAgent: 'VortixTV v2.2.7',
+                    headers: { 'Api-Key': osApiKey, 'Accept': 'application/json' }
+                }, function(osErr, osRes) {
+                    if (osErr || !osRes || osRes.statusCode >= 400) {
+                        res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                        res.end(JSON.stringify({ ok: false, results: [], error: osErr ? osErr.message : ('OpenSubtitles HTTP ' + (osRes ? osRes.statusCode : 0)) }));
+                        return;
+                    }
+                    try {
+                        var parsedV1 = JSON.parse(osRes.buffer.toString('utf8'));
+                        var normV1 = normalizeSubtitleSearchResults(parsedV1.data || [], 'OpenSubtitles v1');
+                        res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                        res.end(JSON.stringify({ ok: true, results: normV1 }));
+                    } catch (eV1) {
+                        res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                        res.end(JSON.stringify({ ok: false, results: [], error: 'Invalid OpenSubtitles JSON' }));
+                    }
+                });
+                return;
+            }
+            var iso3Map = { en: 'eng', es: 'spa', fr: 'fre', de: 'ger', it: 'ita', pt: 'por', ar: 'ara', nl: 'dut', tr: 'tur', pl: 'pol', ru: 'rus', sv: 'swe', no: 'nor', da: 'dan', hi: 'hin', ko: 'kor', ja: 'jpn', zh: 'chi' };
+            var legLang = iso3Map[subLang.slice(0, 2)] || 'eng';
+            var legUrl = 'https://rest.opensubtitles.org/search/query-' + encodeURIComponent(subQ) + (subLang && subLang !== 'all' ? '/sublanguageid-' + encodeURIComponent(legLang) : '');
+            fetchUrlBufferSafe(legUrl, {
+                maxBytes: 4194304,
+                timeoutMs: 9000,
+                userAgent: 'TemporaryUserAgent',
+                headers: { 'Accept': 'application/json', 'X-User-Agent': 'TemporaryUserAgent' }
+            }, function(legErr, legRes) {
+                if (legErr || !legRes || legRes.statusCode >= 400) {
+                    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                    res.end(JSON.stringify({ ok: false, results: [], error: legErr ? legErr.message : ('Subtitle search HTTP ' + (legRes ? legRes.statusCode : 0)) }));
+                    return;
+                }
+                try {
+                    var parsedLeg = JSON.parse(legRes.buffer.toString('utf8'));
+                    var normLeg = normalizeSubtitleSearchResults(Array.isArray(parsedLeg) ? parsedLeg : [], 'OpenSubtitles');
+                    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                    res.end(JSON.stringify({ ok: true, results: normLeg }));
+                } catch (eLeg) {
+                    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                    res.end(JSON.stringify({ ok: false, results: [], error: 'Failed to parse subtitle results' }));
+                }
+            });
+            return;
+        }
+
+        if (parsedUrl.pathname === '/subtitles-fetch' && req.method === 'GET') {
+            if (!isLoopback) {
+                res.writeHead(403, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ ok: false, error: 'Restricted to TV loopback' }));
+                return;
+            }
+            var dlTarget = String((parsedUrl.query && parsedUrl.query.url) || '').trim();
+            var dlFileId = String((parsedUrl.query && parsedUrl.query.file_id) || '').replace(/[^0-9]/g, '');
+            var osFetchKey = String(req.headers['x-opensubtitles-key'] || '').trim();
+            var sendRawSubtitlePayload = function(rawBuf, titleHint) {
+                decompressArchiveOrEncodingBuffer(rawBuf, '', function(decBuf) {
+                    var finalSubBuf = decBuf || rawBuf;
+                    var txt = String(finalSubBuf.toString('utf8') || '');
+                    if (txt.indexOf('\uFFFD') !== -1) {
+                        txt = String(finalSubBuf.toString('latin1') || txt);
+                    }
+                    var subCheck = validateAndNormalizeSubtitleUpload((titleHint || 'online_subtitle') + '.srt', txt, titleHint || 'Online Subtitle');
+                    if (!subCheck.ok) {
+                        res.writeHead(400, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                        res.end(JSON.stringify({ ok: false, error: subCheck.error }));
+                        return;
+                    }
+                    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                    res.end(JSON.stringify({ ok: true, format: subCheck.format, name: subCheck.name, rawText: subCheck.rawText }));
+                });
+            };
+            if (dlFileId && osFetchKey && !dlTarget) {
+                fetchUrlBufferSafe('https://api.opensubtitles.com/api/v1/download', {
+                    method: 'POST',
+                    maxBytes: 262144,
+                    timeoutMs: 7000,
+                    userAgent: 'VortixTV v2.2.7',
+                    headers: { 'Api-Key': osFetchKey, 'Content-Type': 'application/json', 'Accept': 'application/json' },
+                    bodyText: JSON.stringify({ file_id: Number(dlFileId) })
+                }, function(dlLinkErr, dlLinkRes) {
+                    if (dlLinkErr || !dlLinkRes || dlLinkRes.statusCode >= 400) {
+                        res.writeHead(502, { 'Content-Type': 'application/json' });
+                        res.end(JSON.stringify({ ok: false, error: dlLinkErr ? dlLinkErr.message : 'OpenSubtitles download link error' }));
+                        return;
+                    }
+                    try {
+                        var linkJson = JSON.parse(dlLinkRes.buffer.toString('utf8'));
+                        if (!linkJson || !linkJson.link) {
+                            res.writeHead(404, { 'Content-Type': 'application/json' });
+                            res.end(JSON.stringify({ ok: false, error: 'Missing subtitle download link' }));
+                            return;
+                        }
+                        fetchUrlBufferSafe(String(linkJson.link), { maxBytes: 5242880, timeoutMs: 8000 }, function(fErr, fRes) {
+                            if (fErr || !fRes || fRes.statusCode >= 400) {
+                                res.writeHead(502, { 'Content-Type': 'application/json' });
+                                res.end(JSON.stringify({ ok: false, error: fErr ? fErr.message : 'Download failed' }));
+                                return;
+                            }
+                            sendRawSubtitlePayload(fRes.buffer, parsedUrl.query.title || 'Online Subtitle');
+                        });
+                    } catch (eDlP) {
+                        res.writeHead(502, { 'Content-Type': 'application/json' });
+                        res.end(JSON.stringify({ ok: false, error: 'Invalid download response' }));
+                    }
+                });
+                return;
+            }
+            if (!dlTarget) {
+                res.writeHead(400, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ ok: false, error: 'Missing subtitle url' }));
+                return;
+            }
+            fetchUrlBufferSafe(dlTarget, { maxBytes: 5242880, timeoutMs: 8000, userAgent: 'TemporaryUserAgent' }, function(sErr, sRes) {
+                if (sErr || !sRes || sRes.statusCode >= 400) {
+                    res.writeHead(502, { 'Content-Type': 'application/json' });
+                    res.end(JSON.stringify({ ok: false, error: sErr ? sErr.message : ('HTTP ' + (sRes ? sRes.statusCode : 0)) }));
+                    return;
+                }
+                sendRawSubtitlePayload(sRes.buffer, parsedUrl.query.title || 'Online Subtitle');
+            });
+            return;
+        }
+
+        if (parsedUrl.pathname === '/probe-stream' && req.method === 'GET') {
+            if (!isLoopback) {
+                res.writeHead(403, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ ok: false, error: 'Restricted to TV loopback' }));
+                return;
+            }
+            var probeTarget = String((parsedUrl.query && parsedUrl.query.url) || '').trim();
+            if (!probeTarget) {
+                res.writeHead(400, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ ok: false, alive: false, error: 'Missing url' }));
+                return;
+            }
+            fetchUrlBufferSafe(probeTarget, {
+                method: 'GET',
+                maxBytes: 32768,
+                timeoutMs: 3800,
+                userAgent: String((parsedUrl.query && parsedUrl.query.ua) || VLC_UA),
+                headers: { 'Range': 'bytes=0-16383' }
+            }, function(pErr, pRes) {
+                if (pErr) {
+                    var msg = String(pErr.message || '');
+                    // Byte limit reached means stream IS actively sending video bytes!
+                    if (msg.indexOf('exceeds byte limit') !== -1) {
+                        res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                        res.end(JSON.stringify({ ok: true, alive: true, statusCode: 200 }));
+                        return;
+                    }
+                    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                    res.end(JSON.stringify({ ok: true, alive: false, statusCode: 0, error: msg }));
+                    return;
+                }
+                var sc = pRes ? (pRes.statusCode || 0) : 0;
+                var isAlive = sc >= 200 && sc < 400;
+                res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                res.end(JSON.stringify({ ok: true, alive: isAlive, statusCode: sc, latencyMs: pRes ? pRes.latencyMs : 0 }));
+            });
+            return;
         }
 
         if (parsedUrl.pathname === '/external-subtitle' && req.method === 'GET') {
@@ -7781,9 +8496,95 @@ function startProxyServer(port) {
                                 return;
                             }
 
+                            if (isXtreamRoute && upstreamStatus >= 200 && upstreamStatus < 300) {
+                                var xEnc = String(rRes.headers['content-encoding'] || '').toLowerCase();
+                                var xStreamSource = rRes;
+                                var xDecStream = null;
+                                if (xEnc.indexOf('gzip') !== -1) {
+                                    xDecStream = zlib.createGunzip();
+                                    rRes.pipe(xDecStream);
+                                    xStreamSource = xDecStream;
+                                } else if (xEnc.indexOf('deflate') !== -1) {
+                                    xDecStream = zlib.createInflate();
+                                    rRes.pipe(xDecStream);
+                                    xStreamSource = xDecStream;
+                                }
+                                var xStreamBytes = 0;
+                                var xMaxStreamBytes = 268435456; // 256 MB safety guard for mega Xtream catalogs (180k+ VOD/Series)
+                                if (!res.headersSent) {
+                                    res.writeHead(upstreamStatus, {
+                                        'Content-Type': 'application/json; charset=utf-8',
+                                        'Cache-Control': 'no-store'
+                                    });
+                                }
+                                var cleanupXtreamStream = function() {
+                                    unbindRemoteAbort();
+                                    unregisterCatalogAbort(abortRemoteCatalogFn);
+                                    if (xDecStream) {
+                                        try { xDecStream.destroy(); } catch (eXDec) {}
+                                        xDecStream = null;
+                                    }
+                                };
+                                xStreamSource.on('data', function(chunk) {
+                                    if (remoteDone) {
+                                        try { rReq.abort(); } catch (eXAb1) {}
+                                        return;
+                                    }
+                                    var bLen = Buffer.isBuffer(chunk) ? chunk.length : Buffer.byteLength(String(chunk), 'utf8');
+                                    xStreamBytes += bLen;
+                                    if (xStreamBytes > xMaxStreamBytes) {
+                                        remoteDone = true;
+                                        cleanupXtreamStream();
+                                        try { rReq.abort(); } catch (eXAb2) {}
+                                        try { res.destroy(); } catch (eXResD) {}
+                                        return;
+                                    }
+                                    try {
+                                        if (!res.write(chunk) && typeof xStreamSource.pause === 'function') {
+                                            xStreamSource.pause();
+                                            res.once('drain', function() {
+                                                if (!remoteDone && typeof xStreamSource.resume === 'function') {
+                                                    xStreamSource.resume();
+                                                }
+                                            });
+                                        }
+                                    } catch (eXWr) {
+                                        remoteDone = true;
+                                        cleanupXtreamStream();
+                                        try { rReq.abort(); } catch (eXAb3) {}
+                                    }
+                                });
+                                xStreamSource.on('end', function() {
+                                    cleanupXtreamStream();
+                                    if (remoteDone) {
+                                        return;
+                                    }
+                                    remoteDone = true;
+                                    try { res.end(); } catch (eXEnd) {}
+                                });
+                                var onXtreamStreamErr = function(zErr) {
+                                    cleanupXtreamStream();
+                                    if (remoteDone) {
+                                        return;
+                                    }
+                                    if (!res.headersSent) {
+                                        sendRemoteError(502, zErr ? zErr.message : 'Upstream Xtream stream error');
+                                    } else {
+                                        remoteDone = true;
+                                        try { res.destroy(); } catch (eXErrD) {}
+                                    }
+                                };
+                                rRes.on('error', onXtreamStreamErr);
+                                if (xDecStream) {
+                                    xDecStream.on('error', onXtreamStreamErr);
+                                }
+                                return;
+                            }
+
                             var rChunks = [];
                             var totalLen = 0;
-                            var maxDownloadBytes = isTextRoute ? 104857600 : 67108864;
+                            var maxDownloadBytes = isTextRoute ? 104857600 : 167772160;
+                            var exceededMaxBytes = false;
                             rRes.on('data', function(c) {
                                 if (remoteDone) {
                                     rChunks = [];
@@ -7796,6 +8597,8 @@ function startProxyServer(port) {
                                 totalLen += bufC.length;
                                 if (totalLen <= maxDownloadBytes) {
                                     rChunks.push(bufC);
+                                } else {
+                                    exceededMaxBytes = true;
                                 }
                             });
                             rRes.on('end', function() {
@@ -7803,6 +8606,11 @@ function startProxyServer(port) {
                                 unregisterCatalogAbort(abortRemoteCatalogFn);
                                 if (remoteDone) {
                                     rChunks = [];
+                                    return;
+                                }
+                                if (exceededMaxBytes && !isTextRoute) {
+                                    rChunks = [];
+                                    sendRemoteError(502, 'Upstream catalog exceeded safety buffer limit');
                                     return;
                                 }
                                 var bodyBuf = Buffer.concat(rChunks);
@@ -8366,6 +9174,9 @@ module.exports = {
     alignAndExtractTsPackets: alignAndExtractTsPackets,
     buildTsHlsPlaylist: buildTsHlsPlaylist,
     stopTsHlsSession: stopTsHlsSession,
+    buildRemoteSetupHtml: buildRemoteSetupHtml,
+    normalizeSubtitleSearchResults: normalizeSubtitleSearchResults,
+    generateLanSyncCode: generateLanSyncCode,
     getPairingPin: function() {
         return currentPairingPin;
     },
