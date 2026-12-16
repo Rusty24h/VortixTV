@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=1920, height=1080, initial-scale=1.0, user-scalable=no" />
-    <title>VortixTV v2.2.7 (MPEG-DASH + DRM)</title>
+    <title>VortixTV v2.2.8 (MPEG-DASH + DRM)</title>
     <script type="text/javascript" src="$WEBAPIS/webapis/webapis.js"></script>
     <link id="vortix-main-css" rel="stylesheet" type="text/css" href="css/style.css" />
 </head>
@@ -28,26 +28,32 @@
     <!-- Guide Mini-PiP Floating Badge (v2.2.7) -->
     <div id="guide-pip-badge" class="guide-pip-badge" title="Return to Fullscreen Video">
         <span class="guide-pip-dot"></span>
-        <span id="guide-pip-name">Live Preview</span>
+        <span id="guide-pip-name" data-i18n="epg_live_preview">Live Preview</span>
     </div>
 
-    <!-- Live Stream Telemetry HUD (v2.2.7) -->
+    <!-- Live Stream Telemetry & Health HUD (v2.2.8) -->
     <div id="stats-hud-overlay" class="stats-hud-overlay" aria-live="polite">
         <div class="stats-hud-header">
             <span class="stats-hud-title" data-i18n="stats_hud_title">Stream Telemetry</span>
-            <span id="stats-hud-engine" class="stats-hud-engine ltr-keep">IDLE</span>
+            <div class="stats-hud-badges">
+                <span id="stats-hud-health-pill" class="stats-hud-health-pill is-healthy ltr-keep">HEALTHY</span>
+                <span id="stats-hud-engine" class="stats-hud-engine ltr-keep">IDLE</span>
+            </div>
+        </div>
+        <div class="stats-hud-buf-gauge" aria-hidden="true">
+            <div id="stats-hud-buf-fill" class="stats-hud-buf-fill"></div>
         </div>
         <div id="stats-hud-rows"></div>
     </div>
 
     <!-- Watchlist Auto-Tune Countdown Banner (v2.2.7) -->
     <div id="watchlist-autotune-banner" class="watchlist-autotune-banner" aria-live="assertive">
-        <div id="watchlist-autotune-title" class="watchlist-autotune-title">Watchlist Match</div>
-        <div id="watchlist-autotune-sub" class="watchlist-autotune-sub">Auto-tuning in 5s &bull; OK: Now &bull; BACK: Cancel</div>
+        <div id="watchlist-autotune-title" class="watchlist-autotune-title" data-i18n="watchlist_match_title">Watchlist Match</div>
+        <div id="watchlist-autotune-sub" class="watchlist-autotune-sub" data-i18n="watchlist_match_sub">Auto-tuning in 5s &bull; OK: Now &bull; BACK: Cancel</div>
     </div>
 
     <!-- Background Service Unreachable Banner -->
-    <div id="service-banner">Local Proxy Service Unreachable — Check service/proxy.js</div>
+    <div id="service-banner" data-i18n="service_banner_err">Local Proxy Service Unreachable — Check service/proxy.js</div>
 
     <!-- Main UI Overlay -->
     <div id="ui-overlay">
@@ -85,13 +91,20 @@
 
             <!-- Column 1: Categories -->
             <div id="col-cats" class="col">
-                <div id="cats-header" class="col-header" data-i18n="categories">CATEGORIES</div>
+                <div class="col-header col-header-with-action">
+                    <span id="cats-header" class="col-header-title" data-i18n="categories">CATEGORIES</span>
+                    <button type="button" id="btn-cats-prefix-clean" class="cats-prefix-btn" data-i18n="cat_prefix_btn_short" title="Quick Clean Categories by Prefix">Quick Clean</button>
+                </div>
                 <div id="cats-list" class="col-list"></div>
             </div>
 
             <!-- Column 2: Channels / VOD / Series -->
             <div id="col-items" class="col">
                 <div id="items-header" class="col-header" data-i18n="channels">CHANNELS</div>
+                <div id="discovery-filter-bar" class="discovery-filter-bar" role="region" aria-label="Active Discovery Filter">
+                    <span id="discovery-filter-label" class="discovery-filter-label"></span>
+                    <button type="button" id="btn-discovery-clear" class="discovery-clear-btn" aria-label="Clear Discovery Filter" data-i18n="btn_clear" data-i18n-prefix="&#10005; ">&#10005; Clear</button>
+                </div>
                 <div id="items-list" class="col-list"></div>
             </div>
 
@@ -103,6 +116,7 @@
                 </div>
                 <div id="preview-title" data-i18n="select_item">Select an item</div>
                 <div id="preview-meta"></div>
+                <div id="preview-discovery-chips" class="preview-discovery-chips" role="group" aria-label="Discover by Genre, Director or Cast"></div>
                 <div id="preview-epg-progress-wrap" class="preview-epg-bar-wrap">
                     <div id="preview-epg-progress-fill" class="preview-epg-bar-fill"></div>
                 </div>
@@ -125,7 +139,7 @@
                             <span class="settings-meta-sep" aria-hidden="true">&middot;</span>
                             <span id="settings-conn-status" class="settings-conn-status" data-i18n="status_ready">Ready</span>
                             <span class="settings-meta-sep" aria-hidden="true">&middot;</span>
-                            <span id="settings-version-pill" class="settings-meta-item settings-meta-version ltr-keep">v2.2.7</span>
+                            <span id="settings-version-pill" class="settings-meta-item settings-meta-version ltr-keep">v2.2.8</span>
                         </div>
                     </div>
 
@@ -252,9 +266,9 @@
                                             <button type="button" id="tab-prov-m3u" class="provider-tab" data-prov="m3u">M3U Playlist</button>
                                         </div>
                                         <select id="sel-provider-type" style="display:none;">
-                                            <option value="stalker">Stalker MAC Portal (MAG STB)</option>
-                                            <option value="xtream">Xtream Codes API (Username &amp; Password)</option>
-                                            <option value="m3u">M3U / M3U8 Playlist (URL or Local File)</option>
+                                            <option value="stalker" data-i18n="prov_stalker_opt">Stalker MAC Portal (MAG STB)</option>
+                                            <option value="xtream" data-i18n="prov_xtream_opt">Xtream Codes API (Username &amp; Password)</option>
+                                            <option value="m3u" data-i18n="prov_m3u_opt">M3U / M3U8 Playlist (URL or Local File)</option>
                                         </select>
 
                                         <div id="provider-fields-stalker" class="settings-provider-fields">
@@ -314,15 +328,15 @@
                                             <div>
                                                 <label for="sel-theme" data-i18n="ui_color_theme">UI Color Theme</label>
                                                 <select id="sel-theme">
-                                                    <option value="blue">Classic Blue</option>
-                                                    <option value="purple">Royal Purple</option>
-                                                    <option value="cyan">Cyber Cyan</option>
-                                                    <option value="green">Emerald Green</option>
-                                                    <option value="red">Crimson Red</option>
-                                                    <option value="amber">Gold Amber</option>
-                                                    <option value="rose">Rose Quartz</option>
+                                                    <option value="blue" data-i18n="theme_blue">Classic Blue</option>
+                                                    <option value="purple" data-i18n="theme_purple">Royal Purple</option>
+                                                    <option value="cyan" data-i18n="theme_cyan">Cyber Cyan</option>
+                                                    <option value="green" data-i18n="theme_emerald">Emerald Green</option>
+                                                    <option value="red" data-i18n="theme_crimson">Crimson Red</option>
+                                                    <option value="amber" data-i18n="theme_amber">Gold Amber</option>
+                                                    <option value="rose" data-i18n="theme_rose">Rose Quartz</option>
                                                 </select>
-                                                <span class="settings-field-hint">Accent color used across menus, focus rings, and guide progress bars.</span>
+                                                <span class="settings-field-hint" data-i18n="hint_theme">Accent color used across menus, focus rings, and guide progress bars.</span>
                                             </div>
                                             <div>
                                                 <label for="sel-ui-font-size" data-i18n="ui_font_size">UI Font Size</label>
@@ -331,8 +345,19 @@
                                                     <option value="large" selected="selected" data-i18n="font_large">Large (Default)</option>
                                                     <option value="xlarge" data-i18n="font_xlarge">Extra Large (Small TV)</option>
                                                 </select>
-                                                <span class="settings-field-hint">Choose Extra Large for smaller screens or distant seating.</span>
+                                                <span class="settings-field-hint" data-i18n="hint_font">Choose Extra Large for smaller screens or distant seating.</span>
                                             </div>
+                                        </div>
+                                        <div class="modal-row settings-field-row" style="margin-top:14px;">
+                                            <div>
+                                                <label for="sel-ui-effects" data-i18n="ui_effects_label">UI Shadows &amp; Visual Effects</label>
+                                                <select id="sel-ui-effects">
+                                                    <option value="full" selected="selected" data-i18n="ui_effects_full">Full Effects &amp; Shadows (Default)</option>
+                                                    <option value="lite" data-i18n="ui_effects_lite">Reduced Effects — Low-Lag UI (No Shadows)</option>
+                                                </select>
+                                                <span class="settings-field-hint" data-i18n="ui_effects_hint">Shadows and focus glows are visible by default. Switch to Reduced Effects to remove shadows and animations if the UI feels laggy.</span>
+                                            </div>
+                                            <div></div>
                                         </div>
                                     </div>
 
@@ -350,7 +375,7 @@
                                                     <option value="favorites" data-i18n="startup_favorites">Open ★ Favorites</option>
                                                     <option value="profile_picker" data-i18n="startup_profile_picker">Profile Picker</option>
                                                 </select>
-                                                <span class="settings-field-hint">Screen shown automatically when opening the application.</span>
+                                                <span class="settings-field-hint" data-i18n="hint_startup">Screen shown automatically when opening the application.</span>
                                             </div>
                                             <div>
                                                 <label for="sel-osd-timeout" data-i18n="osd_timeout">OSD Info Bar Timeout</label>
@@ -360,7 +385,7 @@
                                                     <option value="8000" data-i18n="seconds_n" data-i18n-n="8">8 Seconds</option>
                                                     <option value="10000" data-i18n="seconds_n" data-i18n-n="10">10 Seconds</option>
                                                 </select>
-                                                <span class="settings-field-hint">Auto-hide delay for the fullscreen channel and progress bar.</span>
+                                                <span class="settings-field-hint" data-i18n="hint_osd">Auto-hide delay for the fullscreen channel and progress bar.</span>
                                             </div>
                                         </div>
                                     </div>
@@ -417,12 +442,27 @@
                                                 <span class="settings-field-hint" data-i18n="guide_pip_hint">Keeps the active live channel playing in a corner window while browsing the guide.</span>
                                             </div>
                                             <div>
+                                                <label for="sel-vod-mini-pip" data-i18n="vod_mini_pip_label">VOD Mini-Picture (Movies &amp; Series)</label>
+                                                <select id="sel-vod-mini-pip">
+                                                    <option value="off" selected="selected" data-i18n="vod_mini_pip_off">Disabled (Live TV Only — Recommended)</option>
+                                                    <option value="on" data-i18n="vod_mini_pip_on">Enabled (Movies &amp; Series Mini-PiP)</option>
+                                                </select>
+                                                <span class="settings-field-hint" data-i18n="vod_mini_pip_hint">Keep off to stop Movies &amp; Series cleanly on BACK and avoid 4K Mini-Picture freezes. Live TV Mini-Picture stays active.</span>
+                                            </div>
+                                        </div>
+                                        <div class="modal-row settings-field-row" style="margin-top:14px;">
+                                            <div>
                                                 <label for="sel-dedup-channels" data-i18n="dedup_channels_label">Smart Quality Deduplication</label>
                                                 <select id="sel-dedup-channels">
-                                                    <option value="on" selected="selected" data-i18n="dedup_channels_on">Merge 4K/FHD/HD/SD Duplicates</option>
-                                                    <option value="off" data-i18n="dedup_channels_off">Keep All Duplicate Entries</option>
+                                                    <option value="on" data-i18n="dedup_channels_on">Merge 4K/FHD/HD/SD Duplicates</option>
+                                                    <option value="off" selected="selected" data-i18n="dedup_channels_off">Keep All Duplicate Entries</option>
                                                 </select>
                                                 <span class="settings-field-hint" data-i18n="dedup_channels_hint">Groups duplicate quality variants into one channel with automatic backup failover links.</span>
+                                            </div>
+                                            <div>
+                                                <label for="btn-open-cat-prefix" data-i18n="cat_prefix_settings_label">Bulk Category Prefix Filter</label>
+                                                <button type="button" id="btn-open-cat-prefix" class="btn btn-primary" style="width:100%;margin-top:2px;" data-i18n="cat_prefix_open_btn">Quick Clean Categories by Prefix</button>
+                                                <span class="settings-field-hint" data-i18n="cat_prefix_settings_hint">Auto-detects country &amp; language prefixes (UK, US, FR, AR...) so you can hide hundreds of unwanted categories in one click.</span>
                                             </div>
                                         </div>
                                     </div>
@@ -460,11 +500,11 @@
                                             <div>
                                                 <label for="sel-buffer-mode" data-i18n="buffer_profile">Buffer Profile</label>
                                                 <select id="sel-buffer-mode">
-                                                    <option value="fast" selected="selected" data-i18n="buffer_fast">Fast Zap (1s)</option>
-                                                    <option value="balanced" data-i18n="buffer_balanced">Balanced (2s)</option>
+                                                    <option value="fast" data-i18n="buffer_fast">Fast Zap (1s)</option>
+                                                    <option value="balanced" selected="selected" data-i18n="buffer_balanced">Balanced (2s)</option>
                                                     <option value="stable" data-i18n="buffer_stable">Stable (4s)</option>
                                                 </select>
-                                                <span class="settings-field-hint">Use Balanced or Stable on slower Wi-Fi to reduce stream stalls.</span>
+                                                <span class="settings-field-hint" data-i18n="hint_buffer">Use Balanced or Stable on slower Wi-Fi to reduce stream stalls.</span>
                                             </div>
                                             <div>
                                                 <label for="sel-playlist-auto-update" data-i18n="auto_update_playlist">Auto-Update Playlist</label>
@@ -475,7 +515,7 @@
                                                     <option value="24h" data-i18n="update_24h">Every 24 Hours</option>
                                                     <option value="off" data-i18n="update_off">Manual Only</option>
                                                 </select>
-                                                <span class="settings-field-hint">Controls how often remote channel lists refresh in the background.</span>
+                                                <span class="settings-field-hint" data-i18n="hint_autoupdate">Controls how often remote channel lists refresh in the background.</span>
                                             </div>
                                         </div>
                                         <div class="modal-row settings-field-row" style="margin-top:14px;">
@@ -529,7 +569,7 @@
                                                     <option value="rus">Russian (RU)</option>
                                                     <option value="hin">Hindi (HI)</option>
                                                 </select>
-                                                <span class="settings-field-hint">Falls back to the first stream track if the chosen language is unavailable.</span>
+                                                <span class="settings-field-hint" data-i18n="hint_audio_lang">Falls back to the first stream track if the chosen language is unavailable.</span>
                                             </div>
                                             <div>
                                                 <label for="sel-pref-sub-lang" data-i18n="pref_sub_lang">Preferred Subtitle Language</label>
@@ -547,7 +587,7 @@
                                                     <option value="rus">Russian (RU)</option>
                                                     <option value="hin">Hindi (HI)</option>
                                                 </select>
-                                                <span class="settings-field-hint">Can always be changed per channel or movie with the Blue button.</span>
+                                                <span class="settings-field-hint" data-i18n="hint_sub_lang">Can always be changed per channel or movie with the Blue button.</span>
                                             </div>
                                         </div>
                                     </div>
@@ -587,12 +627,12 @@
                                         </div>
                                         <div class="modal-row settings-field-row" style="margin-top:14px;">
                                             <div>
-                                                <label for="sel-afr-mode" data-i18n="afr_mode_label">Auto Frame-Rate Matching (AFR)</label>
+                                                <label for="sel-afr-mode" data-i18n="afr_mode_label">4K / UHD ABR Resolution Mode</label>
                                                 <select id="sel-afr-mode">
-                                                    <option value="off" selected="selected" data-i18n="afr_off">Off (TV Native Refresh)</option>
-                                                    <option value="on" data-i18n="afr_on">On (Match 24p / 50Hz / 60Hz)</option>
+                                                    <option value="off" selected="selected" data-i18n="afr_off">Off (Auto Panel Resolution)</option>
+                                                    <option value="on" data-i18n="afr_on">On (Allow 4K UHD Max ABR)</option>
                                                 </select>
-                                                <span class="settings-field-hint" data-i18n="afr_mode_hint">Requests native stream frame-rate cadence on supported Samsung panels.</span>
+                                                <span class="settings-field-hint" data-i18n="afr_mode_hint">Allows up to 3840x2160 adaptive streaming on supported 4K Samsung panels.</span>
                                             </div>
                                             <div>
                                                 <label for="sel-timeshift-enabled" data-i18n="timeshift_label">Live Time-Shift Pause &amp; Rewind</label>
@@ -632,6 +672,17 @@
                                                 <span class="settings-field-hint" data-i18n="auto_boot_hint">Sets TV auto-launch preference and resumes your last live channel automatically.</span>
                                             </div>
                                         </div>
+                                        <div class="modal-row settings-field-row" style="margin-top:14px;">
+                                            <div>
+                                                <label for="sel-stream-health-hud" data-i18n="stream_health_hud_label">Stream Health Overlay (Bitrate &amp; Buffer)</label>
+                                                <select id="sel-stream-health-hud">
+                                                    <option value="off" selected="selected" data-i18n="stream_health_hud_off">Off (Default — Toggle via OSD Stats)</option>
+                                                    <option value="on" data-i18n="stream_health_hud_on">On (Always Show Live Stream Health)</option>
+                                                </select>
+                                                <span class="settings-field-hint" data-i18n="stream_health_hud_hint">Displays real-time resolution, FPS, bitrate, audio codec, and buffer health while watching full-screen video.</span>
+                                            </div>
+                                            <div></div>
+                                        </div>
                                     </div>
                                 </section>
 
@@ -646,7 +697,7 @@
                                             <div style="flex: 2;">
                                                 <label for="inp-epg-url" data-i18n="custom_epg_url">Custom XMLTV EPG URL (Optional)</label>
                                                 <input id="inp-epg-url" class="ltr-keep" type="text" placeholder="http://example.com/epg.xml or .xml.gz" />
-                                                <span class="settings-field-hint">Supports uncompressed .xml and gzipped .xml.gz XMLTV feeds.</span>
+                                                <span class="settings-field-hint" data-i18n="hint_xmltv">Supports uncompressed .xml and gzipped .xml.gz XMLTV feeds.</span>
                                             </div>
                                             <div style="flex: 1;">
                                                 <label for="sel-epg-offset" data-i18n="epg_timeshift">EPG Time-Shift</label>
@@ -655,13 +706,13 @@
                                                     <option value="-3">-3.0 Hours</option>
                                                     <option value="-2">-2.0 Hours</option>
                                                     <option value="-1">-1.0 Hour</option>
-                                                    <option value="0" selected="selected">0h (Auto UTC)</option>
+                                                    <option value="0" selected="selected" data-i18n="epg_shift_auto">0h (Auto UTC)</option>
                                                     <option value="1">+1.0 Hour</option>
                                                     <option value="2">+2.0 Hours</option>
                                                     <option value="3">+3.0 Hours</option>
                                                     <option value="4">+4.0 Hours</option>
                                                 </select>
-                                                <span class="settings-field-hint">Applies to programme start/end times.</span>
+                                                <span class="settings-field-hint" data-i18n="hint_epg_shift">Applies to programme start/end times.</span>
                                             </div>
                                         </div>
                                         <div class="modal-row settings-field-row" style="margin-top:14px;">
@@ -700,12 +751,12 @@
                                             <div style="flex: 0.95;">
                                                 <label for="sel-ua-preset" data-i18n="ua_preset">User-Agent Preset</label>
                                                 <select id="sel-ua-preset">
-                                                    <option value="default">Default (Auto)</option>
+                                                    <option value="default" data-i18n="ua_default_auto">Default (Auto)</option>
                                                     <option value="vlc">VLC/3.0.20</option>
                                                     <option value="tivimate">TiviMate/4.7.0</option>
                                                     <option value="chrome">Chrome Desktop</option>
                                                     <option value="tizen">Samsung Tizen TV</option>
-                                                    <option value="custom">Custom...</option>
+                                                    <option value="custom" data-i18n="ua_custom_opt">Custom...</option>
                                                 </select>
                                             </div>
                                             <div style="flex: 1.45;">
@@ -716,7 +767,7 @@
                                         <div class="settings-field-stack">
                                             <label for="inp-profile-referer" data-i18n="http_referer">HTTP Referer (Optional)</label>
                                             <input id="inp-profile-referer" class="ltr-keep" type="text" placeholder="https://portal.example/" />
-                                            <span class="settings-field-hint">Leave blank unless your playlist provider checks the Referer header.</span>
+                                            <span class="settings-field-hint" data-i18n="hint_referer">Leave blank unless your playlist provider checks the Referer header.</span>
                                         </div>
                                     </div>
                                 </section>
@@ -731,14 +782,14 @@
                                         <div class="settings-parental-pin-wrap">
                                             <label for="inp-pin" data-i18n="parental_pin_label">4-Digit Parental PIN</label>
                                             <input id="inp-pin" class="ltr-keep" type="password" maxlength="4" placeholder="0000" />
-                                            <span class="settings-field-hint">Default PIN is <b>0000</b>. Change it to any 4 digits and press <b>Save &amp; Connect</b> to apply.</span>
+                                            <span class="settings-field-hint" data-i18n="hint_parental_pin">Default PIN is 0000. Change it to any 4 digits and press Save &amp; Connect to apply.</span>
                                         </div>
                                     </div>
 
                                     <div class="settings-group">
                                         <div class="settings-group-header">
                                             <h3 class="settings-section-title" data-i18n="how_parental_works">How Parental Controls Work</h3>
-                                            <p class="settings-group-desc">Automatic protection for family-friendly viewing on Samsung Smart TVs.</p>
+                                            <p class="settings-group-desc" data-i18n="parental_auto_protect">Automatic protection for family-friendly viewing on Samsung Smart TVs.</p>
                                         </div>
                                         <div class="settings-info-list">
                                             <div class="settings-info-row">
@@ -823,6 +874,12 @@
                                         </div>
                                         <div class="modal-row settings-field-row" style="margin-top:12px;">
                                             <div>
+                                                <label for="inp-trakt-client-id" data-i18n="trakt_client_id_label">Trakt Client ID (API Key)</label>
+                                                <input id="inp-trakt-client-id" class="ltr-keep" type="password" placeholder="Trakt App Client ID..." />
+                                            </div>
+                                        </div>
+                                        <div class="modal-row settings-field-row" style="margin-top:12px;">
+                                            <div>
                                                 <label for="inp-trakt-user" data-i18n="trakt_user_label">Trakt Username</label>
                                                 <input id="inp-trakt-user" class="ltr-keep" type="text" placeholder="trakt_username" />
                                             </div>
@@ -876,6 +933,16 @@
                                                 </select>
                                             </div>
                                         </div>
+                                        <div class="modal-row settings-field-row" style="margin-top:12px;">
+                                            <div>
+                                                <label for="inp-nas-user" data-i18n="nas_user_label">NAS / WebDAV Username (Optional)</label>
+                                                <input id="inp-nas-user" class="ltr-keep" type="text" placeholder="nas_username" />
+                                            </div>
+                                            <div>
+                                                <label for="inp-nas-pass" data-i18n="nas_pass_label">NAS / WebDAV Password (Optional)</label>
+                                                <input id="inp-nas-pass" class="ltr-keep" type="password" placeholder="nas_password" />
+                                            </div>
+                                        </div>
                                         <div class="btn-row settings-system-actions" style="margin-top:12px;">
                                             <button type="button" id="btn-nas-test" class="btn" data-i18n="btn_nas_test">Save &amp; Test NAS Target</button>
                                             <span id="nas-test-status" class="nas-test-status" data-i18n="nas_status_local">Local TV storage active</span>
@@ -896,7 +963,7 @@
                                         <div class="settings-info-list about-info-list about-info-grid">
                                             <div class="settings-info-row about-info-cell">
                                                 <span class="settings-info-key" data-i18n="app_version">App Version</span>
-                                                <span id="about-app-version" class="settings-info-val settings-mono ltr-keep">v2.2.7</span>
+                                                <span id="about-app-version" class="settings-info-val settings-mono ltr-keep">v2.2.8</span>
                                             </div>
                                             <div class="settings-info-row about-info-cell">
                                                 <span class="settings-info-key" data-i18n="platform">Platform</span>
@@ -912,8 +979,8 @@
                                             </div>
                                         </div>
                                         <div id="about-release-banner" class="about-release-banner" style="display:none;">
-                                            <div class="about-release-banner-title" id="about-release-banner-title">New Update Available on GitHub</div>
-                                            <p class="about-release-banner-desc" id="about-release-banner-desc">A newer version of VortixTV is available. Please open Apps2Samsung to install the latest update.</p>
+                                            <div class="about-release-banner-title" id="about-release-banner-title" data-i18n="release_banner_default_title">New Update Available on GitHub</div>
+                                            <p class="about-release-banner-desc" id="about-release-banner-desc" data-i18n="release_banner_default_desc">A newer version of VortixTV is available. Please open Apps2Samsung to install the latest update.</p>
                                         </div>
                                     </div>
 
@@ -978,7 +1045,7 @@
             <span id="mini-zap-sub" data-i18n="osd_live">LIVE</span>
         </div>
         <div id="mini-zap-list" class="col-list"></div>
-        <div id="mini-zap-footer">UP/DOWN: Select &bull; OK: Switch &bull; YELLOW: Favs &bull; GUIDE: Guide &bull; BACK: Close</div>
+        <div id="mini-zap-footer" data-i18n="mini_zap_hint">UP/DOWN: Select &bull; OK: Switch &bull; YELLOW: Favs &bull; GUIDE: Guide &bull; BACK: Close</div>
     </div>
 
     <!-- Interactive Audio & Subtitle Track Picker Modal (Clean 3-Tab UX) -->
@@ -1056,7 +1123,7 @@
                     <span id="vod-seek-tooltip-time" class="vod-seek-tooltip-time ltr-keep">00:00</span>
                     <span id="vod-seek-tooltip-delta" class="vod-seek-tooltip-delta ltr-keep">+00:10</span>
                 </div>
-                <div id="vod-seek-tooltip-hint" class="vod-seek-tooltip-hint">OK Jump Now &bull; BACK Cancel</div>
+                <div id="vod-seek-tooltip-hint" class="vod-seek-tooltip-hint" data-i18n="osd_seek_hint">OK Jump Now &bull; BACK Cancel</div>
             </div>
             <div class="vod-progress-track">
                 <div id="vod-buffer-bar" class="vod-buffer-bar"></div>
@@ -1073,7 +1140,7 @@
             <button type="button" id="btn-ts-fwd" class="osd-ts-btn">+15s</button>
             <button type="button" id="btn-ts-live" class="osd-ts-btn osd-ts-btn-live" data-i18n="btn_jump_live">Jump to Live</button>
             <div class="osd-ts-track"><div id="osd-ts-fill" class="osd-ts-fill"></div></div>
-            <span id="osd-ts-status" class="osd-ts-status ltr-keep">LIVE EDGE</span>
+            <span id="osd-ts-status" class="osd-ts-status ltr-keep" data-i18n="osd_live_edge">LIVE EDGE</span>
         </div>
         <div id="vod-time-row">
             <div class="vod-time-left">
@@ -1103,16 +1170,21 @@
             <button type="button" id="btn-osd-speed" class="osd-qa-btn" style="display:none;" data-osd-action="speed" data-i18n="osd_qa_speed" data-i18n-prefix="⏩ " data-i18n-suffix=" 1x">⏩ Speed 1x</button>
             <button type="button" id="btn-osd-aspect" class="osd-qa-btn" data-osd-action="aspect" data-i18n="osd_qa_aspect" data-i18n-prefix="📐 ">📐 Aspect</button>
             <button type="button" id="btn-osd-sleep" class="osd-qa-btn" data-osd-action="sleep" data-i18n="osd_qa_sleep" data-i18n-prefix="🌙 ">🌙 Sleep</button>
+            <button type="button" id="btn-osd-intro-skip" class="osd-qa-btn" data-osd-action="intro_skip" style="display:none;">⏱ Intro: 85s</button>
             <button type="button" id="btn-osd-stats" class="osd-qa-btn" data-osd-action="stats" data-i18n="osd_qa_stats" data-i18n-prefix="📊 ">📊 Stats</button>
         </div>
         <div id="osd-recent-strip" class="osd-recent-strip"></div>
     </div>
 
-    <!-- Floating Skip Intro Pill (Series Fullscreen) -->
-    <button type="button" id="skip-intro-btn" class="skip-intro-btn" aria-live="polite">
-        <span id="skip-intro-label" data-i18n="skip_intro_label" data-i18n-prefix="⏭ " data-i18n-suffix=" (+85s)">⏭ Skip Intro (+85s)</span>
-        <span class="skip-intro-keycap">OK</span>
-    </button>
+    <!-- Floating Skip Intro Pill (Series Fullscreen with Per-Series Custom Length Adjuster) -->
+    <div id="skip-intro-wrap" class="skip-intro-wrap" role="group" aria-label="Skip Intro Controls">
+        <button type="button" id="skip-intro-minus" class="skip-intro-step-btn" aria-label="Decrease intro skip duration by 15 seconds">&minus;15s</button>
+        <button type="button" id="skip-intro-btn" class="skip-intro-btn" aria-live="polite">
+            <span id="skip-intro-label" data-i18n="skip_intro_label" data-i18n-prefix="⏭ " data-i18n-suffix=" (+85s)">⏭ Skip Intro (+85s)</span>
+            <span class="skip-intro-keycap">OK</span>
+        </button>
+        <button type="button" id="skip-intro-plus" class="skip-intro-step-btn" aria-label="Increase intro skip duration by 15 seconds">+15s</button>
+    </div>
 
     <!-- In-Player Series Episodes Drawer -->
     <div id="episodes-drawer" class="episodes-drawer" role="dialog" aria-modal="true" aria-label="Series Episodes">
@@ -1122,7 +1194,7 @@
         </div>
         <div id="ep-drawer-seasons" class="ep-drawer-seasons"></div>
         <div id="ep-drawer-list" class="ep-drawer-list"></div>
-        <div class="ep-drawer-footer">UP/DOWN: Episode &bull; LEFT/RIGHT: Season &bull; OK: Play &bull; BACK: Close</div>
+        <div class="ep-drawer-footer" data-i18n="ep_drawer_hint">UP/DOWN: Episode &bull; LEFT/RIGHT: Season &bull; OK: Play &bull; BACK: Close</div>
     </div>
 
     <!-- Resume vs. Start Over Prompt Modal -->
@@ -1143,14 +1215,24 @@
                 <button type="button" id="btn-resume-continue" class="btn btn-primary" data-i18n="resume_btn_continue" data-i18n-prefix="▶ ">▶ Resume</button>
                 <button type="button" id="btn-resume-restart" class="btn" data-i18n="resume_btn_restart" data-i18n-prefix="↺ ">↺ Start From Beginning</button>
             </div>
-            <div class="resume-modal-hint">LEFT/RIGHT: Choose &bull; OK: Confirm &bull; BACK: Cancel</div>
+            <div class="resume-modal-hint" data-i18n="modal_choose_hint">LEFT/RIGHT: Choose &bull; OK: Confirm &bull; BACK: Cancel</div>
         </div>
     </div>
 
     <!-- Auto-Play Next Episode Banner -->
-    <div id="next-ep-banner">
-        <div id="next-ep-title" data-i18n="next_ep_title">Next Episode Starting Soon...</div>
+    <div id="next-ep-banner" role="dialog" aria-label="Up Next Episode">
+        <div class="next-ep-header">
+            <div id="next-ep-title" data-i18n="next_ep_title">Next Episode Starting Soon...</div>
+            <div class="next-ep-header-actions">
+                <span id="next-ep-binge-pill" class="next-ep-binge-pill" aria-live="polite"></span>
+                <span id="next-ep-countdown-pill" class="next-ep-countdown-pill">10s</span>
+                <button type="button" id="next-ep-cancel-btn" class="next-ep-cancel-btn" aria-label="Cancel Auto-Play">&#10005;</button>
+            </div>
+        </div>
         <div id="next-ep-sub" data-i18n="next_ep_sub">Press OK to Play Now &bull; Press BACK to Cancel</div>
+        <div class="next-ep-progress-track">
+            <div id="next-ep-progress-fill" class="next-ep-progress-fill"></div>
+        </div>
     </div>
 
     <!-- Global Search Modal -->
@@ -1171,7 +1253,7 @@
             </div>
             <div id="search-status-bar" class="search-status-bar" data-i18n="search_status_idle">Recent Searches &bull; Type to search Live, EPG, Movies &amp; Series</div>
             <div id="search-results" class="col-list"></div>
-            <div id="search-modal-hint" class="search-modal-hint">UP/DOWN: Tabs / Input / Results &bull; RED: Switch Scope &bull; YELLOW: Clear &bull; OK: Open / Play &bull; BACK: Close</div>
+            <div id="search-modal-hint" class="search-modal-hint" data-i18n="search_modal_hint">UP/DOWN: Tabs / Input / Results &bull; RED: Switch Scope &bull; YELLOW: Clear &bull; OK: Open / Play &bull; BACK: Close</div>
         </div>
     </div>
 
@@ -1181,12 +1263,12 @@
             <h2 id="filter-modal-title" data-i18n="filter_list_title">Filter List</h2>
             <label for="inp-filter" data-i18n="filter_list_title">Filter Keyword (Live Multi-Word Match)</label>
             <input id="inp-filter" type="text" placeholder="Type keyword(s) to filter current column..." data-i18n-placeholder="filter_placeholder" />
-            <div id="filter-status-msg" class="search-status-bar">Type to filter live &bull; Supports multi-word matching</div>
+            <div id="filter-status-msg" class="search-status-bar" data-i18n="filter_status_default">Type to filter live &bull; Supports multi-word matching</div>
             <div class="btn-row">
                 <div id="btn-filter-apply" class="btn" data-i18n="btn_done" data-i18n-prefix="✓ ">✓ Done / Keep</div>
                 <div id="btn-filter-clear" class="btn" data-i18n="btn_clear" data-i18n-prefix="✕ " data-i18n-suffix=" [YELLOW]">✕ Clear [YELLOW]</div>
             </div>
-            <div id="filter-modal-hint" class="search-modal-hint">Type: Live Filter &bull; UP/DOWN: Actions &bull; YELLOW: Clear &bull; OK: Confirm &bull; BACK: Cancel</div>
+            <div id="filter-modal-hint" class="search-modal-hint" data-i18n="filter_modal_hint">Type: Live Filter &bull; UP/DOWN: Actions &bull; YELLOW: Clear &bull; OK: Confirm &bull; BACK: Cancel</div>
         </div>
     </div>
 
@@ -1206,8 +1288,8 @@
                 <div id="epg-modal-info">
                     <div id="epg-modal-prog-title" data-i18n="select_program">Select a program</div>
                     <div id="epg-modal-prog-time"></div>
-                    <div id="epg-modal-desc">Program details, Catch-Up archive, Scheduled Recordings, and Reminders appear here.</div>
-                    <div id="epg-modal-hint">UP/DOWN: Select &bull; OK: Watch / Catch-Up / ⏰ Remind &bull; RED: Schedule Rec &bull; YELLOW: Offset &bull; GREEN: 2D Grid &bull; BACK: Close</div>
+                    <div id="epg-modal-desc" data-i18n="epg_modal_default_desc">Program details, Catch-Up archive, Scheduled Recordings, and Reminders appear here.</div>
+                    <div id="epg-modal-hint" data-i18n="epg_modal_hint">UP/DOWN: Select &bull; OK: Watch / Catch-Up / Remind &bull; RED: Schedule Rec &bull; YELLOW: Offset &bull; GREEN: 2D Grid &bull; BACK: Close</div>
                 </div>
             </div>
             <div id="epg-grid-container" class="epg-grid-container">
@@ -1226,13 +1308,13 @@
                     <div id="epg-grid-preview-meta" class="epg-grid-preview-meta">
                         <div id="epg-grid-sel-title" class="epg-grid-sel-title" data-i18n="select_program">Select a channel &amp; time slot</div>
                         <div id="epg-grid-sel-time" class="epg-grid-sel-time ltr-keep"></div>
-                        <div id="epg-grid-sel-desc" class="epg-grid-sel-desc">UP/DOWN: Channel &bull; LEFT/RIGHT: Time Slot &bull; OK: Watch / Catch-Up / Remind &bull; RED: Schedule Rec &bull; YELLOW: Offset &bull; GREEN: List View</div>
+                        <div id="epg-grid-sel-desc" class="epg-grid-sel-desc" data-i18n="epg_grid_hint">UP/DOWN: Channel &bull; LEFT/RIGHT: Time Slot &bull; OK: Watch / Catch-Up &bull; RED: Schedule Rec &bull; YELLOW: Offset &bull; GREEN: List View &bull; BACK: Close</div>
                     </div>
                 </div>
                 <div id="epg-grid-timeline" class="epg-grid-timeline"></div>
                 <div id="epg-grid-rows" class="epg-grid-rows"></div>
                 <div id="epg-grid-footer" class="epg-grid-footer">
-                    <span class="epg-grid-footer-hint">UP/DOWN: Channel &bull; LEFT/RIGHT: Time Slot &bull; OK: Watch / Catch-Up &bull; RED: Schedule Rec &bull; YELLOW: Offset &bull; GREEN: List View &bull; BACK: Close</span>
+                    <span class="epg-grid-footer-hint" data-i18n="epg_grid_hint">UP/DOWN: Channel &bull; LEFT/RIGHT: Time Slot &bull; OK: Watch / Catch-Up &bull; RED: Schedule Rec &bull; YELLOW: Offset &bull; GREEN: List View &bull; BACK: Close</span>
                 </div>
             </div>
         </div>
@@ -1258,12 +1340,12 @@
             <div class="epg-modal-header-row">
                 <h2 id="trailer-modal-title" style="margin-bottom:0;" data-i18n="trailer_title" data-i18n-prefix="🎬 ">🎬 Official Trailer</h2>
                 <div class="epg-header-actions">
-                    <div id="btn-trailer-native" class="epg-view-toggle-btn" style="margin-right:10px;">📺 Open in YouTube TV App [GREEN]</div>
+                    <div id="btn-trailer-native" class="epg-view-toggle-btn" style="margin-right:10px;" data-i18n="btn_trailer_youtube" data-i18n-prefix="📺 ">📺 Open in YouTube TV App [GREEN]</div>
                     <div id="btn-trailer-close" class="epg-view-toggle-btn" data-i18n="btn_close" data-i18n-prefix="✕ " data-i18n-suffix=" [BACK]">✕ Close Trailer [BACK]</div>
                 </div>
             </div>
             <div id="trailer-frame-wrap" class="trailer-frame-wrap"></div>
-            <div id="trailer-modal-hint" class="trailer-modal-hint">GREEN: Launch Native YouTube TV App &bull; BACK / ESC: Close Trailer &amp; Return to Catalog</div>
+            <div id="trailer-modal-hint" class="trailer-modal-hint" data-i18n="trailer_modal_hint">GREEN: Launch Native YouTube TV App &bull; BACK / ESC: Close Trailer &amp; Return to Catalog</div>
         </div>
     </div>
 
@@ -1275,7 +1357,7 @@
             <div class="profile-picker-actions">
                 <div id="btn-manage-profiles" class="profile-manage-btn" data-i18n="manage_profiles">Manage Profiles</div>
             </div>
-            <div id="profile-picker-hint" class="profile-picker-hint">D-PAD: Select Profile &bull; DOWN (Bottom Row): Manage Profiles &bull; OK: Watch &bull; YELLOW: Edit Profile &bull; BACK: Close</div>
+            <div id="profile-picker-hint" class="profile-picker-hint" data-i18n="profile_picker_hint">D-PAD: Select Profile &bull; DOWN (Bottom Row): Manage Profiles &bull; OK: Watch &bull; YELLOW: Edit Profile &bull; BACK: Close</div>
         </div>
     </div>
 
@@ -1287,38 +1369,38 @@
                 <div class="epg-header-actions">
                     <button type="button" id="dvr-tab-clips" class="btn btn-primary" style="margin-right:8px;" data-i18n="dvr_tab_clips">Recordings</button>
                     <button type="button" id="dvr-tab-rules" class="btn" style="margin-right:10px;" data-i18n="dvr_tab_rules">Series Rules &amp; Watchlist</button>
-                    <span id="dvr-storage-info" class="epg-view-toggle-btn" style="cursor:default;">Persistent Storage</span>
+                    <span id="dvr-storage-info" class="epg-view-toggle-btn" style="cursor:default;" data-i18n="dvr_persistent_storage">Persistent Storage</span>
                 </div>
             </div>
             <div id="dvr-modal-body" class="dvr-modal-body">
                 <div id="dvr-modal-list" class="col-list"></div>
                 <div id="dvr-modal-side">
-                    <div id="dvr-detail-title">No recording selected</div>
-                    <div id="dvr-detail-meta">Record a Live TV stream using "● Record Clip" to save .TS clips here.</div>
+                    <div id="dvr-detail-title" data-i18n="dvr_no_selection">No recording selected</div>
+                    <div id="dvr-detail-meta" data-i18n="dvr_empty_desc">Record a Live TV stream using "Record Clip" to save .TS clips here.</div>
                     <div class="dvr-action-buttons">
-                        <div id="btn-dvr-play" class="btn">▶ Play Clip</div>
-                        <div id="btn-dvr-usb" class="btn">💾 Export to USB</div>
+                        <div id="btn-dvr-play" class="btn" data-i18n="dvr_btn_play" data-i18n-prefix="▶ ">▶ Play Clip</div>
+                        <div id="btn-dvr-usb" class="btn" data-i18n="dvr_btn_usb" data-i18n-prefix="💾 ">💾 Export to USB</div>
                         <div id="btn-dvr-nas" class="btn" data-i18n="btn_dvr_copy_nas">Copy to NAS / LAN</div>
-                        <div id="btn-dvr-delete" class="btn btn-danger">✕ Delete Clip</div>
-                        <div id="btn-dvr-stop" class="btn btn-warn" style="display:none;">■ Stop Recording</div>
+                        <div id="btn-dvr-delete" class="btn btn-danger" data-i18n="dvr_btn_delete" data-i18n-prefix="✕ ">✕ Delete Clip</div>
+                        <div id="btn-dvr-stop" class="btn btn-warn" style="display:none;" data-i18n="dvr_btn_stop" data-i18n-prefix="■ ">■ Stop Recording</div>
                         <div id="btn-dvr-close" class="btn" data-i18n="btn_close">Close</div>
                     </div>
-                    <div id="dvr-modal-hint">UP/DOWN: Select Clip &bull; LEFT/RIGHT: Action &bull; OK: Execute &bull; BACK: Close<br />Phone/PC LAN download also available at /setup with your 4-digit PIN.</div>
+                    <div id="dvr-modal-hint"><span data-i18n="dvr_modal_hint">UP/DOWN: Select Clip &bull; LEFT/RIGHT: Action &bull; OK: Execute &bull; BACK: Close</span><br />Phone/PC LAN download also available at /setup with your 4-digit PIN.</div>
                 </div>
             </div>
             <div id="dvr-rules-pane" class="dvr-rules-pane" style="display:none;">
                 <div class="dvr-rule-form-row">
-                    <input id="inp-dvr-rule-kw" type="text" placeholder="Program / series keyword (e.g. Champions League)..." />
-                    <input id="inp-dvr-rule-ch" type="text" placeholder="Channel filter (optional)..." />
+                    <input id="inp-dvr-rule-kw" type="text" data-i18n-placeholder="dvr_rule_kw_ph" placeholder="Program / series keyword (e.g. Champions League)..." />
+                    <input id="inp-dvr-rule-ch" type="text" data-i18n-placeholder="dvr_rule_ch_ph" placeholder="Channel filter (optional)..." />
                     <select id="sel-dvr-rule-mode">
-                        <option value="record">Auto-Record (Series DVR)</option>
-                        <option value="autotune">Watchlist Auto-Tune</option>
+                        <option value="record" data-i18n="dvr_rule_opt_record">Auto-Record (Series DVR)</option>
+                        <option value="autotune" data-i18n="dvr_rule_opt_tune">Watchlist Auto-Tune</option>
                     </select>
                     <button type="button" id="btn-dvr-rule-add" class="btn btn-primary" data-i18n="dvr_rule_add">+ Add Rule</button>
                 </div>
                 <div id="dvr-rules-list" class="dvr-rules-list"></div>
                 <div class="btn-row ce-actions" style="margin-top:12px;">
-                    <button type="button" id="btn-dvr-rules-eval" class="btn">Check Loaded EPG Now</button>
+                    <button type="button" id="btn-dvr-rules-eval" class="btn" data-i18n="dvr_btn_check_epg">Check Loaded EPG Now</button>
                     <button type="button" id="btn-dvr-rules-close" class="btn" data-i18n="btn_close">Close</button>
                 </div>
             </div>
@@ -1335,7 +1417,7 @@
                 <div id="btn-exit-fullscreen" class="btn btn-primary" style="display:none;" data-i18n="return_to_video" data-i18n-prefix="▶ ">▶ Return to Video</div>
                 <div id="btn-exit-cancel" class="btn" data-i18n="btn_cancel">Cancel</div>
             </div>
-            <div class="exit-modal-hint">LEFT / RIGHT: Choose &bull; OK: Confirm &bull; BACK: Cancel</div>
+            <div class="exit-modal-hint" data-i18n="modal_choose_hint">LEFT / RIGHT: Choose &bull; OK: Confirm &bull; BACK: Cancel</div>
         </div>
     </div>
 
@@ -1361,7 +1443,7 @@
             <div class="btn-row kofi-modal-actions">
                 <button type="button" id="btn-kofi-dismiss" class="btn btn-primary" data-i18n="btn_continue_app">Continue to VortixTV</button>
             </div>
-            <div class="kofi-modal-hint">OK / BACK: Dismiss</div>
+            <div class="kofi-modal-hint" data-i18n="modal_dismiss_hint">OK / BACK: Dismiss</div>
         </div>
     </div>
 
@@ -1371,9 +1453,9 @@
             <div class="release-notify-eyebrow" data-i18n="release_modal_eyebrow">NEW GITHUB RELEASE</div>
             <h2 id="release-notify-title" data-i18n="release_modal_title">Update Available for VortixTV</h2>
             <div class="release-notify-versions">
-                <span class="release-ver-chip">Installed: <b id="release-notify-current" class="settings-mono ltr-keep">v2.2.7</b></span>
+                <span class="release-ver-chip"><span data-i18n="release_installed_lbl">Installed</span>: <b id="release-notify-current" class="settings-mono ltr-keep">v2.2.8</b></span>
                 <span class="release-ver-arrow">&rarr;</span>
-                <span class="release-ver-chip release-ver-chip-new">Latest: <b id="release-notify-latest" class="settings-mono ltr-keep">v2.2.8</b></span>
+                <span class="release-ver-chip release-ver-chip-new"><span data-i18n="release_latest_lbl">Latest</span>: <b id="release-notify-latest" class="settings-mono ltr-keep">v2.2.9</b></span>
             </div>
             <p id="release-notify-desc" class="release-notify-desc">A new release of VortixTV is now out on GitHub. Open <b>Apps2Samsung</b> to update the app to the latest version.</p>
             <div class="release-notify-step">
@@ -1411,15 +1493,15 @@
             </div>
         </div>
         <div id="mv-grid" class="mv-grid mv-layout-2x2">
-            <div class="mv-tile" data-tile="0"><video class="mv-video" id="mv-video-0" autoplay playsinline></video><span class="mv-tile-status" id="mv-status-0"></span><div class="mv-tile-hud"><span class="mv-tile-num">1</span><span class="mv-tile-name" id="mv-name-0">Empty Slot — Press YELLOW to Assign</span><span class="mv-audio-badge" id="mv-audio-0">AUDIO</span></div></div>
-            <div class="mv-tile" data-tile="1"><video class="mv-video" id="mv-video-1" autoplay playsinline></video><span class="mv-tile-status" id="mv-status-1"></span><div class="mv-tile-hud"><span class="mv-tile-num">2</span><span class="mv-tile-name" id="mv-name-1">Empty Slot — Press YELLOW to Assign</span><span class="mv-audio-badge" id="mv-audio-1">MUTED</span></div></div>
-            <div class="mv-tile" data-tile="2"><video class="mv-video" id="mv-video-2" autoplay playsinline></video><span class="mv-tile-status" id="mv-status-2"></span><div class="mv-tile-hud"><span class="mv-tile-num">3</span><span class="mv-tile-name" id="mv-name-2">Empty Slot — Press YELLOW to Assign</span><span class="mv-audio-badge" id="mv-audio-2">MUTED</span></div></div>
-            <div class="mv-tile" data-tile="3"><video class="mv-video" id="mv-video-3" autoplay playsinline></video><span class="mv-tile-status" id="mv-status-3"></span><div class="mv-tile-hud"><span class="mv-tile-num">4</span><span class="mv-tile-name" id="mv-name-3">Empty Slot — Press YELLOW to Assign</span><span class="mv-audio-badge" id="mv-audio-3">MUTED</span></div></div>
+            <div class="mv-tile" data-tile="0"><video class="mv-video" id="mv-video-0" autoplay playsinline></video><span class="mv-tile-status" id="mv-status-0"></span><div class="mv-tile-hud"><span class="mv-tile-num">1</span><span class="mv-tile-name" id="mv-name-0" data-i18n="mv_empty_slot">Empty Slot — Press YELLOW to Assign</span><span class="mv-audio-badge" id="mv-audio-0" data-i18n="mv_audio_on">AUDIO</span></div></div>
+            <div class="mv-tile" data-tile="1"><video class="mv-video" id="mv-video-1" autoplay playsinline></video><span class="mv-tile-status" id="mv-status-1"></span><div class="mv-tile-hud"><span class="mv-tile-num">2</span><span class="mv-tile-name" id="mv-name-1" data-i18n="mv_empty_slot">Empty Slot — Press YELLOW to Assign</span><span class="mv-audio-badge" id="mv-audio-1" data-i18n="mv_audio_muted">MUTED</span></div></div>
+            <div class="mv-tile" data-tile="2"><video class="mv-video" id="mv-video-2" autoplay playsinline></video><span class="mv-tile-status" id="mv-status-2"></span><div class="mv-tile-hud"><span class="mv-tile-num">3</span><span class="mv-tile-name" id="mv-name-2" data-i18n="mv_empty_slot">Empty Slot — Press YELLOW to Assign</span><span class="mv-audio-badge" id="mv-audio-2" data-i18n="mv_audio_muted">MUTED</span></div></div>
+            <div class="mv-tile" data-tile="3"><video class="mv-video" id="mv-video-3" autoplay playsinline></video><span class="mv-tile-status" id="mv-status-3"></span><div class="mv-tile-hud"><span class="mv-tile-num">4</span><span class="mv-tile-name" id="mv-name-3" data-i18n="mv_empty_slot">Empty Slot — Press YELLOW to Assign</span><span class="mv-audio-badge" id="mv-audio-3" data-i18n="mv_audio_muted">MUTED</span></div></div>
         </div>
         <div id="mv-picker-drawer" class="mv-picker-drawer" style="display:none;">
             <div class="mv-picker-header">
                 <div class="mv-picker-top-row">
-                    <span id="mv-picker-title">Assign Channel to Tile 1</span>
+                    <span id="mv-picker-title" data-i18n="mv_assign_tile" data-i18n-n="1">Assign Channel to Tile 1</span>
                     <button type="button" id="btn-mv-picker-close" class="mv-ctrl-btn" data-i18n="btn_close">Close</button>
                 </div>
                 <div class="mv-picker-search-row">
@@ -1428,7 +1510,7 @@
             </div>
             <div id="mv-picker-list" class="mv-picker-list"></div>
         </div>
-        <div class="mv-footer-hint">ARROWS: Move Tile &bull; OK: Switch Audio Focus &bull; YELLOW: Pick Channel &bull; GREEN: Toggle 1x2 / 2x2 &bull; BLUE: Fullscreen Tile &bull; BACK: Exit</div>
+        <div class="mv-footer-hint" data-i18n="mv_footer_hint">ARROWS: Move Tile &bull; OK: Switch Audio Focus &bull; RED: Retry Tile &bull; YELLOW: Pick Channel &bull; GREEN: Toggle 1x2 / 2x2 &bull; BLUE: Fullscreen Tile &bull; BACK: Exit</div>
     </div>
 
     <!-- Custom Channel Groups / Folders Manager Modal -->
@@ -1473,7 +1555,7 @@
                         <div class="modal-row settings-field-row">
                             <div style="flex: 2;">
                                 <label for="inp-ce-name" data-i18n="ce_channel_name">Custom Channel Name</label>
-                                <input id="inp-ce-name" type="text" maxlength="80" placeholder="Original channel name" />
+                                <input id="inp-ce-name" type="text" maxlength="80" data-i18n-placeholder="ce_name_ph" placeholder="Original channel name" />
                             </div>
                             <div style="flex: 0.8;">
                                 <label for="inp-ce-num" data-i18n="ce_channel_num">Channel #</label>
@@ -1482,12 +1564,12 @@
                         </div>
                         <div class="settings-field-stack" style="margin-top:10px;">
                             <label for="inp-ce-logo" data-i18n="ce_logo_url">Custom Logo URL (https://...)</label>
-                            <input id="inp-ce-logo" class="ltr-keep" type="text" placeholder="Leave blank for playlist/EPG logo" />
+                            <input id="inp-ce-logo" class="ltr-keep" type="text" data-i18n-placeholder="ce_logo_ph" placeholder="Leave blank for playlist/EPG logo" />
                         </div>
                         <div class="modal-row settings-field-row" style="margin-top:10px;">
                             <div style="flex: 1.5;">
                                 <label for="inp-ce-epg-id" data-i18n="ce_epg_id">Manual EPG Channel ID</label>
-                                <input id="inp-ce-epg-id" class="ltr-keep" type="text" placeholder="Auto or pick from EPG list ->" />
+                                <input id="inp-ce-epg-id" class="ltr-keep" type="text" data-i18n-placeholder="ce_epg_id_ph" placeholder="Auto or pick from EPG list" />
                             </div>
                             <div style="flex: 1;">
                                 <label for="sel-ce-epg-offset" data-i18n="ce_epg_offset">Channel EPG Offset</label>
@@ -1510,7 +1592,7 @@
                         <div class="modal-row settings-field-row" style="margin-top:10px;">
                             <div style="flex: 1.3;">
                                 <label for="inp-ce-ua" data-i18n="ce_user_agent">Per-Channel User-Agent</label>
-                                <input id="inp-ce-ua" class="ltr-keep" type="text" placeholder="Inherit profile User-Agent" />
+                                <input id="inp-ce-ua" class="ltr-keep" type="text" data-i18n-placeholder="ce_ua_ph" placeholder="Inherit profile User-Agent" />
                             </div>
                             <div style="flex: 1;">
                                 <label for="sel-ce-catchup" data-i18n="ce_catchup_type">Catch-up Type</label>
@@ -1525,12 +1607,12 @@
                         </div>
                         <div class="settings-field-stack" style="margin-top:10px;">
                             <label for="inp-ce-referer" data-i18n="ce_referer">Per-Channel HTTP Referer</label>
-                            <input id="inp-ce-referer" class="ltr-keep" type="text" placeholder="Inherit profile Referer" />
+                            <input id="inp-ce-referer" class="ltr-keep" type="text" data-i18n-placeholder="ce_referer_ph" placeholder="Inherit profile Referer" />
                         </div>
                     </div>
                     <div class="ce-col ce-epg-picker-col">
                         <label for="inp-ce-epg-search" data-i18n="ce_epg_search">Search Loaded XMLTV Channels (Manual EPG Match)</label>
-                        <input id="inp-ce-epg-search" type="text" placeholder="Search EPG ID or channel name..." />
+                        <input id="inp-ce-epg-search" type="text" data-i18n-placeholder="ce_epg_search_ph" placeholder="Search EPG ID or channel name..." />
                         <div id="ce-epg-candidates" class="col-list ce-epg-list"></div>
                     </div>
                 </div>
@@ -1545,7 +1627,7 @@
                     <div id="ce-group-active-label" class="cg-channel-chip">Selected Category: All Channels</div>
                     <div class="settings-field-stack" style="margin-top:12px;">
                         <label for="inp-ce-group-name" data-i18n="ce_group_name">Custom Category Display Name</label>
-                        <input id="inp-ce-group-name" type="text" maxlength="64" placeholder="Enter custom name for this category..." />
+                        <input id="inp-ce-group-name" type="text" maxlength="64" data-i18n-placeholder="ce_group_name_ph" placeholder="Enter custom name for this category..." />
                     </div>
                     <div class="btn-row ce-actions" style="margin-top:16px;">
                         <button type="button" id="btn-ce-group-save" class="btn btn-primary" data-i18n="ce_btn_group_save">Save Category Name</button>
@@ -1559,7 +1641,7 @@
                             <button type="button" id="btn-ce-scan-dead" class="btn btn-primary" data-i18n="ce_scan_dead">Scan &amp; Hide Dead Channels</button>
                             <button type="button" id="btn-ce-scan-stop" class="btn btn-danger" style="display:none;" data-i18n="ce_scan_stop">Stop Scan</button>
                         </div>
-                        <div id="ce-scan-status" class="ce-scan-status">Probes live stream URLs in this category and automatically hides dead/404 channels.</div>
+                        <div id="ce-scan-status" class="ce-scan-status" data-i18n="ce_scan_desc">Probes live stream URLs in this category and automatically hides dead/404 channels.</div>
                     </div>
                 </div>
             </div>
@@ -1590,11 +1672,11 @@
         <div class="modal-box sync-modal-box">
             <h2 id="sync-modal-title" data-i18n="sync_modal_title">Cross-Device Share Sync Code</h2>
             <div class="sync-modal-lan-banner">
-                6-Digit LAN Code: <b id="sync-modal-short-code" class="ltr-keep">------</b>
+                <span data-i18n="sync_lan_code_lbl">6-Digit LAN Code</span>: <b id="sync-modal-short-code" class="ltr-keep">------</b>
             </div>
-            <label for="inp-sync-code-text">6-Digit LAN Code or Portable VTX1 Sync Payload</label>
-            <input id="inp-sync-code-text" class="ltr-keep" type="text" placeholder="Enter 6-digit code (e.g. 482910) or paste VTX1:..." />
-            <div id="sync-modal-status" class="ce-scan-status">Share your code on another TV or via the /setup companion page.</div>
+            <label for="inp-sync-code-text" data-i18n="sync_code_label">6-Digit LAN Code or Portable VTX1 Sync Payload</label>
+            <input id="inp-sync-code-text" class="ltr-keep" type="text" data-i18n-placeholder="sync_code_ph" placeholder="Enter IP:CODE (e.g. 192.168.1.50:482910), 6-digit code, or VTX1:..." />
+            <div id="sync-modal-status" class="ce-scan-status" data-i18n="sync_code_status">Share your code on another TV or via the /setup companion page.</div>
             <div class="btn-row ce-actions" style="margin-top:16px;">
                 <button type="button" id="btn-sync-modal-apply" class="btn btn-primary" data-i18n="btn_apply_sync">Apply Sync Code</button>
                 <button type="button" id="btn-sync-modal-close" class="btn" data-i18n="btn_close" data-i18n-suffix=" [BACK]">Close [BACK]</button>
@@ -1602,9 +1684,137 @@
         </div>
     </div>
 
+    <!-- Dedicated Full-Screen Cinema VOD & Series Details View -->
+    <div id="vod-details-modal" role="dialog" aria-modal="true" aria-labelledby="vod-details-title">
+        <div id="vod-details-backdrop" aria-hidden="true"></div>
+        <div class="vod-details-scrim" aria-hidden="true"></div>
+        <div class="vod-details-shell">
+            <div class="vod-details-topbar">
+                <div class="vod-details-kicker-group">
+                    <span id="vod-details-type" class="vod-details-type">MOVIE</span>
+                    <span class="vod-details-kicker-sep" aria-hidden="true">&middot;</span>
+                    <span id="vod-details-cat" class="vod-details-cat">Catalog</span>
+                </div>
+                <div class="vod-details-top-right">
+                    <div id="vod-details-live-pill" class="vod-details-live-pill" style="display:none;">
+                        <span class="vod-details-live-dot" aria-hidden="true"></span>
+                        <span id="vod-details-live-text">Live TV in background</span>
+                    </div>
+                    <button type="button" id="btn-vod-details-back" class="vod-details-back-btn">
+                        <span class="vod-details-keycap">BACK</span>
+                        <span id="vod-details-back-label" data-i18n="btn_close">Close</span>
+                    </button>
+                </div>
+            </div>
+
+            <div class="vod-details-body">
+                <div class="vod-details-left">
+                    <div id="vod-details-poster-frame" class="vod-details-poster-frame">
+                        <img id="vod-details-poster-img" class="vod-details-poster-img" alt="" decoding="async" />
+                        <div id="vod-details-poster-fallback" class="vod-details-poster-fallback">
+                            <span class="vod-details-poster-fallback-icon" aria-hidden="true">&#127916;</span>
+                            <span id="vod-details-poster-fallback-title" class="vod-details-poster-fallback-title"></span>
+                        </div>
+                    </div>
+                    <div id="vod-details-progress-card" class="vod-details-progress-card" style="display:none;">
+                        <div class="vod-details-progress-header">
+                            <span id="vod-details-progress-label" class="vod-details-progress-label">Resume</span>
+                            <span id="vod-details-progress-pct" class="vod-details-progress-pct ltr-keep">0%</span>
+                        </div>
+                        <div class="vod-details-progress-track">
+                            <div id="vod-details-progress-fill" class="vod-details-progress-fill"></div>
+                        </div>
+                    </div>
+                    <div id="vod-details-tech-strip" class="vod-details-tech-strip" style="display:none;"></div>
+                </div>
+
+                <div class="vod-details-right">
+                    <h1 id="vod-details-title" class="vod-details-title">Title</h1>
+                    <div id="vod-details-meta" class="vod-details-meta"></div>
+                    <div id="vod-details-actions" class="vod-details-actions" role="toolbar" aria-label="VOD Actions"></div>
+                    <div id="vod-details-more-bar" class="vod-details-more-bar" style="display:none;" role="toolbar" aria-label="More Tools"></div>
+
+                    <div id="vod-details-synopsis-section" class="vod-details-synopsis-section">
+                        <div class="vod-details-section-hdr">
+                            <span id="vod-details-synopsis-heading" class="vod-details-section-label">SYNOPSIS</span>
+                            <span id="vod-details-synopsis-hint" class="vod-details-synopsis-hint"></span>
+                        </div>
+                        <div id="vod-details-synopsis" class="vod-details-synopsis" tabindex="-1"></div>
+                    </div>
+
+                    <div id="vod-details-credits" class="vod-details-credits" style="display:none;"></div>
+
+                    <!-- Inline Series Seasons & Episodes Shelf (Feature #3) -->
+                    <div id="vod-details-episodes-section" class="vod-details-shelf-section" style="display:none;">
+                        <div class="vod-details-section-hdr">
+                            <span class="vod-details-section-label" data-i18n="vod_details_episodes">SEASONS &amp; EPISODES</span>
+                            <span id="vod-details-episodes-count" class="vod-details-shelf-meta ltr-keep"></span>
+                        </div>
+                        <div id="vod-details-seasons-bar" class="vod-details-seasons-bar" role="tablist" aria-label="Seasons"></div>
+                        <div id="vod-details-episodes-list" class="vod-details-episodes-list" role="list" aria-label="Episodes"></div>
+                    </div>
+
+                    <!-- Inline Movies "More Like This" Shelf (Feature #3) -->
+                    <div id="vod-details-similar-section" class="vod-details-shelf-section" style="display:none;">
+                        <div class="vod-details-section-hdr">
+                            <span class="vod-details-section-label" data-i18n="vod_details_more_like_this">MORE LIKE THIS</span>
+                            <span id="vod-details-similar-count" class="vod-details-shelf-meta ltr-keep"></span>
+                        </div>
+                        <div id="vod-details-similar-list" class="vod-details-similar-list" role="list" aria-label="Similar Titles"></div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="vod-details-footer">
+                <div class="vod-details-footer-hints">
+                    <span class="vod-details-hint-item"><b class="vod-details-keycap">D-PAD</b> <span data-i18n="help_navigate">Navigate</span></span>
+                    <span class="vod-details-hint-item"><b class="vod-details-keycap">OK</b> <span data-i18n="help_select_toggle">Select / Toggle</span></span>
+                    <span class="vod-details-hint-item"><b class="vod-details-keycap vod-key-yellow">YELLOW</b> <span data-i18n="help_favorite">Favorite</span></span>
+                    <span class="vod-details-hint-item"><b class="vod-details-keycap vod-key-blue">BLUE</b> <span data-i18n="qa_audio_subs">Audio / Subs</span></span>
+                    <span class="vod-details-hint-item"><b class="vod-details-keycap">BACK</b> <span data-i18n="btn_close">Close</span></span>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Bulk Category Prefix Filter ("Quick Clean") Modal (Feature #2) -->
+    <div id="cat-prefix-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="cat-prefix-title">
+        <div class="modal-box wide cat-prefix-modal-box">
+            <div class="cat-prefix-header">
+                <div class="cat-prefix-title-group">
+                    <h2 id="cat-prefix-title" style="margin-bottom:4px;" data-i18n="cat_prefix_modal_title">Quick Clean Categories by Prefix</h2>
+                    <div id="cat-prefix-subtitle" class="cat-prefix-subtitle">Select which language or country groups to keep visible.</div>
+                </div>
+                <div id="cat-prefix-summary" class="cat-prefix-summary ltr-keep">0 / 0</div>
+            </div>
+            <div class="cat-prefix-mode-tabs" id="cat-prefix-mode-tabs">
+                <button type="button" class="cat-prefix-tab" data-prefix-mode="live" data-i18n="mode_live">Live TV</button>
+                <button type="button" class="cat-prefix-tab" data-prefix-mode="vod" data-i18n="mode_vod">Movies</button>
+                <button type="button" class="cat-prefix-tab" data-prefix-mode="series" data-i18n="mode_series">Series</button>
+            </div>
+            <div id="cat-prefix-grid" class="cat-prefix-grid" role="listbox" aria-label="Category Prefixes"></div>
+            <div class="btn-row cat-prefix-actions" id="cat-prefix-actions">
+                <button type="button" id="btn-cat-prefix-all" class="btn cat-prefix-action-btn" data-i18n="cat_prefix_select_all">Select All</button>
+                <button type="button" id="btn-cat-prefix-none" class="btn cat-prefix-action-btn" data-i18n="cat_prefix_deselect_all">Deselect All</button>
+                <button type="button" id="btn-cat-prefix-apply" class="btn btn-primary cat-prefix-action-btn primary" data-i18n="cat_prefix_apply">Apply Filter</button>
+                <button type="button" id="btn-cat-prefix-close" class="btn cat-prefix-action-btn" data-i18n="btn_close" data-i18n-suffix=" [BACK]">Close [BACK]</button>
+            </div>
+        </div>
+    </div>
+
     <script type="text/javascript">if (typeof window.globalThis === "undefined") { window.globalThis = window; }</script>
     <script type="text/javascript" src="lib/shaka-player.compiled.js"></script>
     <script type="text/javascript" src="i18n.js"></script>
-    <script type="text/javascript" src="app.js"></script>
+    <script type="text/javascript" src="src/01-core-state.js"></script>
+    <script type="text/javascript" src="src/02-parsers-m3u-xmltv.js"></script>
+    <script type="text/javascript" src="src/03-protocol-clients.js"></script>
+    <script type="text/javascript" src="src/04-favorites-dvr-osd.js"></script>
+    <script type="text/javascript" src="src/05-player-engines.js"></script>
+    <script type="text/javascript" src="src/06-tracks-and-epg.js"></script>
+    <script type="text/javascript" src="src/07-browse-and-preview.js"></script>
+    <script type="text/javascript" src="src/08-settings-profiles-search.js"></script>
+    <script type="text/javascript" src="src/09-input-and-lifecycle.js"></script>
+    <script type="text/javascript" src="src/10-multiview-dvr.js"></script>
+    <script type="text/javascript" src="src/11-integrations-sync-init.js"></script>
 </body>
 </html>
