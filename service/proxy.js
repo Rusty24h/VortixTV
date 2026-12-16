@@ -12,7 +12,9 @@ var os = require('os');
 var dns = require('dns');
 var net = require('net');
 var crypto = require('crypto');
+var stream = require('stream');
 var StringDecoder = require('string_decoder').StringDecoder;
+var STREAM_PIPE_HWM_BYTES = 524288;
 
 function ensureDirSyncSafe(dirPath) {
     if (!dirPath) {
@@ -112,6 +114,84 @@ var latestTvSyncCodePayload = '';
 var LAN_SYNC_CODE_TTL_MS = 24 * 60 * 60 * 1000;
 var MAG_UA = 'Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 (KHTML, like Gecko) MAG200 stbapp ver: 2 rev: 250 Safari/533.3';
 var VLC_UA = 'VLC/3.0.20 LibVLC/3.0.20';
+var OTT_NAV_UA = 'OTT Navigator/1.6.7.4 (Linux;Android 11) ExoPlayerLib/2.15.1';
+var EXOPLAYER_UA = 'ExoPlayerLib/2.18.1';
+var PROXY_AUTH_QUERY_KEYS = ['__hdnea__', 'hdnea', 'hdntl', 'hdnts', 'token', 'auth', 'policy', 'signature', 'key-pair-id', 'hmac', 'st', 'exp', 'sig', 'session', 'dvr'];
+
+function extractAuthQueryFromUrlProxy(rawUrl) {
+    var s = String(rawUrl || '').trim();
+    var qIdx = s.indexOf('?');
+    if (qIdx === -1) {
+        return '';
+    }
+    var hashIdx = s.indexOf('#', qIdx);
+    var qStr = hashIdx !== -1 ? s.slice(qIdx + 1, hashIdx) : s.slice(qIdx + 1);
+    if (!qStr) {
+        return '';
+    }
+    var parts = qStr.split('&');
+    var seen = {};
+    var kept = [];
+    for (var i = 0; i < parts.length; i++) {
+        var pair = parts[i];
+        if (!pair) {
+            continue;
+        }
+        var eq = pair.indexOf('=');
+        var key = (eq !== -1 ? pair.slice(0, eq) : pair).trim();
+        var lowKey = key.toLowerCase();
+        if (!lowKey || PROXY_AUTH_QUERY_KEYS.indexOf(lowKey) === -1) {
+            continue;
+        }
+        if (!seen[lowKey]) {
+            seen[lowKey] = true;
+            kept.push(pair);
+        }
+    }
+    return kept.join('&');
+}
+
+function appendMissingAuthQueryProxy(targetUrl, authQuery) {
+    if (!targetUrl || !authQuery || !/^https?:\/\//i.test(targetUrl)) {
+        return targetUrl;
+    }
+    var hashIdx = targetUrl.indexOf('#');
+    var hash = hashIdx !== -1 ? targetUrl.slice(hashIdx) : '';
+    var base = hashIdx !== -1 ? targetUrl.slice(0, hashIdx) : targetUrl;
+    var pairs = String(authQuery).split('&');
+    for (var i = 0; i < pairs.length; i++) {
+        var pair = pairs[i];
+        if (!pair) {
+            continue;
+        }
+        var eq = pair.indexOf('=');
+        var key = (eq !== -1 ? pair.slice(0, eq) : pair).trim();
+        if (!key) {
+            continue;
+        }
+        var escKey = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        var presentRe = new RegExp('[?&](?:cookie=)?' + escKey + '(?:=|%3d|&|$)', 'i');
+        if (!presentRe.test(base)) {
+            base += (base.indexOf('?') !== -1 ? '&' : '?') + pair;
+        }
+    }
+    return base + hash;
+}
+
+function hasPlayableM3uTextProxy(rawText) {
+    var full = String(rawText || '');
+    var sample = (full.length > 16384 ? full.slice(0, 16384) : full).trim();
+    if (!sample) {
+        return false;
+    }
+    if (/^\s*<(?:!doctype\s+html|html|head|body|script|title)\b/i.test(sample)) {
+        return false;
+    }
+    if (/#ext(?:m3u|inf|grp|vlcopt|http|-x-)|#kodiprop:/i.test(sample)) {
+        return true;
+    }
+    return /^(?:https?|rtmp|rtsp|mms):\/\/\S+/im.test(sample);
+}
 var streamTelemetryMap = {};
 var streamTelemetryKeys = [];
 var trackMetaCache = {};
@@ -881,19 +961,27 @@ function pruneProxyMemory() {
                 delete cookieJar[ckKeys[ckIdx]];
             }
         }
-        if (Array.isArray(xmltvCompactCacheKeys) && xmltvCompactCacheKeys.length > 0) {
-            var xmlNow = Date.now();
-            var keptXmlKeys = [];
-            for (var xk = 0; xk < xmltvCompactCacheKeys.length; xk++) {
-                var xKey = xmltvCompactCacheKeys[xk];
-                var xEntry = xmltvCompactCache[xKey];
-                if (!xEntry || (xmlNow - (xEntry.ts || 0)) > 1800000) {
-                    delete xmltvCompactCache[xKey];
-                } else {
-                    keptXmlKeys.push(xKey);
+        if (typeof pruneXmltvCompactCache === 'function') {
+            pruneXmltvCompactCache(Date.now());
+        }
+        if (typeof trackMetaCache === 'object' && trackMetaCache) {
+            var tmNow = Date.now();
+            var tmKeys = Object.keys(trackMetaCache);
+            for (var tmIdx = 0; tmIdx < tmKeys.length; tmIdx++) {
+                var tmRec = trackMetaCache[tmKeys[tmIdx]];
+                if (!tmRec || (tmNow - Number(tmRec.ts || 0)) > 1800000) {
+                    delete trackMetaCache[tmKeys[tmIdx]];
                 }
             }
-            xmltvCompactCacheKeys = keptXmlKeys;
+            var tmRem = Object.keys(trackMetaCache);
+            if (tmRem.length > 60) {
+                for (var tmEx = 0; tmEx < tmRem.length - 40; tmEx++) {
+                    delete trackMetaCache[tmRem[tmEx]];
+                }
+            }
+        }
+        if (typeof pruneLanSyncCodeStore === 'function') {
+            pruneLanSyncCodeStore();
         }
     } catch (ePrune) {}
 }
@@ -1277,6 +1365,7 @@ function proxyDashAndDrmRequest(targetUrlStr, customHdrsObj, clientReq, clientRe
                     'keep-alive': true,
                     origin: true,
                     referer: true,
+                    'user-agent': true,
                     'accept-encoding': true,
                     'content-length': true,
                     'transfer-encoding': true,
@@ -1289,7 +1378,10 @@ function proxyDashAndDrmRequest(targetUrlStr, customHdrsObj, clientReq, clientRe
                     'x-vortixtv-client': true,
                     'sec-fetch-site': true,
                     'sec-fetch-mode': true,
-                    'sec-fetch-dest': true
+                    'sec-fetch-dest': true,
+                    'sec-ch-ua': true,
+                    'sec-ch-ua-mobile': true,
+                    'sec-ch-ua-platform': true
                 };
                 if (clientReq.headers) {
                     var inKeys = Object.keys(clientReq.headers);
@@ -1332,9 +1424,9 @@ function proxyDashAndDrmRequest(targetUrlStr, customHdrsObj, clientReq, clientRe
                 if (overrideUa) {
                     setHeaderCaseInsensitive(outHeaders, 'User-Agent', overrideUa);
                 } else if (isClearKeyChallengeReq && !hasExplicitCustomUa) {
-                    setHeaderCaseInsensitive(outHeaders, 'User-Agent', 'ExoPlayerLib/2.18.1');
+                    setHeaderCaseInsensitive(outHeaders, 'User-Agent', EXOPLAYER_UA);
                 } else if (!hasHeaderCaseInsensitive(outHeaders, 'User-Agent')) {
-                    setHeaderCaseInsensitive(outHeaders, 'User-Agent', 'Mozilla/5.0 (SMART-TV; Linux; Tizen 5.5) AppleWebKit/537.36');
+                    setHeaderCaseInsensitive(outHeaders, 'User-Agent', EXOPLAYER_UA);
                 }
                 var sendBody = (hopMethod !== 'GET' && hopMethod !== 'HEAD' && bodyBuf && bodyBuf.length > 0) ? bodyBuf : null;
                 if (sendBody) {
@@ -1420,15 +1512,28 @@ function proxyDashAndDrmRequest(targetUrlStr, customHdrsObj, clientReq, clientRe
                     }
                     if ([301, 302, 303, 307, 308].indexOf(sc) !== -1 && upRes.headers && upRes.headers.location && hopsLeft > 1) {
                         var nextLoc = url.resolve(candidateUrl, upRes.headers.location);
+                        if (!hasExplicitCustomUa && !overrideUa && /^https?:\/\/(?:www\.)?google\.com(?:\/|$)/i.test(nextLoc)) {
+                            clientReq._vortixActiveDashUpRes = null;
+                            upRes.resume();
+                            sendHop(targetUrlStr, redirectsLeft, reqMethod, carriedCookies, allowClearKeyGetRetry, OTT_NAV_UA);
+                            return;
+                        }
                         var nextMethod = (sc === 303 || ((sc === 301 || sc === 302) && hopMethod === 'POST')) ? 'GET' : hopMethod;
                         clientReq._vortixActiveDashUpRes = null;
                         upRes.resume();
                         sendHop(nextLoc, hopsLeft - 1, nextMethod, nextCarried, allowClearKeyGetRetry, overrideUa);
                         return;
                     }
+                    var dashResCt = String((upRes.headers && upRes.headers['content-type']) || '').toLowerCase();
+                    if (!hasExplicitCustomUa && !overrideUa && (sc === 403 || sc === 404 || sc === 406) && dashResCt.indexOf('text/html') !== -1) {
+                        clientReq._vortixActiveDashUpRes = null;
+                        upRes.resume();
+                        sendHop(candidateUrl, hopsLeft, hopMethod, nextCarried, allowClearKeyGetRetry, VLC_UA);
+                        return;
+                    }
                     if (isClearKeyChallengeReq && hopMethod === 'POST' && allowClearKeyGetRetry &&
                         (sc === 400 || sc === 403 || sc === 404 || sc === 405 || sc === 406 || sc === 501)) {
-                        var retryUa = overrideUa || (!hasExplicitCustomUa ? 'ExoPlayerLib/2.18.1' : '');
+                        var retryUa = overrideUa || (!hasExplicitCustomUa ? EXOPLAYER_UA : '');
                         clientReq._vortixActiveDashUpRes = null;
                         upRes.resume();
                         sendHop(candidateUrl, hopsLeft, 'GET', nextCarried, false, retryUa);
@@ -1465,7 +1570,7 @@ function proxyDashAndDrmRequest(targetUrlStr, customHdrsObj, clientReq, clientRe
                     }
                     upRes.on('end', cleanupDashListeners);
                     clientRes.on('finish', cleanupDashListeners);
-                    upRes.pipe(clientRes);
+                    pipeWithHighThroughputBuffer(upRes, clientRes, STREAM_PIPE_HWM_BYTES);
                 });
                 activeDashUpReq = upReq;
                 clientReq._vortixActiveDashUpReq = activeDashUpReq;
@@ -1572,6 +1677,12 @@ function stopActiveRecordingSession() {
         } catch (eRecAbt) {}
         sess.upReq = null;
     }
+    if (sess.hlsTimer) {
+        try {
+            clearTimeout(sess.hlsTimer);
+        } catch (eHlsClr) {}
+        sess.hlsTimer = null;
+    }
     if (sess.fileStream) {
         try {
             sess.fileStream.end();
@@ -1584,6 +1695,128 @@ function stopActiveRecordingSession() {
         } catch (eNasAuto) {}
     }
     return sess;
+}
+
+function checkDvrFreeSpaceBytes(dirPath, callback) {
+    if (typeof fs.statfs === 'function') {
+        try {
+            fs.statfs(dirPath, function(err, stfs) {
+                if (err || !stfs) {
+                    callback(null, -1);
+                    return;
+                }
+                var bsize = Number(stfs.bsize) || 4096;
+                var bavail = Number(stfs.bavail);
+                if (!isFinite(bavail) || bavail < 0) {
+                    callback(null, -1);
+                    return;
+                }
+                callback(null, bavail * bsize);
+            });
+            return;
+        } catch (eStatFs) {}
+    }
+    callback(null, -1);
+}
+
+function isLikelyHlsUrlStr(urlStr) {
+    return /\.m3u8(?:$|\?|#)|[?&](?:format|type|output|extension)=m3u8(?:&|$)/i.test(String(urlStr || ''));
+}
+
+function parseHlsPlaylistText(m3u8Text, baseUrl) {
+    var lines = String(m3u8Text || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+    var isMaster = false;
+    var variants = [];
+    var segments = [];
+    var targetDurationSec = 4;
+    var pendingBandwidth = 0;
+    var pendingDuration = 0;
+    for (var i = 0; i < lines.length; i++) {
+        var line = String(lines[i] || '').trim();
+        if (!line) continue;
+        if (line.indexOf('#EXT-X-TARGETDURATION:') === 0) {
+            var td = parseFloat(line.slice(22));
+            if (isFinite(td) && td > 0) targetDurationSec = td;
+            continue;
+        }
+        if (line.indexOf('#EXT-X-STREAM-INF:') === 0) {
+            isMaster = true;
+            var bm = /BANDWIDTH=(\d+)/i.exec(line);
+            pendingBandwidth = bm ? parseInt(bm[1], 10) : 0;
+            continue;
+        }
+        if (line.indexOf('#EXTINF:') === 0) {
+            var dm = /^#EXTINF:([0-9.]+)/i.exec(line);
+            pendingDuration = dm ? parseFloat(dm[1]) : targetDurationSec;
+            continue;
+        }
+        if (line.charAt(0) === '#') continue;
+        var resolved = '';
+        try {
+            resolved = url.resolve(baseUrl, line);
+        } catch (eResHls) {
+            resolved = line;
+        }
+        if (!/^https?:\/\//i.test(resolved)) continue;
+        if (isMaster) {
+            variants.push({ url: resolved, bandwidth: pendingBandwidth || 0 });
+            pendingBandwidth = 0;
+        } else {
+            segments.push({ url: resolved, duration: pendingDuration || targetDurationSec });
+            pendingDuration = 0;
+        }
+    }
+    if (isMaster && variants.length > 0) {
+        variants.sort(function(a, b) { return (b.bandwidth || 0) - (a.bandwidth || 0); });
+    }
+    return {
+        isMaster: isMaster,
+        variants: variants,
+        segments: segments,
+        targetDurationSec: targetDurationSec
+    };
+}
+
+var WIN1256_HIGH_MAP = [
+    0x20AC, 0x067E, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0679, 0x2039, 0x0152, 0x0686, 0x0698, 0x0688,
+    0x06AF, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x06A9, 0x2122, 0x0691, 0x203A, 0x0153, 0x200C, 0x200D, 0x06BA,
+    0x00A0, 0x060C, 0x00A2, 0x00A3, 0x00A4, 0x00A5, 0x00A6, 0x00A7, 0x00A8, 0x00A9, 0x06BE, 0x00AB, 0x00AC, 0x00AD, 0x00AE, 0x00AF,
+    0x00B0, 0x00B1, 0x00B2, 0x00B3, 0x00B4, 0x00B5, 0x00B6, 0x00B7, 0x00B8, 0x00B9, 0x061B, 0x00BB, 0x00BC, 0x00BD, 0x00BE, 0x061F,
+    0x06C1, 0x0621, 0x0622, 0x0623, 0x0624, 0x0625, 0x0626, 0x0627, 0x0628, 0x0629, 0x062A, 0x062B, 0x062C, 0x062D, 0x062E, 0x062F,
+    0x0630, 0x0631, 0x0632, 0x0633, 0x0634, 0x0635, 0x0636, 0x00D7, 0x0637, 0x0638, 0x0639, 0x063A, 0x0640, 0x0641, 0x0642, 0x0643,
+    0x00E0, 0x0644, 0x00E2, 0x0645, 0x0646, 0x0647, 0x0648, 0x00E7, 0x00E8, 0x00E9, 0x00EA, 0x00EB, 0x0649, 0x064A, 0x00EE, 0x00EF,
+    0x064B, 0x064C, 0x064D, 0x064E, 0x00F4, 0x064F, 0x0650, 0x00F7, 0x0651, 0x00F9, 0x0652, 0x00FB, 0x00FC, 0x200E, 0x200F, 0x06D2
+];
+
+function decodeSubtitleBufferSmart(rawBuf, langHint) {
+    if (!rawBuf || !rawBuf.length) {
+        return '';
+    }
+    if (rawBuf.length >= 2 && rawBuf[0] === 0xFF && rawBuf[1] === 0xFE) {
+        return rawBuf.slice(2).toString('utf16le');
+    }
+    if (rawBuf.length >= 2 && rawBuf[0] === 0xFE && rawBuf[1] === 0xFF) {
+        var swapped = Buffer.alloc(rawBuf.length - 2);
+        for (var bi = 2; bi + 1 < rawBuf.length; bi += 2) {
+            swapped[bi - 2] = rawBuf[bi + 1];
+            swapped[bi - 1] = rawBuf[bi];
+        }
+        return swapped.toString('utf16le');
+    }
+    var utf8Txt = String(rawBuf.toString('utf8') || '');
+    if (utf8Txt.indexOf('\uFFFD') === -1) {
+        return utf8Txt;
+    }
+    var langLow = String(langHint || '').toLowerCase().slice(0, 2);
+    if (langLow === 'ar' || langLow === 'fa' || langLow === 'ur') {
+        var outAr = '';
+        for (var ai = 0; ai < rawBuf.length; ai++) {
+            var b = rawBuf[ai];
+            outAr += b < 128 ? String.fromCharCode(b) : String.fromCharCode(WIN1256_HIGH_MAP[b - 128] || b);
+        }
+        return outAr;
+    }
+    return String(rawBuf.toString('latin1') || utf8Txt);
 }
 
 var NAS_CONFIG_PATH = path.join(DATA_DIR, 'nas-target.json');
@@ -1752,6 +1985,7 @@ function exportDvrFileToNas(fileName, callback) {
                     path: parsedPut.path,
                     method: 'PUT',
                     headers: hdrs,
+                    rejectUnauthorized: false,
                     timeout: 30000
                 }, function(putRes) {
                     putRes.resume();
@@ -1855,6 +2089,10 @@ function stopActiveTimeshiftSession() {
             if (typeof sess.upRes.destroy === 'function') sess.upRes.destroy();
         } catch (eTsR) {}
         sess.upRes = null;
+    }
+    if (sess.hlsTimer) {
+        try { clearTimeout(sess.hlsTimer); } catch (eTsHlsClr) {}
+        sess.hlsTimer = null;
     }
     if (sess.upReq) {
         try { sess.upReq.abort(); } catch (eTsA) {}
@@ -2169,7 +2407,7 @@ function fetchUrlBufferSafe(targetUrl, opts, callback, redirectsLeft) {
         }
         var mod = safeTarget.protocol === 'https:' ? https : http;
         var reqHdrs = {
-            'User-Agent': String(options.userAgent || 'VortixTV/2.2.7'),
+            'User-Agent': String(options.userAgent || 'VortixTV/2.2.8'),
             'Accept': String(options.accept || '*/*'),
             'Accept-Encoding': 'gzip, deflate'
         };
@@ -2278,7 +2516,7 @@ function buildRemoteSetupHtml(endpointUrl) {
     return [
         '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">',
         '<meta name="viewport" content="width=device-width,initial-scale=1">',
-        '<title>VortixTV v2.2.7 Companion Setup & Backup</title>',
+        '<title>VortixTV v2.2.8 Companion Setup & Backup</title>',
         '<style>',
         ':root{--bg:#060a14;--panel:#0f172a;--panel2:#131d33;--line:#1e293b;--accent:#38bdf8;--brand:#2563eb;--ok:#10b981;--warn:#f59e0b;--bad:#ef4444;--text:#f8fafc;--muted:#94a3b8;}',
         '*{box-sizing:border-box;}',
@@ -2331,7 +2569,7 @@ function buildRemoteSetupHtml(endpointUrl) {
         '</style></head><body><div class="wrap">',
         '<header class="hero"><div class="hero-top">',
         '<div class="brand">Vortix<span>TV</span> LAN Companion</div>',
-        '<span class="ver-pill">v2.2.7 &bull; ' + safeEndpointText + '</span>',
+        '<span class="ver-pill">v2.2.8 &bull; ' + safeEndpointText + '</span>',
         '</div><p class="hero-sub">Configure portals, API integrations, subtitles, cross-device sync codes, backups, and DVR recordings directly from your phone or computer.</p></header>',
         '<section class="pin-bar" aria-label="TV Pairing PIN">',
         '<div class="pin-left"><span class="pin-label">🔑 4-Digit TV Pairing PIN (Required)</span>',
@@ -2726,17 +2964,107 @@ function computeStreamDiagnosticVerdict(entry) {
 }
 
 if (http.globalAgent) {
-    http.globalAgent.maxSockets = 64;
+    http.globalAgent.maxSockets = 128;
 }
 if (https.globalAgent) {
-    https.globalAgent.maxSockets = 64;
+    https.globalAgent.maxSockets = 128;
 }
 
 // Persistent Keep-Alive agents with high socket concurrency and SSRF-safe DNS lookup
 var safeLookup = createSafeDnsLookup();
-var httpAgent = new http.Agent({ keepAlive: true, keepAliveMsecs: 15000, maxSockets: 64, maxFreeSockets: 16, lookup: safeLookup });
-var httpsAgent = new https.Agent({ keepAlive: true, keepAliveMsecs: 15000, maxSockets: 64, maxFreeSockets: 16, rejectUnauthorized: false, lookup: safeLookup });
+var httpAgent = new http.Agent({ keepAlive: true, keepAliveMsecs: 30000, maxSockets: 128, maxFreeSockets: 32, lookup: safeLookup });
+var httpsAgent = new https.Agent({ keepAlive: true, keepAliveMsecs: 30000, maxSockets: 128, maxFreeSockets: 32, rejectUnauthorized: false, lookup: safeLookup });
 var httpsInsecureDirectAgent = new https.Agent({ keepAlive: false, rejectUnauthorized: false });
+
+function pipeWithHighThroughputBuffer(upRes, clientRes, hwmBytes) {
+    var hwm = (typeof hwmBytes === 'number' && hwmBytes >= 65536) ? hwmBytes : STREAM_PIPE_HWM_BYTES;
+    try {
+        if (upRes && upRes.socket && typeof upRes.socket.setNoDelay === 'function') {
+            upRes.socket.setNoDelay(true);
+        }
+    } catch (eUpNd) {}
+    try {
+        if (clientRes && clientRes.socket && typeof clientRes.socket.setNoDelay === 'function') {
+            clientRes.socket.setNoDelay(true);
+        }
+    } catch (eClNd) {}
+    if (!stream || typeof stream.PassThrough !== 'function') {
+        upRes.pipe(clientRes);
+        return null;
+    }
+    var pt = new stream.PassThrough({ highWaterMark: hwm });
+    var cleaned = false;
+    function cleanupPt() {
+        if (cleaned) {
+            return;
+        }
+        cleaned = true;
+        try { upRes.unpipe(pt); } catch (eUn1) {}
+        try { pt.unpipe(clientRes); } catch (eUn2) {}
+        try { pt.destroy(); } catch (eDestPt) {}
+    }
+    pt.on('error', cleanupPt);
+    if (clientRes && typeof clientRes.on === 'function') {
+        clientRes.on('close', cleanupPt);
+        clientRes.on('error', cleanupPt);
+    }
+    if (upRes && typeof upRes.on === 'function') {
+        upRes.on('error', cleanupPt);
+    }
+    upRes.pipe(pt).pipe(clientRes);
+    return pt;
+}
+
+function computeSustainedSpeedMbps(samples, warmupMs, totalBytes, totalElapsedMs) {
+    var warm = (typeof warmupMs === 'number' && warmupMs >= 0) ? warmupMs : 350;
+    var totB = Number(totalBytes) || 0;
+    var totMs = Math.max(1, Number(totalElapsedMs) || 1);
+    var sustainedMbps = 0;
+    var peakMbps = 0;
+    var arr = Array.isArray(samples) ? samples : [];
+    if (arr.length >= 2) {
+        var firstTs = arr[0].t;
+        var lastSample = arr[arr.length - 1];
+        var warmTarget = firstTs + warm;
+        var warmSample = null;
+        for (var i = 0; i < arr.length; i++) {
+            if (arr[i].t >= warmTarget) {
+                warmSample = arr[i];
+                break;
+            }
+        }
+        if (warmSample && (lastSample.t - warmSample.t) >= 350 && (lastSample.b - warmSample.b) >= 131072) {
+            var steadyBytes = lastSample.b - warmSample.b;
+            var steadySec = (lastSample.t - warmSample.t) / 1000;
+            sustainedMbps = (steadyBytes * 8) / steadySec / 1000000;
+        }
+        // Compute peak 500ms sliding-window throughput
+        var left = 0;
+        for (var r = 1; r < arr.length; r++) {
+            while (left < r - 1 && (arr[r].t - arr[left + 1].t) >= 450) {
+                left++;
+            }
+            var winMs = arr[r].t - arr[left].t;
+            var winBytes = arr[r].b - arr[left].b;
+            if (winMs >= 250 && winBytes >= 65536) {
+                var winMbps = (winBytes * 8) / (winMs / 1000) / 1000000;
+                if (winMbps > peakMbps) {
+                    peakMbps = winMbps;
+                }
+            }
+        }
+    }
+    if (sustainedMbps <= 0 && totB > 4096) {
+        sustainedMbps = (totB * 8) / (totMs / 1000) / 1000000;
+    }
+    if (peakMbps < sustainedMbps) {
+        peakMbps = sustainedMbps;
+    }
+    return {
+        sustainedMbps: Math.round(sustainedMbps * 10) / 10,
+        peakMbps: Math.round(peakMbps * 10) / 10
+    };
+}
 
 var activeCatalogAbortFns = [];
 var trailerSearchCache = {};
@@ -3322,8 +3650,39 @@ function handleTsHlsRequest(parsedUrl, req, res) {
     });
 }
 
+var activeTrackMetaAbortHandles = [];
+
+function registerTrackMetaAbort(fn) {
+    if (typeof fn === 'function' && activeTrackMetaAbortHandles.indexOf(fn) === -1) {
+        activeTrackMetaAbortHandles.push(fn);
+    }
+}
+
+function unregisterTrackMetaAbort(fn) {
+    var idx = activeTrackMetaAbortHandles.indexOf(fn);
+    if (idx !== -1) {
+        activeTrackMetaAbortHandles.splice(idx, 1);
+    }
+}
+
+function abortActiveTrackMetaRequests() {
+    var abortedCount = 0;
+    if (activeTrackMetaAbortHandles.length > 0) {
+        var handles = activeTrackMetaAbortHandles.slice();
+        activeTrackMetaAbortHandles = [];
+        for (var i = 0; i < handles.length; i++) {
+            try {
+                handles[i]();
+                abortedCount++;
+            } catch (eTmAb) {}
+        }
+    }
+    return abortedCount;
+}
+
 function abortAllActiveVideoStreams() {
     var abortedCount = 0;
+    abortedCount += abortActiveTrackMetaRequests();
     abortedCount += stopAllTsHlsSessions();
     if (activeLiveStreamAbortFns.length > 0) {
         var fns = activeLiveStreamAbortFns.slice();
@@ -3343,6 +3702,7 @@ function abortAllActiveVideoStreams() {
         activeVideoUpReq = null;
         activeVideoStreamKey = '';
     }
+    activeVodOpenRangeAbortByKey = {};
     return abortedCount;
 }
 
@@ -3352,6 +3712,7 @@ function resetAllProxySessions() {
     safeDnsCache = {};
     xmltvCompactCache = {};
     xmltvCompactCacheKeys = [];
+    xmltvCompactCacheBytes = 0;
     lastPortalReferer = '';
     lastActiveMac = '';
     stopAllTsHlsSessions();
@@ -3373,8 +3734,8 @@ function resetAllProxySessions() {
             httpsAgent.destroy();
         }
     } catch (eAg) {}
-    httpAgent = new http.Agent({ keepAlive: true, keepAliveMsecs: 15000, maxSockets: 64, maxFreeSockets: 16, lookup: safeLookup });
-    httpsAgent = new https.Agent({ keepAlive: true, keepAliveMsecs: 15000, maxSockets: 64, maxFreeSockets: 16, rejectUnauthorized: false, lookup: safeLookup });
+    httpAgent = new http.Agent({ keepAlive: true, keepAliveMsecs: 30000, maxSockets: 128, maxFreeSockets: 32, lookup: safeLookup });
+    httpsAgent = new https.Agent({ keepAlive: true, keepAliveMsecs: 30000, maxSockets: 128, maxFreeSockets: 32, rejectUnauthorized: false, lookup: safeLookup });
 }
 
 function allocBufferUtf8(str) {
@@ -3820,14 +4181,93 @@ function compareXmltvProgByStartProxy(a, b) {
 
 var xmltvCompactCache = {};
 var xmltvCompactCacheKeys = [];
+var xmltvCompactCacheBytes = 0;
+var MAX_XMLTV_COMPACT_ENTRIES = 4;
+var MAX_XMLTV_COMPACT_TOTAL_BYTES = 12 * 1024 * 1024;
+var MAX_XMLTV_COMPACT_SINGLE_BYTES = 8 * 1024 * 1024;
+var XMLTV_COMPACT_CACHE_TTL_MS = 900000;
+
+function evictXmltvCompactCacheKey(key) {
+    if (!key || !xmltvCompactCache[key]) {
+        return;
+    }
+    var entry = xmltvCompactCache[key];
+    var sz = Number(entry.bytes) || (entry.jsonStr ? Buffer.byteLength(entry.jsonStr, 'utf8') : 0);
+    xmltvCompactCacheBytes = Math.max(0, xmltvCompactCacheBytes - sz);
+    delete xmltvCompactCache[key];
+    var pos = xmltvCompactCacheKeys.indexOf(key);
+    if (pos !== -1) {
+        xmltvCompactCacheKeys.splice(pos, 1);
+    }
+}
+
+function pruneXmltvCompactCache(nowMs) {
+    var now = typeof nowMs === 'number' ? nowMs : Date.now();
+    var snapshot = xmltvCompactCacheKeys.slice();
+    for (var i = 0; i < snapshot.length; i++) {
+        var k = snapshot[i];
+        var entry = xmltvCompactCache[k];
+        if (!entry || (now - (entry.ts || 0)) > XMLTV_COMPACT_CACHE_TTL_MS) {
+            evictXmltvCompactCacheKey(k);
+        }
+    }
+    while (xmltvCompactCacheKeys.length > MAX_XMLTV_COMPACT_ENTRIES || xmltvCompactCacheBytes > MAX_XMLTV_COMPACT_TOTAL_BYTES) {
+        if (xmltvCompactCacheKeys.length === 0) {
+            xmltvCompactCacheBytes = 0;
+            break;
+        }
+        evictXmltvCompactCacheKey(xmltvCompactCacheKeys[0]);
+    }
+}
+
+function getXmltvCompactCacheEntry(key, maxAgeMs) {
+    var entry = xmltvCompactCache[key];
+    if (!entry) {
+        return null;
+    }
+    var limit = typeof maxAgeMs === 'number' ? maxAgeMs : 600000;
+    if ((Date.now() - (entry.ts || 0)) >= limit) {
+        return null;
+    }
+    var pos = xmltvCompactCacheKeys.indexOf(key);
+    if (pos !== -1 && pos !== xmltvCompactCacheKeys.length - 1) {
+        xmltvCompactCacheKeys.splice(pos, 1);
+        xmltvCompactCacheKeys.push(key);
+    }
+    return entry;
+}
+
+function storeXmltvCompactCacheEntry(key, jsonStr) {
+    if (!key || typeof jsonStr !== 'string' || !jsonStr) {
+        return false;
+    }
+    var byteLen = Buffer.byteLength(jsonStr, 'utf8');
+    if (byteLen > MAX_XMLTV_COMPACT_SINGLE_BYTES) {
+        return false;
+    }
+    if (xmltvCompactCache[key]) {
+        evictXmltvCompactCacheKey(key);
+    }
+    while (xmltvCompactCacheKeys.length > 0 &&
+           (xmltvCompactCacheKeys.length >= MAX_XMLTV_COMPACT_ENTRIES ||
+            (xmltvCompactCacheBytes + byteLen) > MAX_XMLTV_COMPACT_TOTAL_BYTES)) {
+        evictXmltvCompactCacheKey(xmltvCompactCacheKeys[0]);
+    }
+    xmltvCompactCache[key] = { ts: Date.now(), jsonStr: jsonStr, bytes: byteLen };
+    xmltvCompactCacheKeys.push(key);
+    xmltvCompactCacheBytes += byteLen;
+    return true;
+}
 
 function createStreamingXmltvParser(nowSecOverride, filterTokenList) {
     var channelsById = {};
     var programsByChannel = {};
     var fallbackByChannel = {};
     var nowSec = typeof nowSecOverride === 'number' && nowSecOverride > 0 ? nowSecOverride : Math.floor(Date.now() / 1000);
-    var minStopSec = nowSec - 43200;
-    var maxStartSec = nowSec + 172800;
+    var minStopSec = nowSec - 21600;
+    var maxStartSec = nowSec + 108000;
+    var descWindowMinSec = nowSec - 7200;
+    var descWindowMaxSec = nowSec + 43200;
     var filterSet = null;
     if (Array.isArray(filterTokenList) && filterTokenList.length > 0) {
         filterSet = {};
@@ -3847,8 +4287,8 @@ function createStreamingXmltvParser(nowSecOverride, filterTokenList) {
     var titleRe = /<title\b[^>]*>([\s\S]*?)<\/title>/i;
     var descRe = /<desc\b[^>]*>([\s\S]*?)<\/desc>/i;
     var progIdx = 0;
-    var maxProgsPerChannel = filterSet ? 96 : 64;
-    var maxFallbackPerChannel = 24;
+    var maxProgsPerChannel = filterSet ? 48 : 36;
+    var maxFallbackPerChannel = 16;
     var leftover = '';
 
     function matchesFilterTokens(rawStr, isChannelId) {
@@ -3958,20 +4398,25 @@ function createStreamingXmltvParser(nowSecOverride, filterTokenList) {
             }
         }
         var tM = pBody.match(titleRe);
-        var dM = pBody.match(descRe);
         var title = tM ? extractXmlElementTextProxy(tM[1]) : 'Program';
-        var descr = dM ? extractXmlElementTextProxy(dM[1]) : '';
-        if (descr.length > 280) {
-            descr = descr.slice(0, 277) + '...';
+        var descr = '';
+        if (stopTs >= descWindowMinSec && startTs <= descWindowMaxSec) {
+            var dM = pBody.match(descRe);
+            descr = dM ? extractXmlElementTextProxy(dM[1]) : '';
+            if (descr.length > 160) {
+                descr = descr.slice(0, 157) + '...';
+            }
         }
         progIdx++;
         var entry = {
             id: 'xmltv_' + progIdx,
             name: title || 'Program',
-            descr: descr,
             start_timestamp: startTs,
             stop_timestamp: stopTs
         };
+        if (descr) {
+            entry.descr = descr;
+        }
         if (inWindow) {
             programsByChannel[chId].push(entry);
         } else {
@@ -4468,14 +4913,19 @@ function requestWithFallback(reqState, callback) {
     });
 }
 
-function rewriteManifestTagUri(line, baseStreamUrl, fwdQuerySuffix) {
+function rewriteManifestTagUri(line, baseStreamUrl, fwdQuerySuffix, inheritedAuthQuery) {
     var proxyBase = 'http://127.0.0.1:' + activeListenPort + '/stream?url=';
     var suffix = fwdQuerySuffix || '';
+    var authQ = inheritedAuthQuery !== undefined ? inheritedAuthQuery : extractAuthQueryFromUrlProxy(baseStreamUrl);
     return line.replace(/URI="([^"]+)"/gi, function(match, uriVal) {
-        if (/^(?:data|blob|skd):/i.test(String(uriVal || '').trim())) {
+        var rawUri = String(uriVal || '').trim();
+        if (/^(?:data|blob|skd):/i.test(rawUri)) {
             return match;
         }
-        var absUri = url.resolve(baseStreamUrl, uriVal);
+        var absUri = url.resolve(baseStreamUrl, rawUri);
+        if (authQ && !/^https?:\/\//i.test(rawUri)) {
+            absUri = appendMissingAuthQueryProxy(absUri, authQ);
+        }
         return 'URI="' + proxyBase + encodeURIComponent(absUri) + suffix + '"';
     });
 }
@@ -4483,6 +4933,7 @@ function rewriteManifestTagUri(line, baseStreamUrl, fwdQuerySuffix) {
 function rewriteM3u8Manifest(manifestText, baseStreamUrl, fwdQuerySuffix) {
     var proxyBase = 'http://127.0.0.1:' + activeListenPort + '/stream?url=';
     var suffix = fwdQuerySuffix || '';
+    var inheritedAuthQuery = extractAuthQueryFromUrlProxy(baseStreamUrl);
     var lines = String(manifestText || '').split(/\r?\n/);
     var out = [];
     for (var i = 0; i < lines.length; i++) {
@@ -4493,10 +4944,13 @@ function rewriteM3u8Manifest(manifestText, baseStreamUrl, fwdQuerySuffix) {
             continue;
         }
         if (trimmed.charAt(0) === '#') {
-            out.push(rewriteManifestTagUri(line, baseStreamUrl, suffix));
+            out.push(rewriteManifestTagUri(line, baseStreamUrl, suffix, inheritedAuthQuery));
             continue;
         }
         var absSegmentUrl = url.resolve(baseStreamUrl, trimmed);
+        if (inheritedAuthQuery && !/^https?:\/\//i.test(trimmed)) {
+            absSegmentUrl = appendMissingAuthQueryProxy(absSegmentUrl, inheritedAuthQuery);
+        }
         out.push(proxyBase + encodeURIComponent(absSegmentUrl) + suffix);
     }
     return out.join('\n');
@@ -4686,6 +5140,26 @@ function probeUpstreamStream(streamUrl, redirectsLeft, doneCb, originKey, custom
     });
 }
 
+var activeVodOpenRangeAbortByKey = {};
+
+function shouldAbortPreviousVodRangeStream(rangeHeader) {
+    if (!rangeHeader) {
+        return false;
+    }
+    var m = /^bytes=(\d+)-$/i.exec(String(rangeHeader).trim());
+    if (!m) {
+        return false;
+    }
+    return parseInt(m[1], 10) > 0;
+}
+
+function isOpenEndedVodRangeStream(rangeHeader) {
+    if (!rangeHeader) {
+        return true;
+    }
+    return /^bytes=(\d+)-$/i.test(String(rangeHeader).trim());
+}
+
 function proxyVideoStream(streamUrl, clientReq, clientRes, redirectsLeft, originKey) {
     if (redirectsLeft <= 0) {
         if (!clientRes.headersSent) {
@@ -4766,12 +5240,25 @@ function proxyVideoStream(streamUrl, clientReq, clientRes, redirectsLeft, origin
         var isExplicitLiveQuery = Boolean(reqQuery.live === '1' || reqQuery.live === 'true');
         var isMultiViewReq = Boolean(reqQuery.multi === '1' || reqQuery.multi === 'true');
         var isXtreamLiveTsPath = /\/live\//i.test(safeTarget.path || '') && /\.ts(\?|$)/i.test(safeTarget.path || '');
-        var isSegmentOrSubRequest = !isExplicitLiveQuery && !isXtreamLiveTsPath &&
-            /\.(?:m4s|aac|vtt|ts|m3u8|key|mp4|m4a)(\?|$)/i.test(safeTarget.path || '');
+        var isVodPathHint = /\/(?:movie|series)\//i.test(safeTarget.path || '') || /\/(?:movie|series)\//i.test(streamUrl || '');
+        var isHlsFmp4NamedSeg = !isVodPathHint && !hasRangeHeader &&
+            /(?:^|[\/_\-])(?:init|seg|segment|chunk|frag|fragment|part)[_\-\d]*\.mp4(\?|$)/i.test(safeTarget.path || '');
+        var isSegmentOrSubRequest = !isExplicitLiveQuery && !isXtreamLiveTsPath && !isVodPathHint &&
+            (/\.(?:m4s|aac|vtt|ts|m3u8|key|m4a)(\?|$)/i.test(safeTarget.path || '') || isHlsFmp4NamedSeg);
         var isLiveTvStream = Boolean(isExplicitLiveQuery || (!isVodStream && !isSegmentOrSubRequest));
         var isDifferentStream = Boolean(activeVideoStreamKey && activeVideoStreamKey !== streamKey);
-        if (!originKey && !isMultiViewReq && !isSegmentOrSubRequest && (isLiveTvStream || isDifferentStream || (!hasRangeHeader && !isVodContainer))) {
+        var isOpenEndedVodReq = Boolean(isVodStream && !isSegmentOrSubRequest && isOpenEndedVodRangeStream(clientReq.headers && clientReq.headers.range));
+        var isVodSeekRangeReq = Boolean(isVodStream && !isSegmentOrSubRequest && shouldAbortPreviousVodRangeStream(clientReq.headers && clientReq.headers.range));
+        if (!originKey && !isMultiViewReq && !isSegmentOrSubRequest) {
+            abortActiveTrackMetaRequests();
+        }
+        if (!originKey && !isMultiViewReq && !isSegmentOrSubRequest && (isDifferentStream || (!hasRangeHeader && !isVodContainer))) {
             abortAllActiveVideoStreams();
+        } else if (!originKey && !isMultiViewReq && isVodSeekRangeReq && activeVodOpenRangeAbortByKey[streamKey]) {
+            // Free 1-connection IPTV server slot immediately when 4K VOD seeks/resumes to a non-zero offset (keep bounded MKV Cues/MP4 moov probes untouched)
+            var prevVodAbortFn = activeVodOpenRangeAbortByKey[streamKey];
+            delete activeVodOpenRangeAbortByKey[streamKey];
+            try { prevVodAbortFn(); } catch (ePrevVodAb) {}
         }
         if (!clientRes._vortixErrBound) {
             clientRes._vortixErrBound = true;
@@ -4905,7 +5392,7 @@ function proxyVideoStream(streamUrl, clientReq, clientRes, redirectsLeft, origin
                     var cBuf = Buffer.isBuffer(chunk) ? chunk : allocBufferUtf8(chunk);
                     recordStreamTelemetry(streamKey, streamUrl, { chunkLen: cBuf.length });
                     m3u8Bytes += cBuf.length;
-                    if (m3u8Bytes <= 2097152) {
+                    if (m3u8Bytes <= 12582912) {
                         m3u8Chunks.push(cBuf);
                     }
                 });
@@ -4986,11 +5473,9 @@ function proxyVideoStream(streamUrl, clientReq, clientRes, redirectsLeft, origin
                 }
                 committedToClient = true;
                 clearFirstByteGuard();
-                try {
-                    if (isLiveTvStream && typeof upReq.setTimeout === 'function') {
-                        upReq.setTimeout(8500);
-                    }
-                } catch (eSetTo) {}
+                if (isLiveTvStream && typeof upReq.setTimeout === 'function') {
+                    upReq.setTimeout(8500);
+                }
                 if (!clientRes.headersSent) {
                     clientRes.writeHead(upRes.statusCode || 200, resHeaders);
                 }
@@ -4999,11 +5484,11 @@ function proxyVideoStream(streamUrl, clientReq, clientRes, redirectsLeft, origin
                         clientRes.write(firstChunk);
                     } catch (eWrFirst) {}
                 }
-                upRes.pipe(clientRes);
+                pipeWithHighThroughputBuffer(upRes, clientRes, STREAM_PIPE_HWM_BYTES);
             }
 
             if (isLiveTvStream && !isDashManifest) {
-                // Gate 200 OK until first valid media bytes arrive (6.5s max) so idle 0-byte feeds and HTML 200 pages fail fast instead of hanging Tizen 4.0 AVPlay
+                // Gate 200 OK until first valid media bytes arrive (12s max) so idle 0-byte feeds and HTML 200 pages fail fast without aborting slower legitimate live feeds
                 firstByteGuardTimer = setTimeout(function() {
                     firstByteGuardTimer = null;
                     if (committedToClient || streamAborted) {
@@ -5016,7 +5501,7 @@ function proxyVideoStream(streamUrl, clientReq, clientRes, redirectsLeft, origin
                     try { upReq.abort(); } catch (eFbAb) {}
                     try { upRes.destroy(); } catch (eFbRes) {}
                     forceDestroyClientRes(504);
-                }, 6500);
+                }, 12000);
 
                 upRes.on('data', function(chunk) {
                     var len = chunk ? chunk.length : 0;
@@ -5069,7 +5554,7 @@ function proxyVideoStream(streamUrl, clientReq, clientRes, redirectsLeft, origin
                         }, 500);
                     }
                 });
-                upRes.pipe(clientRes);
+                pipeWithHighThroughputBuffer(upRes, clientRes, STREAM_PIPE_HWM_BYTES);
             }
 
             upRes.on('end', function() {
@@ -5183,10 +5668,22 @@ function proxyVideoStream(streamUrl, clientReq, clientRes, redirectsLeft, origin
             }
             forceDestroyClientRes(499);
         }
+        function clearVodOpenRangeTrack() {
+            if (activeVodOpenRangeAbortByKey[streamKey] === forceAbortLiveHandle) {
+                delete activeVodOpenRangeAbortByKey[streamKey];
+            }
+        }
         if (isLiveTvStream || !isSegmentOrSubRequest) {
             registerLiveStreamAbort(forceAbortLiveHandle);
         }
-        unbindStreamAbort = bindPrematureClientAbort(clientReq, clientRes, onClientClose);
+        if (isOpenEndedVodReq && !isMultiViewReq) {
+            activeVodOpenRangeAbortByKey[streamKey] = forceAbortLiveHandle;
+        }
+        var wrappedClientClose = function() {
+            clearVodOpenRangeTrack();
+            onClientClose();
+        };
+        unbindStreamAbort = bindPrematureClientAbort(clientReq, clientRes, wrappedClientClose);
         upReq.end();
     });
 }
@@ -5239,6 +5736,12 @@ function startProxyServer(port) {
             var abortedLiveCount = abortAllActiveVideoStreams();
             res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
             res.end(JSON.stringify({ ok: true, aborted: abortedLiveCount, ts: Date.now() }));
+            return;
+        }
+        if (parsedUrl.pathname === '/abort-probes') {
+            var abortedProbesCount = abortActiveTrackMetaRequests();
+            res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+            res.end(JSON.stringify({ ok: true, aborted: abortedProbesCount, ts: Date.now() }));
             return;
         }
 
@@ -5515,6 +6018,7 @@ function startProxyServer(port) {
                 var payload = {
                     url: tEntry ? tEntry.url : ((parsedUrl.query && parsedUrl.query.url) || ''),
                     httpStatus: tEntry ? tEntry.httpStatus : 0,
+                    startTs: tEntry ? tEntry.startTs : 0,
                     ttfbMs: tEntry ? tEntry.ttfbMs : null,
                     elapsedMs: tEntry ? Math.max(0, Date.now() - tEntry.startTs) : 0,
                     totalBytes: tEntry ? tEntry.totalBytes : 0,
@@ -5551,8 +6055,11 @@ function startProxyServer(port) {
                 portalStatus: 0,
                 portalError: '',
                 downloadMbps: null,
+                peakMbps: null,
+                streamsUsed: 0,
                 downloadBytes: 0,
                 downloadElapsedMs: 0,
+                serverName: '',
                 testedAt: Date.now()
             };
             var pendingTasks = 1;
@@ -5565,74 +6072,176 @@ function startProxyServer(port) {
                     res.end(JSON.stringify(diagOut));
                 }
             }
-            // Task 1: Bounded 1 MB throughput sample (max 4.5s)
-            (function runBandwidthSample() {
-                var bwDone = false;
-                var bwStart = Date.now();
-                var bwBytes = 0;
-                var bwReq = null;
-                var bwTimer = setTimeout(function() {
-                    if (!bwDone) {
-                        bwDone = true;
-                        try { if (bwReq) bwReq.abort(); } catch (eA) {}
-                        var elMs = Math.max(50, Date.now() - bwStart);
-                        if (bwBytes > 16384) {
-                            diagOut.downloadBytes = bwBytes;
-                            diagOut.downloadElapsedMs = elMs;
-                            diagOut.downloadMbps = Math.round(((bwBytes * 8) / (elMs / 1000) / 1000000) * 10) / 10;
+            // Task 1: Multi-stream parallel sustained throughput test (4 parallel keep-alive HTTPS streams, 3.5s continuous saturation)
+            // Eliminates TCP slow-start, single-socket TLS caps, and straggler tails so 200+ Mbps TV Wi-Fi connections measure accurately.
+            (function runParallelBandwidthTest() {
+                var TARGETS = [
+                    { name: 'Cloudflare CDN', hostname: 'speed.cloudflare.com', port: 443, path: '/__down?bytes=26214400', perStreamCap: 26214400 },
+                    { name: 'OVH Proof CDN', hostname: 'proof.ovh.net', port: 443, path: '/files/10Mb.dat', perStreamCap: 10485760 }
+                ];
+                var PARALLEL_STREAMS = 4;
+                var MAX_TOTAL_BYTES = 125829120; // 120 MB cap (~4.8s at 200 Mbps, ~1.9s at 500 Mbps)
+                var MAX_TEST_MS = 3500;
+
+                function runAgainstTarget(targetIdx) {
+                    var target = TARGETS[targetIdx];
+                    if (!target) {
+                        finishDiagTask();
+                        return;
+                    }
+                    var testDone = false;
+                    var firstDataTs = 0;
+                    var testStartTs = Date.now();
+                    var totalBytes = 0;
+                    var startedStreams = 0;
+                    var failedStreams = 0;
+                    var activeReqs = [];
+                    var activeResList = [];
+                    var samples = [];
+                    var lastSampleTs = 0;
+
+                    function abortAllStreams() {
+                        for (var ai = 0; ai < activeReqs.length; ai++) {
+                            try { activeReqs[ai].abort(); } catch (eAb1) {}
+                        }
+                        for (var ri = 0; ri < activeResList.length; ri++) {
+                            try { activeResList[ri].destroy(); } catch (eAb2) {}
+                        }
+                        activeReqs = [];
+                        activeResList = [];
+                    }
+
+                    function finalizeTarget(allowFallback) {
+                        if (testDone) {
+                            return;
+                        }
+                        testDone = true;
+                        clearTimeout(hardTimer);
+                        abortAllStreams();
+                        var endTs = Date.now();
+                        var elMs = Math.max(25, endTs - (firstDataTs || testStartTs));
+                        if (firstDataTs && totalBytes > 0) {
+                            samples.push({ t: endTs, b: totalBytes });
+                        }
+                        if (totalBytes < 65536 && allowFallback && (targetIdx + 1) < TARGETS.length) {
+                            runAgainstTarget(targetIdx + 1);
+                            return;
+                        }
+                        diagOut.downloadBytes = totalBytes;
+                        diagOut.downloadElapsedMs = elMs;
+                        diagOut.streamsUsed = Math.min(PARALLEL_STREAMS, startedStreams);
+                        diagOut.serverName = target.name;
+                        if (totalBytes > 4096) {
+                            var spdStats = computeSustainedSpeedMbps(samples, 350, totalBytes, elMs);
+                            diagOut.downloadMbps = spdStats.sustainedMbps;
+                            diagOut.peakMbps = spdStats.peakMbps;
                         }
                         finishDiagTask();
                     }
-                }, 4500);
-                try {
-                    bwReq = https.request({
-                        hostname: 'speed.cloudflare.com',
-                        port: 443,
-                        path: '/__down?bytes=1048576',
-                        method: 'GET',
-                        headers: { 'User-Agent': MAG_UA, 'Accept': '*/*', 'Connection': 'close' }
-                    }, function(bwRes) {
-                        var firstDataTs = 0;
-                        bwRes.on('data', function(chunk) {
-                            if (!firstDataTs) { firstDataTs = Date.now(); }
-                            bwBytes += chunk.length;
-                            if (bwBytes >= 1048576) {
-                                try { bwRes.destroy(); } catch (eD) {}
+
+                    var hardTimer = setTimeout(function() {
+                        finalizeTarget(true);
+                    }, MAX_TEST_MS);
+
+                    function onStreamFailed() {
+                        failedStreams++;
+                        if (failedStreams >= PARALLEL_STREAMS) {
+                            finalizeTarget(true);
+                        }
+                    }
+
+                    function spawnWorker(slotIdx) {
+                        if (testDone) return;
+                        var streamClosed = false;
+                        var streamBytes = 0;
+                        var gotHealthyResponse = false;
+                        function markDone(shouldRespawn) {
+                            if (streamClosed) return;
+                            streamClosed = true;
+                            if (shouldRespawn && !testDone && totalBytes < MAX_TOTAL_BYTES) {
+                                // Keep all 4 slots saturated on warm keep-alive sockets until test timer or byte cap finishes
+                                spawnWorker(slotIdx);
+                            } else if (!gotHealthyResponse) {
+                                onStreamFailed();
                             }
-                        });
-                        bwRes.on('end', function() {
-                            if (bwDone) return;
-                            bwDone = true;
-                            clearTimeout(bwTimer);
-                            var elMs = Math.max(25, Date.now() - (firstDataTs || bwStart));
-                            diagOut.downloadBytes = bwBytes;
-                            diagOut.downloadElapsedMs = elMs;
-                            if (bwBytes > 4096) {
-                                diagOut.downloadMbps = Math.round(((bwBytes * 8) / (elMs / 1000) / 1000000) * 10) / 10;
-                            }
-                            finishDiagTask();
-                        });
-                        bwRes.on('error', function() {
-                            if (bwDone) return;
-                            bwDone = true;
-                            clearTimeout(bwTimer);
-                            finishDiagTask();
-                        });
-                    });
-                    bwReq.on('error', function() {
-                        if (bwDone) return;
-                        bwDone = true;
-                        clearTimeout(bwTimer);
-                        finishDiagTask();
-                    });
-                    bwReq.end();
-                } catch (eBw) {
-                    if (!bwDone) {
-                        bwDone = true;
-                        clearTimeout(bwTimer);
-                        finishDiagTask();
+                        }
+                        try {
+                            var reqOne = https.request({
+                                hostname: target.hostname,
+                                port: target.port,
+                                path: target.path,
+                                method: 'GET',
+                                agent: httpsAgent,
+                                rejectUnauthorized: false,
+                                headers: {
+                                    'User-Agent': VLC_UA,
+                                    'Accept': '*/*',
+                                    'Accept-Encoding': 'identity',
+                                    'Connection': 'keep-alive'
+                                }
+                            }, function(resOne) {
+                                if (testDone) {
+                                    try { resOne.destroy(); } catch (eLate) {}
+                                    return;
+                                }
+                                activeResList.push(resOne);
+                                if (resOne.statusCode >= 400) {
+                                    try { resOne.resume(); } catch (eResErr) {}
+                                    markDone(false);
+                                    return;
+                                }
+                                gotHealthyResponse = true;
+                                startedStreams++;
+                                resOne.on('data', function(chunk) {
+                                    if (testDone) {
+                                        try { resOne.destroy(); } catch (eStop) {}
+                                        return;
+                                    }
+                                    var nowTs = Date.now();
+                                    if (!firstDataTs) {
+                                        firstDataTs = nowTs;
+                                        lastSampleTs = nowTs;
+                                        samples.push({ t: nowTs, b: 0 });
+                                    }
+                                    var cLen = chunk ? chunk.length : 0;
+                                    streamBytes += cLen;
+                                    totalBytes += cLen;
+                                    if ((nowTs - lastSampleTs) >= 100) {
+                                        lastSampleTs = nowTs;
+                                        samples.push({ t: nowTs, b: totalBytes });
+                                    }
+                                    if (totalBytes >= MAX_TOTAL_BYTES) {
+                                        finalizeTarget(false);
+                                        return;
+                                    }
+                                    if (streamBytes >= target.perStreamCap) {
+                                        try { resOne.destroy(); } catch (eCap) {}
+                                        markDone(true);
+                                    }
+                                });
+                                resOne.on('end', function() { markDone(streamBytes > 0); });
+                                resOne.on('close', function() { markDone(false); });
+                                resOne.on('error', function() { markDone(false); });
+                            });
+                            activeReqs.push(reqOne);
+                            reqOne.on('socket', function(sock) {
+                                if (sock && typeof sock.setNoDelay === 'function') {
+                                    try { sock.setNoDelay(true); } catch (eSpNd) {}
+                                }
+                            });
+                            reqOne.on('error', function() { markDone(false); });
+                            reqOne.end();
+                        } catch (eSpawn) {
+                            markDone(false);
+                        }
+                    }
+
+                    for (var si = 0; si < PARALLEL_STREAMS; si++) {
+                        spawnWorker(si);
                     }
                 }
+
+                runAgainstTarget(0);
             })();
             // Task 2: Optional SSRF-safe IPTV portal TTFB ping
             if (diagPortalUrl && /^https?:\/\//i.test(diagPortalUrl)) {
@@ -6198,24 +6807,35 @@ function startProxyServer(port) {
                         res.end(JSON.stringify({ ok: false, error: 'Payload too large' }));
                         return;
                     }
+                    var scBody = null;
                     try {
-                        var scBody = JSON.parse(Buffer.concat(scParts).toString('utf8') || '{}');
-                        var scPayload = String(scBody.payload || '').trim();
-                        if (!scPayload) {
-                            res.writeHead(400, { 'Content-Type': 'application/json' });
-                            res.end(JSON.stringify({ ok: false, error: 'Missing sync payload' }));
-                            return;
-                        }
-                        pruneLanSyncCodeStore();
-                        var scCode = generateLanSyncCode();
-                        lanSyncCodeStore[scCode] = { payload: scPayload, ts: Date.now() };
-                        latestTvSyncCodePayload = scPayload;
-                        res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-                        res.end(JSON.stringify({ ok: true, code: scCode, ttlHours: 24 }));
+                        scBody = JSON.parse(Buffer.concat(scParts).toString('utf8') || '{}');
                     } catch (eSc) {
                         res.writeHead(400, { 'Content-Type': 'application/json' });
                         res.end(JSON.stringify({ ok: false, error: 'Invalid JSON' }));
+                        return;
                     }
+                    var scPayload = String((scBody && scBody.payload) || '').trim();
+                    if (!scPayload) {
+                        res.writeHead(400, { 'Content-Type': 'application/json' });
+                        res.end(JSON.stringify({ ok: false, error: 'Missing sync payload' }));
+                        return;
+                    }
+                    pruneLanSyncCodeStore();
+                    var scCode = generateLanSyncCode();
+                    lanSyncCodeStore[scCode] = { payload: scPayload, ts: Date.now() };
+                    latestTvSyncCodePayload = scPayload;
+                    var syncLanIp = (typeof getLocalLanIp === 'function') ? getLocalLanIp() : '127.0.0.1';
+                    var syncPort = activeListenPort || PROXY_PORT;
+                    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                    res.end(JSON.stringify({
+                        ok: true,
+                        code: scCode,
+                        lanIp: syncLanIp,
+                        port: syncPort,
+                        lanShareCode: (syncLanIp && syncLanIp !== '127.0.0.1') ? (syncLanIp + ':' + scCode) : scCode,
+                        ttlHours: 24
+                    }));
                 });
                 return;
             }
@@ -6234,6 +6854,335 @@ function startProxyServer(port) {
             }
         }
 
+        if (parsedUrl.pathname === '/sync-code/pull' && req.method === 'GET') {
+            if (!isLoopback) {
+                res.writeHead(403, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ ok: false, error: 'Restricted to TV loopback' }));
+                return;
+            }
+            var peerHost = String((parsedUrl.query && parsedUrl.query.host) || '').trim();
+            var peerPort = parseInt(String((parsedUrl.query && parsedUrl.query.port) || PROXY_PORT), 10) || PROXY_PORT;
+            var peerCode = String((parsedUrl.query && parsedUrl.query.code) || '').replace(/[^0-9]/g, '');
+            if (!peerHost || !isPrivateLanHost(peerHost) || peerPort < 1024 || peerPort > 65535 || !/^\d{6}$/.test(peerCode)) {
+                res.writeHead(400, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ ok: false, error: 'Invalid LAN peer host (must be private LAN IP) or 6-digit sync code' }));
+                return;
+            }
+            dns.lookup(peerHost, function(peerDnsErr, resolvedPeerIp) {
+                if (peerDnsErr || !resolvedPeerIp || !isPrivateLanHost(resolvedPeerIp)) {
+                    res.writeHead(403, { 'Content-Type': 'application/json' });
+                    res.end(JSON.stringify({ ok: false, error: 'LAN sync peer did not resolve to a private LAN address' }));
+                    return;
+                }
+                var peerResponded = false;
+                var sendPeerResp = function(statusCode, obj) {
+                    if (peerResponded || res.headersSent || res.writableEnded) return;
+                    peerResponded = true;
+                    res.writeHead(statusCode, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                    res.end(JSON.stringify(obj));
+                };
+                var peerReq = http.request({
+                    hostname: resolvedPeerIp,
+                    port: peerPort,
+                    path: '/sync-code?code=' + encodeURIComponent(peerCode),
+                    method: 'GET',
+                    headers: { 'Host': peerHost + ':' + peerPort, 'Accept': 'application/json' },
+                    timeout: 6000
+                }, function(peerRes) {
+                    var pChunks = [];
+                    var pBytes = 0;
+                    var pTooBig = false;
+                    peerRes.on('data', function(ch) {
+                        if (pTooBig) return;
+                        var b = Buffer.isBuffer(ch) ? ch : allocBufferUtf8(ch);
+                        pBytes += b.length;
+                        if (pBytes > 2097152) { pTooBig = true; pChunks = []; return; }
+                        pChunks.push(b);
+                    });
+                    peerRes.on('end', function() {
+                        if (pTooBig) {
+                            sendPeerResp(413, { ok: false, error: 'Remote sync payload too large' });
+                            return;
+                        }
+                        try {
+                            var parsedPeer = JSON.parse(Buffer.concat(pChunks).toString('utf8') || '{}');
+                            if (!parsedPeer || !parsedPeer.ok || !parsedPeer.payload) {
+                                sendPeerResp(peerRes.statusCode >= 400 ? peerRes.statusCode : 404, {
+                                    ok: false,
+                                    error: (parsedPeer && parsedPeer.error) || 'Sync code not found on peer TV'
+                                });
+                                return;
+                            }
+                            sendPeerResp(200, { ok: true, code: peerCode, host: peerHost, payload: parsedPeer.payload });
+                        } catch (ePeerJson) {
+                            sendPeerResp(502, { ok: false, error: 'Invalid response from peer TV' });
+                        }
+                    });
+                });
+                peerReq.on('error', function(pErr) {
+                    sendPeerResp(502, { ok: false, error: 'Peer TV unreachable: ' + (pErr && pErr.message ? pErr.message : 'connection failed') });
+                });
+                peerReq.on('timeout', function() {
+                    try { peerReq.abort(); } catch (ePAb) {}
+                    sendPeerResp(504, { ok: false, error: 'Peer TV sync request timed out' });
+                });
+                peerReq.end();
+            });
+            return;
+        }
+
+        if (parsedUrl.pathname === '/trakt-sync' && req.method === 'POST') {
+            if (!isLoopback) {
+                res.writeHead(403, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ ok: false, error: 'Restricted to TV loopback' }));
+                return;
+            }
+            var tkParts = [];
+            var tkBytes = 0;
+            var tkTooBig = false;
+            req.on('data', function(ch) {
+                if (tkTooBig) return;
+                var b = Buffer.isBuffer(ch) ? ch : allocBufferUtf8(ch);
+                tkBytes += b.length;
+                if (tkBytes > 1048576) { tkTooBig = true; tkParts = []; return; }
+                tkParts.push(b);
+            });
+            req.on('end', function() {
+                if (tkTooBig) {
+                    res.writeHead(413, { 'Content-Type': 'application/json' });
+                    res.end(JSON.stringify({ ok: false, error: 'Trakt payload too large' }));
+                    return;
+                }
+                var tkBody;
+                try {
+                    tkBody = JSON.parse(Buffer.concat(tkParts).toString('utf8') || '{}');
+                } catch (eTkJ) {
+                    res.writeHead(400, { 'Content-Type': 'application/json' });
+                    res.end(JSON.stringify({ ok: false, error: 'Invalid JSON body' }));
+                    return;
+                }
+                var traktClientId = String(tkBody.clientId || '').trim();
+                var traktToken = String(tkBody.token || '').trim();
+                var traktAction = String(tkBody.action || 'verify_and_sync').trim();
+                if (!traktClientId || !traktToken) {
+                    res.writeHead(400, { 'Content-Type': 'application/json' });
+                    res.end(JSON.stringify({ ok: false, error: 'Both Trakt Client ID and Access Token are required' }));
+                    return;
+                }
+                var tkHeaders = {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                    'trakt-api-version': '2',
+                    'trakt-api-key': traktClientId,
+                    'Authorization': 'Bearer ' + traktToken
+                };
+                if (traktAction === 'scrobble_history') {
+                    var pushBody = {};
+                    if (Array.isArray(tkBody.movies) && tkBody.movies.length > 0) pushBody.movies = tkBody.movies.slice(0, 100);
+                    if (Array.isArray(tkBody.shows) && tkBody.shows.length > 0) pushBody.shows = tkBody.shows.slice(0, 100);
+                    if (!pushBody.movies && !pushBody.shows) {
+                        res.writeHead(400, { 'Content-Type': 'application/json' });
+                        res.end(JSON.stringify({ ok: false, error: 'No movies or shows to scrobble' }));
+                        return;
+                    }
+                    fetchUrlBufferSafe('https://api.trakt.tv/sync/history', {
+                        method: 'POST',
+                        maxBytes: 262144,
+                        timeoutMs: 9000,
+                        userAgent: 'VortixTV/2.3',
+                        headers: tkHeaders,
+                        bodyText: JSON.stringify(pushBody)
+                    }, function(pErr, pRes) {
+                        if (pErr || !pRes || pRes.statusCode >= 400) {
+                            res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                            res.end(JSON.stringify({
+                                ok: false,
+                                statusCode: pRes ? pRes.statusCode : 0,
+                                error: pErr ? pErr.message : ('Trakt HTTP ' + (pRes ? pRes.statusCode : 0))
+                            }));
+                            return;
+                        }
+                        var parsedPush = {};
+                        try { parsedPush = JSON.parse(pRes.buffer.toString('utf8') || '{}'); } catch (ePp) {}
+                        res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                        res.end(JSON.stringify({ ok: true, added: parsedPush.added || {} }));
+                    });
+                    return;
+                }
+                fetchUrlBufferSafe('https://api.trakt.tv/users/settings', {
+                    method: 'GET',
+                    maxBytes: 262144,
+                    timeoutMs: 9000,
+                    userAgent: 'VortixTV/2.3',
+                    headers: tkHeaders
+                }, function(verErr, verRes) {
+                    if (verErr || !verRes || verRes.statusCode >= 400) {
+                        res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                        res.end(JSON.stringify({
+                            ok: false,
+                            statusCode: verRes ? verRes.statusCode : 0,
+                            error: verErr ? verErr.message : ('Trakt auth failed (HTTP ' + (verRes ? verRes.statusCode : 0) + ')')
+                        }));
+                        return;
+                    }
+                    var verUser = '';
+                    try {
+                        var verJson = JSON.parse(verRes.buffer.toString('utf8') || '{}');
+                        verUser = (verJson && verJson.user && verJson.user.username) ? String(verJson.user.username) : '';
+                    } catch (eVu) {}
+                    var localMovies = Array.isArray(tkBody.movies) ? tkBody.movies.slice(0, 150) : [];
+                    var localShows = Array.isArray(tkBody.shows) ? tkBody.shows.slice(0, 150) : [];
+                    var doPullAfterPush = function(pushedCount) {
+                        fetchUrlBufferSafe('https://api.trakt.tv/sync/watched/movies', {
+                            method: 'GET',
+                            maxBytes: 2097152,
+                            timeoutMs: 10000,
+                            userAgent: 'VortixTV/2.3',
+                            headers: tkHeaders
+                        }, function(wmErr, wmRes) {
+                            var remoteMovies = [];
+                            if (!wmErr && wmRes && wmRes.statusCode < 400) {
+                                try {
+                                    var rawM = JSON.parse(wmRes.buffer.toString('utf8') || '[]');
+                                    if (Array.isArray(rawM)) {
+                                        for (var mi = 0; mi < rawM.length && remoteMovies.length < 500; mi++) {
+                                            var rm = rawM[mi] && rawM[mi].movie;
+                                            if (rm) {
+                                                remoteMovies.push({
+                                                    title: rm.title || '',
+                                                    year: rm.year || '',
+                                                    tmdb: (rm.ids && rm.ids.tmdb) ? String(rm.ids.tmdb) : '',
+                                                    imdb: (rm.ids && rm.ids.imdb) ? String(rm.ids.imdb) : ''
+                                                });
+                                            }
+                                        }
+                                    }
+                                } catch (eRm) {}
+                            }
+                            fetchUrlBufferSafe('https://api.trakt.tv/sync/watched/shows', {
+                                method: 'GET',
+                                maxBytes: 2097152,
+                                timeoutMs: 10000,
+                                userAgent: 'VortixTV/2.3',
+                                headers: tkHeaders
+                            }, function(wsErr, wsRes) {
+                                var remoteShows = [];
+                                if (!wsErr && wsRes && wsRes.statusCode < 400) {
+                                    try {
+                                        var rawS = JSON.parse(wsRes.buffer.toString('utf8') || '[]');
+                                        if (Array.isArray(rawS)) {
+                                            for (var si = 0; si < rawS.length && remoteShows.length < 300; si++) {
+                                                var rs = rawS[si] && rawS[si].show;
+                                                if (rs) {
+                                                    var eps = [];
+                                                    var sList = Array.isArray(rawS[si].seasons) ? rawS[si].seasons : [];
+                                                    for (var sIdx = 0; sIdx < sList.length; sIdx++) {
+                                                        var eList = Array.isArray(sList[sIdx].episodes) ? sList[sIdx].episodes : [];
+                                                        for (var eIdx = 0; eIdx < eList.length; eIdx++) {
+                                                            eps.push({ s: sList[sIdx].number, e: eList[eIdx].number });
+                                                        }
+                                                    }
+                                                    remoteShows.push({
+                                                        title: rs.title || '',
+                                                        tmdb: (rs.ids && rs.ids.tmdb) ? String(rs.ids.tmdb) : '',
+                                                        imdb: (rs.ids && rs.ids.imdb) ? String(rs.ids.imdb) : '',
+                                                        episodes: eps
+                                                    });
+                                                }
+                                            }
+                                        }
+                                    } catch (eRs) {}
+                                }
+                                res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                                res.end(JSON.stringify({
+                                    ok: true,
+                                    username: verUser,
+                                    pushed: pushedCount,
+                                    pulledMovies: remoteMovies,
+                                    pulledShows: remoteShows
+                                }));
+                            });
+                        });
+                    };
+                    if (localMovies.length > 0 || localShows.length > 0) {
+                        var syncPayload = {};
+                        if (localMovies.length > 0) syncPayload.movies = localMovies;
+                        if (localShows.length > 0) syncPayload.shows = localShows;
+                        fetchUrlBufferSafe('https://api.trakt.tv/sync/history', {
+                            method: 'POST',
+                            maxBytes: 262144,
+                            timeoutMs: 9000,
+                            userAgent: 'VortixTV/2.3',
+                            headers: tkHeaders,
+                            bodyText: JSON.stringify(syncPayload)
+                        }, function(upErr, upRes) {
+                            var addedCnt = 0;
+                            if (!upErr && upRes && upRes.statusCode < 400) {
+                                try {
+                                    var uj = JSON.parse(upRes.buffer.toString('utf8') || '{}');
+                                    addedCnt = ((uj.added && uj.added.movies) || 0) + ((uj.added && uj.added.episodes) || 0);
+                                } catch (eUj) {}
+                            }
+                            doPullAfterPush(addedCnt);
+                        });
+                    } else {
+                        doPullAfterPush(0);
+                    }
+                });
+            });
+            return;
+        }
+
+        if (parsedUrl.pathname === '/opensubtitles-login' && req.method === 'POST') {
+            if (!isLoopback) {
+                res.writeHead(403, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ ok: false, error: 'Restricted to TV loopback' }));
+                return;
+            }
+            var oslParts = [];
+            var oslBytes = 0;
+            req.on('data', function(ch) {
+                var b = Buffer.isBuffer(ch) ? ch : allocBufferUtf8(ch);
+                oslBytes += b.length;
+                if (oslBytes <= 16384) oslParts.push(b);
+            });
+            req.on('end', function() {
+                var oslBody = {};
+                try { oslBody = JSON.parse(Buffer.concat(oslParts).toString('utf8') || '{}'); } catch (eOsl) {}
+                var apiKey = String(oslBody.apiKey || '').trim();
+                var username = String(oslBody.username || '').trim();
+                var password = String(oslBody.password || '').trim();
+                if (!apiKey || !username || !password) {
+                    res.writeHead(400, { 'Content-Type': 'application/json' });
+                    res.end(JSON.stringify({ ok: false, error: 'Missing OpenSubtitles API key, username, or password' }));
+                    return;
+                }
+                fetchUrlBufferSafe('https://api.opensubtitles.com/api/v1/login', {
+                    method: 'POST',
+                    maxBytes: 65536,
+                    timeoutMs: 8000,
+                    userAgent: 'VortixTV v2.2.8',
+                    headers: { 'Api-Key': apiKey, 'Content-Type': 'application/json', 'Accept': 'application/json' },
+                    bodyText: JSON.stringify({ username: username, password: password })
+                }, function(lErr, lRes) {
+                    if (lErr || !lRes || lRes.statusCode >= 400) {
+                        res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                        res.end(JSON.stringify({ ok: false, error: lErr ? lErr.message : ('Login failed HTTP ' + (lRes ? lRes.statusCode : 0)) }));
+                        return;
+                    }
+                    try {
+                        var lj = JSON.parse(lRes.buffer.toString('utf8') || '{}');
+                        res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                        res.end(JSON.stringify({ ok: Boolean(lj && lj.token), token: (lj && lj.token) || '', user: (lj && lj.user) || null }));
+                    } catch (eLj) {
+                        res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                        res.end(JSON.stringify({ ok: false, error: 'Invalid OpenSubtitles login response' }));
+                    }
+                });
+            });
+            return;
+        }
+
         if (parsedUrl.pathname === '/subtitles-search' && req.method === 'GET') {
             if (!isLoopback) {
                 res.writeHead(403, { 'Content-Type': 'application/json' });
@@ -6242,61 +7191,107 @@ function startProxyServer(port) {
             }
             var subQ = String((parsedUrl.query && parsedUrl.query.q) || '').trim();
             var subLang = String((parsedUrl.query && parsedUrl.query.lang) || 'en').trim().toLowerCase().replace(/[^a-z,-]/g, '');
+            var subTmdbId = String((parsedUrl.query && parsedUrl.query.tmdb_id) || '').replace(/[^0-9]/g, '');
+            var subImdbId = String((parsedUrl.query && parsedUrl.query.imdb_id) || '').trim().replace(/[^a-zA-Z0-9]/g, '');
+            var subSeason = String((parsedUrl.query && parsedUrl.query.season) || '').replace(/[^0-9]/g, '');
+            var subEpisode = String((parsedUrl.query && parsedUrl.query.episode) || '').replace(/[^0-9]/g, '');
             var osApiKey = String(req.headers['x-opensubtitles-key'] || (parsedUrl.query && parsedUrl.query.apikey) || '').trim();
-            if (!subQ) {
+            if (!subQ && !subTmdbId && !subImdbId) {
                 res.writeHead(400, { 'Content-Type': 'application/json' });
-                res.end(JSON.stringify({ ok: false, results: [], error: 'Missing query' }));
+                res.end(JSON.stringify({ ok: false, results: [], error: 'Missing query or media ID' }));
                 return;
             }
+            var runWyzieFallback = function() {
+                var wyzId = subTmdbId || subImdbId;
+                var wyzBase = 'https://sub.wyzie.ru/search?';
+                var wyzParams = [];
+                if (wyzId) {
+                    wyzParams.push('id=' + encodeURIComponent(wyzId));
+                } else {
+                    wyzParams.push('query=' + encodeURIComponent(subQ));
+                }
+                if (subSeason && subEpisode) {
+                    wyzParams.push('season=' + encodeURIComponent(subSeason));
+                    wyzParams.push('episode=' + encodeURIComponent(subEpisode));
+                }
+                if (subLang && subLang !== 'all') {
+                    wyzParams.push('language=' + encodeURIComponent(subLang.slice(0, 2)));
+                }
+                fetchUrlBufferSafe(wyzBase + wyzParams.join('&'), {
+                    maxBytes: 2097152,
+                    timeoutMs: 9000,
+                    userAgent: 'VortixTV/2.3',
+                    headers: { 'Accept': 'application/json' }
+                }, function(wErr, wRes) {
+                    if (wErr || !wRes || wRes.statusCode >= 400) {
+                        res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                        res.end(JSON.stringify({
+                            ok: false,
+                            results: [],
+                            error: wErr ? wErr.message : ('Wyzie subtitle search HTTP ' + (wRes ? wRes.statusCode : 0) + '. Add a free OpenSubtitles.com API key in Settings for title search.')
+                        }));
+                        return;
+                    }
+                    try {
+                        var parsedWyz = JSON.parse(wRes.buffer.toString('utf8') || '[]');
+                        var wyzArr = Array.isArray(parsedWyz) ? parsedWyz : (Array.isArray(parsedWyz.subtitles) ? parsedWyz.subtitles : []);
+                        var outWyz = [];
+                        for (var wi = 0; wi < wyzArr.length && outWyz.length < 30; wi++) {
+                            var wr = wyzArr[wi];
+                            if (!wr || !wr.url) continue;
+                            outWyz.push({
+                                id: String(wr.id || ('wyz_' + wi)),
+                                title: String(wr.display || wr.release || wr.fileName || subQ || 'Subtitle'),
+                                lang: String(wr.language || subLang || 'en').slice(0, 10),
+                                format: String(wr.format || 'srt').toLowerCase(),
+                                downloads: Number(wr.downloads || 0),
+                                url: String(wr.url),
+                                source: 'Wyzie Subs'
+                            });
+                        }
+                        res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                        res.end(JSON.stringify({ ok: true, results: outWyz }));
+                    } catch (eWyzP) {
+                        res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                        res.end(JSON.stringify({ ok: false, results: [], error: 'Failed to parse Wyzie subtitle results' }));
+                    }
+                });
+            };
             if (osApiKey) {
-                var v1Url = 'https://api.opensubtitles.com/api/v1/subtitles?query=' + encodeURIComponent(subQ) + (subLang && subLang !== 'all' ? '&languages=' + encodeURIComponent(subLang.slice(0, 2)) : '');
+                var osParams = [];
+                if (subTmdbId) osParams.push('tmdb_id=' + encodeURIComponent(subTmdbId));
+                else if (subImdbId) osParams.push('imdb_id=' + encodeURIComponent(subImdbId.replace(/^tt/i, '')));
+                if (subQ) osParams.push('query=' + encodeURIComponent(subQ));
+                if (subSeason) osParams.push('season_number=' + encodeURIComponent(subSeason));
+                if (subEpisode) osParams.push('episode_number=' + encodeURIComponent(subEpisode));
+                if (subLang && subLang !== 'all') osParams.push('languages=' + encodeURIComponent(subLang.slice(0, 2)));
+                var v1Url = 'https://api.opensubtitles.com/api/v1/subtitles?' + osParams.join('&');
                 fetchUrlBufferSafe(v1Url, {
                     maxBytes: 1048576,
                     timeoutMs: 7000,
-                    userAgent: 'VortixTV v2.2.7',
+                    userAgent: 'VortixTV v2.2.8',
                     headers: { 'Api-Key': osApiKey, 'Accept': 'application/json' }
                 }, function(osErr, osRes) {
                     if (osErr || !osRes || osRes.statusCode >= 400) {
-                        res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-                        res.end(JSON.stringify({ ok: false, results: [], error: osErr ? osErr.message : ('OpenSubtitles HTTP ' + (osRes ? osRes.statusCode : 0)) }));
+                        runWyzieFallback();
                         return;
                     }
                     try {
                         var parsedV1 = JSON.parse(osRes.buffer.toString('utf8'));
                         var normV1 = normalizeSubtitleSearchResults(parsedV1.data || [], 'OpenSubtitles v1');
+                        if (normV1.length === 0 && (subTmdbId || subImdbId)) {
+                            runWyzieFallback();
+                            return;
+                        }
                         res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
                         res.end(JSON.stringify({ ok: true, results: normV1 }));
                     } catch (eV1) {
-                        res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-                        res.end(JSON.stringify({ ok: false, results: [], error: 'Invalid OpenSubtitles JSON' }));
+                        runWyzieFallback();
                     }
                 });
                 return;
             }
-            var iso3Map = { en: 'eng', es: 'spa', fr: 'fre', de: 'ger', it: 'ita', pt: 'por', ar: 'ara', nl: 'dut', tr: 'tur', pl: 'pol', ru: 'rus', sv: 'swe', no: 'nor', da: 'dan', hi: 'hin', ko: 'kor', ja: 'jpn', zh: 'chi' };
-            var legLang = iso3Map[subLang.slice(0, 2)] || 'eng';
-            var legUrl = 'https://rest.opensubtitles.org/search/query-' + encodeURIComponent(subQ) + (subLang && subLang !== 'all' ? '/sublanguageid-' + encodeURIComponent(legLang) : '');
-            fetchUrlBufferSafe(legUrl, {
-                maxBytes: 4194304,
-                timeoutMs: 9000,
-                userAgent: 'TemporaryUserAgent',
-                headers: { 'Accept': 'application/json', 'X-User-Agent': 'TemporaryUserAgent' }
-            }, function(legErr, legRes) {
-                if (legErr || !legRes || legRes.statusCode >= 400) {
-                    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-                    res.end(JSON.stringify({ ok: false, results: [], error: legErr ? legErr.message : ('Subtitle search HTTP ' + (legRes ? legRes.statusCode : 0)) }));
-                    return;
-                }
-                try {
-                    var parsedLeg = JSON.parse(legRes.buffer.toString('utf8'));
-                    var normLeg = normalizeSubtitleSearchResults(Array.isArray(parsedLeg) ? parsedLeg : [], 'OpenSubtitles');
-                    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-                    res.end(JSON.stringify({ ok: true, results: normLeg }));
-                } catch (eLeg) {
-                    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-                    res.end(JSON.stringify({ ok: false, results: [], error: 'Failed to parse subtitle results' }));
-                }
-            });
+            runWyzieFallback();
             return;
         }
 
@@ -6308,14 +7303,13 @@ function startProxyServer(port) {
             }
             var dlTarget = String((parsedUrl.query && parsedUrl.query.url) || '').trim();
             var dlFileId = String((parsedUrl.query && parsedUrl.query.file_id) || '').replace(/[^0-9]/g, '');
+            var dlLangHint = String((parsedUrl.query && parsedUrl.query.lang) || '').trim();
             var osFetchKey = String(req.headers['x-opensubtitles-key'] || '').trim();
+            var osJwtToken = String(req.headers['x-opensubtitles-token'] || '').trim();
             var sendRawSubtitlePayload = function(rawBuf, titleHint) {
                 decompressArchiveOrEncodingBuffer(rawBuf, '', function(decBuf) {
                     var finalSubBuf = decBuf || rawBuf;
-                    var txt = String(finalSubBuf.toString('utf8') || '');
-                    if (txt.indexOf('\uFFFD') !== -1) {
-                        txt = String(finalSubBuf.toString('latin1') || txt);
-                    }
+                    var txt = decodeSubtitleBufferSmart(finalSubBuf, dlLangHint);
                     var subCheck = validateAndNormalizeSubtitleUpload((titleHint || 'online_subtitle') + '.srt', txt, titleHint || 'Online Subtitle');
                     if (!subCheck.ok) {
                         res.writeHead(400, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
@@ -6327,12 +7321,16 @@ function startProxyServer(port) {
                 });
             };
             if (dlFileId && osFetchKey && !dlTarget) {
+                var dlHeaders = { 'Api-Key': osFetchKey, 'Content-Type': 'application/json', 'Accept': 'application/json' };
+                if (osJwtToken) {
+                    dlHeaders.Authorization = 'Bearer ' + osJwtToken;
+                }
                 fetchUrlBufferSafe('https://api.opensubtitles.com/api/v1/download', {
                     method: 'POST',
                     maxBytes: 262144,
                     timeoutMs: 7000,
-                    userAgent: 'VortixTV v2.2.7',
-                    headers: { 'Api-Key': osFetchKey, 'Content-Type': 'application/json', 'Accept': 'application/json' },
+                    userAgent: 'VortixTV v2.2.8',
+                    headers: dlHeaders,
                     bodyText: JSON.stringify({ file_id: Number(dlFileId) })
                 }, function(dlLinkErr, dlLinkRes) {
                     if (dlLinkErr || !dlLinkRes || dlLinkRes.statusCode >= 400) {
@@ -6367,7 +7365,7 @@ function startProxyServer(port) {
                 res.end(JSON.stringify({ ok: false, error: 'Missing subtitle url' }));
                 return;
             }
-            fetchUrlBufferSafe(dlTarget, { maxBytes: 5242880, timeoutMs: 8000, userAgent: 'TemporaryUserAgent' }, function(sErr, sRes) {
+            fetchUrlBufferSafe(dlTarget, { maxBytes: 5242880, timeoutMs: 8000, userAgent: 'VortixTV/2.3' }, function(sErr, sRes) {
                 if (sErr || !sRes || sRes.statusCode >= 400) {
                     res.writeHead(502, { 'Content-Type': 'application/json' });
                     res.end(JSON.stringify({ ok: false, error: sErr ? sErr.message : ('HTTP ' + (sRes ? sRes.statusCode : 0)) }));
@@ -6466,9 +7464,26 @@ function startProxyServer(port) {
         if (parsedUrl.pathname === '/timeshift/start') {
             var tsRawUrl = String((parsedUrl.query && parsedUrl.query.url) || '').trim();
             var tsChName = String((parsedUrl.query && parsedUrl.query.name) || 'Live Channel').slice(0, 80);
+            var tsCustomUa = sanitizeHeaderValue((parsedUrl.query && parsedUrl.query.ua) || '');
+            var tsCustomRef = sanitizeHeaderValue((parsedUrl.query && parsedUrl.query.referer) || '');
+            var tsCustomCookie = sanitizeHeaderValue((parsedUrl.query && parsedUrl.query.cookie) || '');
             if (!tsRawUrl) {
                 res.writeHead(400, { 'Content-Type': 'application/json' });
                 res.end(JSON.stringify({ ok: false, error: 'Missing stream url for timeshift' }));
+                return;
+            }
+            // Reusing active time-shift session for identical stream URL (single upstream connection)
+            if (activeTimeshiftSession && activeTimeshiftSession.active && activeTimeshiftSession.url === tsRawUrl) {
+                res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                res.end(JSON.stringify({
+                    ok: true,
+                    active: true,
+                    reused: true,
+                    bufferedSec: getTimeshiftBufferedSec(activeTimeshiftSession.ring),
+                    maxBytes: MAX_TIMESHIFT_BYTES,
+                    maxSec: MAX_TIMESHIFT_SECONDS,
+                    channelName: activeTimeshiftSession.channelName || tsChName
+                }));
                 return;
             }
             validateSafeUpstreamUrl(tsRawUrl, function(tsSsrfErr, initialTarget) {
@@ -6487,14 +7502,105 @@ function startProxyServer(port) {
                     ring: ring,
                     listeners: [],
                     upReq: null,
-                    upRes: null
+                    upRes: null,
+                    hlsTimer: null,
+                    isHls: isLikelyHlsUrlStr(tsRawUrl)
                 };
                 activeTimeshiftSession = sess;
+                var pushTsChunkAndBroadcast = function(chunk) {
+                    if (!sess.active || !chunk || !chunk.length) return;
+                    pushTimeshiftChunk(sess.ring, chunk, Date.now());
+                    for (var li = sess.listeners.length - 1; li >= 0; li--) {
+                        var listenerRes = sess.listeners[li];
+                        try {
+                            if (listenerRes.writableEnded || listenerRes.destroyed) {
+                                sess.listeners.splice(li, 1);
+                            } else if (!listenerRes.writableNeedDrain) {
+                                listenerRes.write(chunk);
+                            }
+                        } catch (eWrTs) {
+                            sess.listeners.splice(li, 1);
+                        }
+                    }
+                };
+                var buildTsHeaders = function(hostHdr) {
+                    var h = { 'User-Agent': tsCustomUa || VLC_UA, 'Accept': '*/*', 'Host': hostHdr };
+                    if (tsCustomRef) h.Referer = tsCustomRef;
+                    if (tsCustomCookie) h.Cookie = tsCustomCookie;
+                    return h;
+                };
+                var startHlsTimeshiftPoller = function(hlsMediaUrl) {
+                    var seenSegs = {};
+                    var seenOrder = [];
+                    var activeMediaUrl = hlsMediaUrl;
+                    var pollOnce = function() {
+                        if (activeTimeshiftSession !== sess || !sess.active) return;
+                        fetchUrlBufferSafe(activeMediaUrl, {
+                            maxBytes: 1048576,
+                            timeoutMs: 8000,
+                            userAgent: tsCustomUa || VLC_UA,
+                            headers: tsCustomRef ? { 'Referer': tsCustomRef } : {}
+                        }, function(plErr, plRes) {
+                            if (activeTimeshiftSession !== sess || !sess.active) return;
+                            if (plErr || !plRes || plRes.statusCode >= 400) {
+                                sess.hlsTimer = setTimeout(pollOnce, 3000);
+                                return;
+                            }
+                            var parsedPl = parseHlsPlaylistText(plRes.buffer.toString('utf8'), activeMediaUrl);
+                            if (parsedPl.isMaster && parsedPl.variants.length > 0) {
+                                activeMediaUrl = parsedPl.variants[0].url;
+                                sess.hlsTimer = setTimeout(pollOnce, 200);
+                                return;
+                            }
+                            var queue = [];
+                            for (var qi = 0; qi < parsedPl.segments.length; qi++) {
+                                var segUrl = parsedPl.segments[qi].url;
+                                if (!seenSegs[segUrl]) {
+                                    seenSegs[segUrl] = true;
+                                    seenOrder.push(segUrl);
+                                    queue.push(segUrl);
+                                }
+                            }
+                            while (seenOrder.length > 120) {
+                                delete seenSegs[seenOrder.shift()];
+                            }
+                            var segIdx = 0;
+                            var fetchNextSeg = function() {
+                                if (activeTimeshiftSession !== sess || !sess.active) return;
+                                if (segIdx >= queue.length) {
+                                    var waitMs = Math.max(1500, Math.min(6000, Math.round((parsedPl.targetDurationSec || 4) * 500)));
+                                    sess.hlsTimer = setTimeout(pollOnce, waitMs);
+                                    return;
+                                }
+                                var sUrl = queue[segIdx++];
+                                fetchUrlBufferSafe(sUrl, {
+                                    maxBytes: 12 * 1024 * 1024,
+                                    timeoutMs: 10000,
+                                    userAgent: tsCustomUa || VLC_UA,
+                                    headers: tsCustomRef ? { 'Referer': tsCustomRef } : {}
+                                }, function(sErr, sRes) {
+                                    if (activeTimeshiftSession !== sess || !sess.active) return;
+                                    if (!sErr && sRes && sRes.statusCode < 400 && sRes.buffer && sRes.buffer.length) {
+                                        pushTsChunkAndBroadcast(sRes.buffer);
+                                    }
+                                    fetchNextSeg();
+                                });
+                            };
+                            fetchNextSeg();
+                        });
+                    };
+                    pollOnce();
+                };
                 var openTimeshiftHop = function(targetUrlStr, preValidated, hopsLeft) {
                     if (activeTimeshiftSession !== sess || !sess.active || hopsLeft <= 0) {
                         if (activeTimeshiftSession === sess) {
                             sess.active = false;
                         }
+                        return;
+                    }
+                    if (isLikelyHlsUrlStr(targetUrlStr)) {
+                        sess.isHls = true;
+                        startHlsTimeshiftPoller(targetUrlStr);
                         return;
                     }
                     var launchTs = function(safeTarget) {
@@ -6509,7 +7615,7 @@ function startProxyServer(port) {
                             port: safeTarget.port || (isTsHttps ? 443 : 80),
                             path: safeTarget.path,
                             method: 'GET',
-                            headers: { 'User-Agent': VLC_UA, 'Accept': '*/*', 'Host': safeTarget.host },
+                            headers: buildTsHeaders(safeTarget.host),
                             agent: isTsHttps ? httpsAgent : httpAgent,
                             timeout: 20000,
                             rejectUnauthorized: false
@@ -6532,22 +7638,16 @@ function startProxyServer(port) {
                                 }
                                 return;
                             }
+                            var tsCt = String((tsRes.headers && tsRes.headers['content-type']) || '').toLowerCase();
+                            if (tsCt.indexOf('mpegurl') !== -1 || tsCt.indexOf('x-mpegurl') !== -1) {
+                                try { tsRes.destroy(); } catch (eHlsD) {}
+                                sess.isHls = true;
+                                startHlsTimeshiftPoller(targetUrlStr);
+                                return;
+                            }
                             sess.upRes = tsRes;
                             tsRes.on('data', function(chunk) {
-                                if (!sess.active || !chunk || !chunk.length) return;
-                                pushTimeshiftChunk(sess.ring, chunk, Date.now());
-                                for (var li = sess.listeners.length - 1; li >= 0; li--) {
-                                    var listenerRes = sess.listeners[li];
-                                    try {
-                                        if (listenerRes.writableEnded || listenerRes.destroyed) {
-                                            sess.listeners.splice(li, 1);
-                                        } else if (!listenerRes.writableNeedDrain) {
-                                            listenerRes.write(chunk);
-                                        }
-                                    } catch (eWrTs) {
-                                        sess.listeners.splice(li, 1);
-                                    }
-                                }
+                                pushTsChunkAndBroadcast(chunk);
                             });
                             tsRes.on('end', function() {
                                 if (activeTimeshiftSession === sess) {
@@ -6596,6 +7696,7 @@ function startProxyServer(port) {
                 res.end(JSON.stringify({
                     ok: true,
                     active: true,
+                    isHls: sess.isHls,
                     maxBytes: MAX_TIMESHIFT_BYTES,
                     maxSec: MAX_TIMESHIFT_SECONDS,
                     channelName: tsChName
@@ -6763,13 +7864,19 @@ function startProxyServer(port) {
                         return;
                     }
                     var hModT = parsedTest.protocol === 'https:' ? https : http;
+                    var testHdrs = { 'Host': parsedTest.host };
+                    if (nasTargetConfig && nasTargetConfig.username) {
+                        var tCreds = Buffer.from(nasTargetConfig.username + ':' + (nasTargetConfig.password || ''), 'utf8').toString('base64');
+                        testHdrs['Authorization'] = 'Basic ' + tCreds;
+                    }
                     var tReq = hModT.request({
                         hostname: resolvedTestIp,
                         servername: parsedTest.hostname,
                         port: parsedTest.port || (parsedTest.protocol === 'https:' ? 443 : 80),
                         path: parsedTest.path || '/',
                         method: 'OPTIONS',
-                        headers: { 'Host': parsedTest.host },
+                        headers: testHdrs,
+                        rejectUnauthorized: false,
                         timeout: 5000
                     }, function(tRes) {
                         tRes.resume();
@@ -7030,12 +8137,15 @@ function startProxyServer(port) {
                 var recUrl = String(parsedUrl.query.url || '').trim();
                 var recUaOverride = sanitizeHeaderValue((req.headers && req.headers['x-proxy-ua']) || parsedUrl.query.ua || '');
                 var recRefOverride = sanitizeHeaderValue((req.headers && req.headers['x-proxy-referer']) || parsedUrl.query.referer || parsedUrl.query.ref || '');
+                var reqMaxMb = parseInt(String((parsedUrl.query && parsedUrl.query.maxMb) || '1024'), 10) || 1024;
+                var reqMaxMin = parseInt(String((parsedUrl.query && parsedUrl.query.maxMin) || '120'), 10) || 120;
                 startDvrRecordingSession({
                     url: recUrl,
                     name: String(parsedUrl.query.name || 'channel'),
                     ua: recUaOverride,
                     referer: recRefOverride,
-                    maxDurationMs: 1800000
+                    maxBytes: Math.max(64, Math.min(4096, reqMaxMb)) * 1024 * 1024,
+                    maxDurationMs: Math.max(5, Math.min(360, reqMaxMin)) * 60000
                 }, function(startErr, startedSess) {
                     if (startErr || !startedSess) {
                         res.writeHead(403, { 'Content-Type': 'application/json' });
@@ -7070,6 +8180,7 @@ function startProxyServer(port) {
             var customVodUa = String((parsedUrl.query && parsedUrl.query.ua) || req.headers['x-vod-ua'] || VLC_UA).trim();
             var customVodRef = String((parsedUrl.query && parsedUrl.query.referer) || req.headers['x-vod-referer'] || lastPortalReferer || '').trim();
             var customVodCookie = String((parsedUrl.query && parsedUrl.query.cookie) || req.headers['x-vod-cookie'] || '').trim();
+            var abortedMetaBeforeResolve = abortActiveTrackMetaRequests();
             var resolveDone = false;
             var sendResolveResult = function(payload) {
                 if (resolveDone) {
@@ -7083,7 +8194,7 @@ function startProxyServer(port) {
                     res.end(JSON.stringify(payload));
                 } catch (eResEnd) {}
             };
-            (function followVodRedirect(candidateUrl, hopsLeft) {
+            var followVodRedirect = function(candidateUrl, hopsLeft, retriedBusy) {
                 if (resolveDone) {
                     return;
                 }
@@ -7102,7 +8213,7 @@ function startProxyServer(port) {
                         'User-Agent': customVodUa || VLC_UA,
                         'Accept': '*/*',
                         'Range': 'bytes=0-0',
-                        'Connection': 'keep-alive',
+                        'Connection': 'close',
                         'Host': safeTarget.host
                     };
                     if (customVodRef) {
@@ -7118,7 +8229,7 @@ function startProxyServer(port) {
                         method: 'GET',
                         headers: vHeaders,
                         servername: safeTarget.hostname,
-                        agent: isHttpsVod ? httpsAgent : httpAgent,
+                        agent: false,
                         timeout: 3200,
                         rejectUnauthorized: false
                     }, function(vRes) {
@@ -7131,7 +8242,7 @@ function startProxyServer(port) {
                             try {
                                 vRes.destroy();
                             } catch (eD1) {}
-                            followVodRedirect(nextLoc, hopsLeft - 1);
+                            followVodRedirect(nextLoc, hopsLeft - 1, retriedBusy);
                             return;
                         }
                         var cType = String((vRes.headers && vRes.headers['content-type']) || '');
@@ -7139,6 +8250,12 @@ function startProxyServer(port) {
                         try {
                             vRes.destroy();
                         } catch (eD2) {}
+                        if ((sc === 401 || sc === 429 || sc === 503) && !retriedBusy && !resolveDone) {
+                            setTimeout(function() {
+                                followVodRedirect(candidateUrl, hopsLeft, true);
+                            }, 180);
+                            return;
+                        }
                         sendResolveResult({
                             ok: sc < 400,
                             finalUrl: candidateUrl,
@@ -7162,7 +8279,14 @@ function startProxyServer(port) {
                     });
                     vReq.end();
                 });
-            })(rawVodUrl, 5);
+            };
+            if (abortedMetaBeforeResolve > 0) {
+                setTimeout(function() {
+                    followVodRedirect(rawVodUrl, 5, false);
+                }, 90);
+            } else {
+                followVodRedirect(rawVodUrl, 5, false);
+            }
             return;
         }
 
@@ -7178,11 +8302,46 @@ function startProxyServer(port) {
                 return;
             }
             var metaDone = false;
+            var activeMetaReq = null;
+            var activeMetaRes = null;
+            var unbindMetaClientAbort = function() {};
+            var forceAbortThisMeta = function() {
+                if (metaDone) {
+                    return;
+                }
+                metaDone = true;
+                unregisterTrackMetaAbort(forceAbortThisMeta);
+                unbindMetaClientAbort();
+                if (activeMetaReq) {
+                    try { activeMetaReq.abort(); } catch (eTmReqAb) {}
+                    activeMetaReq = null;
+                }
+                if (activeMetaRes) {
+                    try { activeMetaRes.destroy(); } catch (eTmResAb) {}
+                    activeMetaRes = null;
+                }
+                if (!res.headersSent) {
+                    try {
+                        res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                    } catch (eTmWh) {}
+                }
+                if (!res.writableEnded && !res.finished) {
+                    try {
+                        res.end(JSON.stringify({ ok: false, aborted: true, format: 'unknown', audio: [], subtitles: [] }));
+                    } catch (eTmEnd) {}
+                }
+            };
+            registerTrackMetaAbort(forceAbortThisMeta);
+            unbindMetaClientAbort = bindPrematureClientAbort(req, res, forceAbortThisMeta);
             var sendMetaResult = function(payload, cacheable) {
                 if (metaDone) {
                     return;
                 }
                 metaDone = true;
+                unregisterTrackMetaAbort(forceAbortThisMeta);
+                unbindMetaClientAbort();
+                activeMetaReq = null;
+                activeMetaRes = null;
                 if (cacheable) {
                     trackMetaCache[rawMetaUrl] = { ts: Date.now(), data: payload };
                     var tmKeys = Object.keys(trackMetaCache);
@@ -7217,6 +8376,9 @@ function startProxyServer(port) {
                     return;
                 }
                 validateSafeUpstreamUrl(targetUrl, function(ssrfErr, safeTarget) {
+                    if (metaDone) {
+                        return;
+                    }
                     if (ssrfErr || !safeTarget) {
                         cb(ssrfErr || new Error('Blocked URL'), null, '', targetUrl, 0);
                         return;
@@ -7227,7 +8389,7 @@ function startProxyServer(port) {
                         'User-Agent': metaUa || VLC_UA,
                         'Accept': '*/*',
                         'Range': 'bytes=' + rangeStart + '-' + (rangeStart + maxBytes - 1),
-                        'Connection': 'keep-alive',
+                        'Connection': 'close',
                         'Host': safeTarget.host
                     };
                     if (metaRef) {
@@ -7242,6 +8404,8 @@ function startProxyServer(port) {
                             return;
                         }
                         settled = true;
+                        activeMetaReq = null;
+                        activeMetaRes = null;
                         cb(err, buf, cType, finalU, totalSize || 0);
                     };
                     var mReq = mClient.request({
@@ -7251,10 +8415,15 @@ function startProxyServer(port) {
                         method: 'GET',
                         headers: mHeaders,
                         servername: safeTarget.hostname,
-                        agent: isHttpsM ? httpsAgent : httpAgent,
+                        agent: false,
                         timeout: 4000,
                         rejectUnauthorized: false
                     }, function(mRes) {
+                        activeMetaRes = mRes;
+                        if (metaDone) {
+                            try { mRes.destroy(); } catch (eLateM) {}
+                            return;
+                        }
                         var sc = Number(mRes.statusCode) || 200;
                         if ([301, 302, 303, 307, 308].indexOf(sc) !== -1 && mRes.headers && mRes.headers.location) {
                             var nextMUrl = url.resolve(targetUrl, mRes.headers.location);
@@ -7272,7 +8441,7 @@ function startProxyServer(port) {
                         var chunks = [];
                         var totalLen = 0;
                         mRes.on('data', function(chunk) {
-                            if (settled) {
+                            if (settled || metaDone) {
                                 return;
                             }
                             chunks.push(chunk);
@@ -7289,6 +8458,7 @@ function startProxyServer(port) {
                             finishRange(null, totalLen > 0 ? Buffer.concat(chunks, totalLen) : Buffer.alloc(0), cType, targetUrl, totalSize);
                         });
                     });
+                    activeMetaReq = mReq;
                     mReq.on('socket', function(sock) {
                         guardUpstreamSocketLookup(sock, mReq);
                     });
@@ -7303,6 +8473,9 @@ function startProxyServer(port) {
                 });
             };
             fetchMetaRange(rawMetaUrl, 0, TRACK_META_MAX_BYTES, 5, function(err, headBuf, cType, finalMetaUrl, totalSize) {
+                if (metaDone) {
+                    return;
+                }
                 if (err || !headBuf || headBuf.length === 0) {
                     sendMetaResult({ ok: false, format: 'unknown', audio: [], subtitles: [] }, false);
                     return;
@@ -7311,6 +8484,9 @@ function startProxyServer(port) {
                 if (parsed.format === 'mkv' && parsed.subtitles.length === 0 && parsed.audio.length === 0 && parsed.tracksOffset && parsed.tracksOffset >= TRACK_META_MAX_BYTES) {
                     // MKV Tracks element muxed near end of file — perform one bounded Range fetch at SeekHead offset
                     fetchMetaRange(finalMetaUrl, parsed.tracksOffset, 131072, 2, function(err2, tailBuf) {
+                        if (metaDone) {
+                            return;
+                        }
                         if (!err2 && tailBuf && tailBuf.length > 8) {
                             var tailParsed = parseMkvTrackMeta(tailBuf);
                             sendMetaResult({
@@ -7330,6 +8506,9 @@ function startProxyServer(port) {
                     var tailLen = hasKnownMoovOffset ? Math.min(3145728, Math.max(65536, totalSize - parsed.moovOffset)) : 524288;
                     var tailStart = hasKnownMoovOffset ? parsed.moovOffset : Math.max(0, totalSize - tailLen);
                     fetchMetaRange(finalMetaUrl, tailStart, tailLen, 2, function(err3, mp4TailBuf) {
+                        if (metaDone) {
+                            return;
+                        }
                         if (!err3 && mp4TailBuf && mp4TailBuf.length > 16) {
                             var moovSlice = findMp4MoovSlice(mp4TailBuf);
                             if (moovSlice) {
@@ -7361,6 +8540,7 @@ function startProxyServer(port) {
             var embedVid = String((parsedUrl.query && parsedUrl.query.v) || '').trim();
             var embedAltsRaw = String((parsedUrl.query && parsedUrl.query.alts) || '').trim();
             var embedTitle = String((parsedUrl.query && parsedUrl.query.title) || 'Official Trailer').slice(0, 120);
+            var embedQuery = String((parsedUrl.query && parsedUrl.query.q) || '').trim().slice(0, 140);
             if (!/^[a-zA-Z0-9_-]{11}$/.test(embedVid)) {
                 res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
                 res.end('<!DOCTYPE html><html><body style="background:#04070f;color:#e2e8f0;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;"><div>Invalid trailer video ID. Press GREEN to search in Samsung YouTube TV App.</div></body></html>');
@@ -7377,38 +8557,202 @@ function startProxyServer(port) {
             var allIds = [embedVid].concat(altList).slice(0, 5);
             var originHost = 'http://' + (req.headers.host || ('127.0.0.1:' + activeListenPort));
             var safeOriginHostJs = JSON.stringify(originHost).replace(/</g, '\\u003c').replace(/>/g, '\\u003e');
+            var safeEmbedQueryJs = JSON.stringify(embedQuery).replace(/</g, '\\u003c').replace(/>/g, '\\u003e');
             var safeTitleHtml = embedTitle.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
             var embedHtml = '<!DOCTYPE html><html><head><meta charset="utf-8"><title>' + safeTitleHtml + '</title>' +
-                '<style>html,body,#player-wrap,#yt-frame{margin:0;padding:0;width:100%;height:100%;background:transparent !important;background-color:transparent !important;overflow:visible;font-family:sans-serif;color:#e2e8f0;}' +
-                '#fallback-msg{display:none;position:absolute;inset:0;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:32px;background:#070b14;}' +
+                '<style>html,body,#player-wrap,#yt-frame{margin:0;padding:0;width:100%;height:100%;background:transparent !important;background-color:transparent !important;overflow:hidden;font-family:sans-serif;color:#e2e8f0;}' +
+                '#player-wrap{position:relative;}' +
+                '#fallback-msg{display:none;position:absolute;top:0;right:0;bottom:0;left:0;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:32px;background:#070b14;box-sizing:border-box;}' +
                 '#fallback-msg.visible{display:flex;}' +
                 '.title{font-size:22px;font-weight:700;margin-bottom:10px;color:#f8fafc;}' +
-                '.sub{font-size:16px;color:#94a3b8;max-width:620px;line-height:1.5;}</style></head><body>' +
-                '<div id="player-wrap"><iframe id="yt-frame" allowtransparency="true" src="https://www.youtube.com/embed/' + encodeURIComponent(allIds[0]) +
-                '?autoplay=1&rel=0&modestbranding=1&playsinline=1&enablejsapi=1&origin=' + encodeURIComponent(originHost) +
-                '" title="' + safeTitleHtml + '" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen style="border:0;width:100%;height:100%;display:block;background:transparent !important;"></iframe></div>' +
+                '.sub{font-size:16px;color:#94a3b8;max-width:620px;line-height:1.5;margin-bottom:18px;}' +
+                '.fb-actions{display:flex;justify-content:center;flex-wrap:wrap;}' +
+                '.fb-btn{cursor:pointer;border:1px solid #334155;background:#1e293b;color:#f8fafc;padding:10px 18px;border-radius:8px;font-size:15px;font-weight:700;margin:0 6px 8px 6px;}' +
+                '.fb-btn.primary{background:#15803d;border-color:#22c55e;}</style></head><body>' +
+                '<div id="player-wrap"><iframe id="yt-frame" tabindex="-1" allowtransparency="true" src="https://www.youtube.com/embed/' + encodeURIComponent(allIds[0]) +
+                '?autoplay=1&rel=0&modestbranding=1&playsinline=1&fs=0&enablejsapi=1&origin=' + encodeURIComponent(originHost) +
+                '" title="' + safeTitleHtml + '" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" referrerpolicy="strict-origin-when-cross-origin" style="border:0;width:100%;height:100%;display:block;background:transparent !important;overflow:hidden;"></iframe></div>' +
                 '<div id="fallback-msg"><div class="title">Embedded playback unavailable for this trailer</div>' +
-                '<div class="sub" id="fallback-detail">The video owner disabled embedded playback. Press <b>GREEN</b> to launch the Native Samsung YouTube TV App, or <b>BACK</b> to close.</div></div>' +
+                '<div class="sub" id="fallback-detail">The video owner disabled embedded playback. Press <b>GREEN</b> to launch the Native Samsung YouTube TV App, or <b>BACK</b> to close.</div>' +
+                '<div class="fb-actions"><button type="button" id="fb-btn-green" class="fb-btn primary">Open in YouTube TV App [GREEN]</button>' +
+                '<button type="button" id="fb-btn-back" class="fb-btn">Close [BACK]</button></div></div>' +
                 '<script>' +
-                'var ids=' + JSON.stringify(allIds) + ';var idx=0;var ytPlayer=null;' +
-                'function tryNextCandidate(errCode){' +
-                '  idx++;' +
-                '  if(idx<ids.length){' +
-                '    if(ytPlayer&&typeof ytPlayer.loadVideoById==="function"){ytPlayer.loadVideoById(ids[idx]);}' +
-                '    else{var f=document.getElementById("yt-frame");if(f){f.src="https://www.youtube.com/embed/"+encodeURIComponent(ids[idx])+"?autoplay=1&rel=0&modestbranding=1&playsinline=1&enablejsapi=1&origin="+encodeURIComponent(' + safeOriginHostJs + ');}}' +
-                '    return;' +
-                '  }' +
+                'var ids=' + JSON.stringify(allIds) + ';var idx=0;var ytPlayer=null;var searchQ=' + safeEmbedQueryJs + ';var backupTried=false;' +
+                'function notifyParentAction(act){try{if(window.parent&&window.parent!==window){window.parent.postMessage({type:"vortix-trailer-key",action:act},"*");}}catch(e){}}' +
+                'function exitEmbedFs(){try{var fs=document.fullscreenElement||document.webkitFullscreenElement;if(fs){if(document.exitFullscreen)document.exitFullscreen();else if(document.webkitExitFullscreen)document.webkitExitFullscreen();}}catch(e){}}' +
+                'document.addEventListener("fullscreenchange",exitEmbedFs,false);document.addEventListener("webkitfullscreenchange",exitEmbedFs,false);' +
+                'function handleEmbedKey(ev){' +
+                '  if(!ev)return;' +
+                '  var c=ev.keyCode||ev.which||0;var k=String(ev.key||"");' +
+                '  if(c===404||k==="ColorF1Green"||k==="g"||k==="G"){ev.preventDefault();notifyParentAction("green");}' +
+                '  else if(c===10009||c===27||k==="Escape"||c===8||k==="Backspace"){ev.preventDefault();notifyParentAction("back");}' +
+                '  else if(k==="f"||k==="F"){ev.preventDefault();ev.stopPropagation();exitEmbedFs();}' +
+                '}' +
+                'document.addEventListener("keydown",handleEmbedKey,true);' +
+                'window.addEventListener("keydown",handleEmbedKey,true);' +
+                'var gBtn=document.getElementById("fb-btn-green");if(gBtn){gBtn.onclick=function(){notifyParentAction("green");};}' +
+                'var bBtn=document.getElementById("fb-btn-back");if(bBtn){bBtn.onclick=function(){notifyParentAction("back");};}' +
+                'function showEmbedFallback(errCode){' +
                 '  var m=document.getElementById("fallback-msg");var d=document.getElementById("fallback-detail");' +
                 '  if(d&&errCode){d.innerHTML="YouTube error "+String(errCode)+" (embedding blocked by studio). Press <b>GREEN</b> to watch in the Native Samsung YouTube TV App, or <b>BACK</b> to return.";}' +
                 '  if(m){m.className="visible";}' +
                 '}' +
+                'function loadCandidateAt(nextIdx){' +
+                '  if(ytPlayer&&typeof ytPlayer.loadVideoById==="function"){ytPlayer.loadVideoById(ids[nextIdx]);}' +
+                '  else{var f=document.getElementById("yt-frame");if(f){f.src="https://www.youtube.com/embed/"+encodeURIComponent(ids[nextIdx])+"?autoplay=1&rel=0&modestbranding=1&playsinline=1&fs=0&enablejsapi=1&origin="+encodeURIComponent(' + safeOriginHostJs + ');}}' +
+                '}' +
+                'function tryNextCandidate(errCode){' +
+                '  idx++;' +
+                '  if(idx<ids.length){loadCandidateAt(idx);return;}' +
+                '  if(!backupTried&&searchQ){' +
+                '    backupTried=true;' +
+                '    try{' +
+                '      var xhr=new XMLHttpRequest();' +
+                '      xhr.open("GET","/trailer-search?q="+encodeURIComponent(searchQ),true);' +
+                '      xhr.timeout=5000;' +
+                '      xhr.onreadystatechange=function(){' +
+                '        if(xhr.readyState!==4)return;' +
+                '        var added=false;' +
+                '        if(xhr.status===200){' +
+                '          try{' +
+                '            var data=JSON.parse(xhr.responseText||"{}");' +
+                '            var cands=(data&&Array.isArray(data.candidates))?data.candidates:(data&&data.videoId?[data.videoId]:[]);' +
+                '            for(var ci=0;ci<cands.length&&ids.length<6;ci++){' +
+                '              var cid=String(cands[ci]||"").trim();' +
+                '              if(/^[a-zA-Z0-9_-]{11}$/.test(cid)&&ids.indexOf(cid)===-1){ids.push(cid);added=true;}' +
+                '            }' +
+                '          }catch(eP){}' +
+                '        }' +
+                '        if(added&&idx<ids.length){loadCandidateAt(idx);}' +
+                '        else{showEmbedFallback(errCode);}' +
+                '      };' +
+                '      xhr.ontimeout=function(){showEmbedFallback(errCode);};' +
+                '      xhr.onerror=function(){showEmbedFallback(errCode);};' +
+                '      xhr.send();' +
+                '      return;' +
+                '    }catch(eX){}' +
+                '  }' +
+                '  showEmbedFallback(errCode);' +
+                '}' +
                 'window.onYouTubeIframeAPIReady=function(){' +
-                '  try{ytPlayer=new YT.Player("yt-frame",{events:{onError:function(ev){tryNextCandidate(ev&&ev.data);}}});}catch(e){}' +
+                '  try{ytPlayer=new YT.Player("yt-frame",{playerVars:{fs:0,playsinline:1,modestbranding:1,rel:0},events:{onError:function(ev){tryNextCandidate(ev&&ev.data);}}});}catch(e){}' +
                 '};' +
                 'var s=document.createElement("script");s.src="https://www.youtube.com/iframe_api";s.async=true;document.head.appendChild(s);' +
                 '</script></body></html>';
             res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
             res.end(embedHtml);
+            return;
+        }
+
+        if (parsedUrl.pathname === '/launch-youtube-dial') {
+            var dialVid = String((parsedUrl.query && parsedUrl.query.v) || '').trim();
+            if (!/^[a-zA-Z0-9_-]{11}$/.test(dialVid)) {
+                res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                res.end(JSON.stringify({ ok: false, error: 'Invalid YouTube video ID' }));
+                return;
+            }
+            var dialHosts = ['127.0.0.1'];
+            try {
+                var lanHost = String(getLocalLanIp() || '').trim();
+                if (lanHost && lanHost !== '127.0.0.1' && /^\d{1,3}(?:\.\d{1,3}){3}$/.test(lanHost)) {
+                    dialHosts.push(lanHost);
+                }
+            } catch (eLan) {}
+            var dialEndpoints = [
+                { port: 8080, path: '/ws/apps/YouTube' },
+                { port: 8080, path: '/ws/app/YouTube' },
+                { port: 8001, path: '/ws/apps/YouTube' }
+            ];
+            var dialTargets = [];
+            for (var dhi = 0; dhi < dialHosts.length; dhi++) {
+                for (var dpi = 0; dpi < dialEndpoints.length; dpi++) {
+                    dialTargets.push({ host: dialHosts[dhi], port: dialEndpoints[dpi].port, path: dialEndpoints[dpi].path });
+                }
+            }
+            var dialBody = 'v=' + encodeURIComponent(dialVid);
+            var dialBodyLen = Buffer.byteLength(dialBody, 'utf8');
+            var dialResponded = false;
+            var dialPending = dialTargets.length;
+            var activeDialReqs = [];
+            var finishDial = function(ok, meta) {
+                if (dialResponded) {
+                    return;
+                }
+                dialResponded = true;
+                for (var ri = 0; ri < activeDialReqs.length; ri++) {
+                    try { activeDialReqs[ri].abort(); } catch (eAb) {}
+                }
+                if (!res.headersSent) {
+                    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                }
+                try {
+                    res.end(JSON.stringify(ok ? {
+                        ok: true,
+                        method: 'dial',
+                        videoId: dialVid,
+                        host: meta && meta.host,
+                        path: meta && meta.path,
+                        statusCode: meta && meta.statusCode
+                    } : {
+                        ok: false,
+                        videoId: dialVid,
+                        error: (meta && meta.error) || 'Samsung local DIAL server unavailable'
+                    }));
+                } catch (eDialEnd) {}
+            };
+            var dialOverallTimer = setTimeout(function() {
+                finishDial(false, { error: 'DIAL probe timed out' });
+            }, 650);
+            for (var dti = 0; dti < dialTargets.length; dti++) {
+                (function(target) {
+                    var reqSettled = false;
+                    var onProbeFail = function() {
+                        if (reqSettled) return;
+                        reqSettled = true;
+                        dialPending--;
+                        if (dialPending <= 0) {
+                            clearTimeout(dialOverallTimer);
+                            finishDial(false, { error: 'DIAL rejected or unreachable' });
+                        }
+                    };
+                    try {
+                        var dReq = http.request({
+                            hostname: target.host,
+                            port: target.port,
+                            path: target.path,
+                            method: 'POST',
+                            headers: {
+                                'Content-Type': 'text/plain; charset=utf-8',
+                                'Content-Length': dialBodyLen,
+                                'Origin': 'https://www.youtube.com'
+                            },
+                            timeout: 550
+                        }, function(dRes) {
+                            dRes.resume();
+                            var sc = dRes.statusCode || 0;
+                            if (sc >= 200 && sc < 300) {
+                                reqSettled = true;
+                                clearTimeout(dialOverallTimer);
+                                finishDial(true, { host: target.host, path: target.path, statusCode: sc });
+                            } else {
+                                onProbeFail();
+                            }
+                        });
+                        activeDialReqs.push(dReq);
+                        dReq.on('timeout', function() {
+                            try { dReq.abort(); } catch (eTo) {}
+                            onProbeFail();
+                        });
+                        dReq.on('error', function() {
+                            onProbeFail();
+                        });
+                        dReq.write(dialBody);
+                        dReq.end();
+                    } catch (eDialReq) {
+                        onProbeFail();
+                    }
+                })(dialTargets[dti]);
+            }
             return;
         }
 
@@ -7852,8 +9196,8 @@ function startProxyServer(port) {
                         return;
                     }
                     if (hopUrl === originUrl) {
-                        var cached = xmltvCompactCache[originUrl];
-                        if (cached && (Date.now() - cached.ts) < 600000) {
+                        var cached = getXmltvCompactCacheEntry(originUrl, 600000);
+                        if (cached) {
                             try {
                                 var parsedCached = JSON.parse(cached.jsonStr);
                                 finishOne(idx, parsedCached, { url: originUrl, ok: true, cached: true, channels: Object.keys(parsedCached.programsByChannel || {}).length });
@@ -7960,18 +9304,7 @@ function startProxyServer(port) {
                                     var compact = parser.finalize();
                                     var chCnt = Object.keys(compact.programsByChannel || {}).length;
                                     if (chCnt > 0) {
-                                        xmltvCompactCache[originUrl] = { ts: Date.now(), jsonStr: JSON.stringify(compact) };
-                                        if (Array.isArray(xmltvCompactCacheKeys)) {
-                                            if (xmltvCompactCacheKeys.indexOf(originUrl) === -1) {
-                                                xmltvCompactCacheKeys.push(originUrl);
-                                            }
-                                            while (xmltvCompactCacheKeys.length > 12) {
-                                                var evictKey = xmltvCompactCacheKeys.shift();
-                                                if (evictKey && evictKey !== originUrl) {
-                                                    delete xmltvCompactCache[evictKey];
-                                                }
-                                            }
-                                        }
+                                        storeXmltvCompactCacheEntry(originUrl, JSON.stringify(compact));
                                     }
                                     finishOne(idx, compact, { url: originUrl, ok: true, cached: false, channels: chCnt });
                                 } catch (eFin) {
@@ -8023,8 +9356,8 @@ function startProxyServer(port) {
                 }
                 var xmltvCacheKey = rawTargetUrl + filterHash;
                 if (wantXmltvJson && !bypassXmltvCache) {
-                    var cachedXmlJson = xmltvCompactCache[xmltvCacheKey];
-                    if (cachedXmlJson && (Date.now() - cachedXmlJson.ts) < 600000) {
+                    var cachedXmlJson = getXmltvCompactCacheEntry(xmltvCacheKey, 600000);
+                    if (cachedXmlJson) {
                         res.writeHead(200, {
                             'Content-Type': 'application/json; charset=utf-8',
                             'Cache-Control': 'no-store'
@@ -8085,14 +9418,7 @@ function startProxyServer(port) {
                     var compactJsonStr = JSON.stringify(compactObj);
                     var hasPrograms = compactObj && compactObj.programsByChannel && Object.keys(compactObj.programsByChannel).length > 0;
                     if (hasPrograms) {
-                        if (!xmltvCompactCache[xmltvCacheKey]) {
-                            xmltvCompactCacheKeys.push(xmltvCacheKey);
-                            if (xmltvCompactCacheKeys.length > 4) {
-                                var evictUrl = xmltvCompactCacheKeys.shift();
-                                delete xmltvCompactCache[evictUrl];
-                            }
-                        }
-                        xmltvCompactCache[xmltvCacheKey] = { ts: Date.now(), jsonStr: compactJsonStr };
+                        storeXmltvCompactCacheEntry(xmltvCacheKey, compactJsonStr);
                     }
                     if (!res.headersSent) {
                         res.writeHead(200, {
@@ -8103,7 +9429,8 @@ function startProxyServer(port) {
                     res.end(compactJsonStr);
                 };
 
-                (function fetchRemoteWithRedirects(targetUrlStr, redirectsLeft, uaAttemptIdx) {
+                (function fetchRemoteWithRedirects(targetUrlStr, redirectsLeft, uaAttemptIdx, transportRetryLeft) {
+                    var remTransportRetries = (typeof transportRetryLeft === 'number') ? transportRetryLeft : (isM3uRoute ? 1 : 0);
                     if (remoteDone) {
                         return;
                     }
@@ -8121,16 +9448,20 @@ function startProxyServer(port) {
                         }
                         var isHttpsTarget = safeTarget.protocol === 'https:';
                         var hClient = isHttpsTarget ? https : http;
+                        var m3uUaChain = [VLC_UA, OTT_NAV_UA, EXOPLAYER_UA, xmltvBrowserUa];
                         var chosenUa = remoteUaOverride || (isXmltvRoute ? xmltvBrowserUa : (isTextRoute ? VLC_UA : MAG_UA));
                         if (isXmltvRoute && uaAttemptIdx === 1) {
                             chosenUa = VLC_UA;
-                        } else if (isM3uRoute && uaAttemptIdx === 1) {
-                            chosenUa = xmltvBrowserUa;
+                        } else if (isM3uRoute && !remoteUaOverride && uaAttemptIdx > 0 && uaAttemptIdx < m3uUaChain.length) {
+                            chosenUa = m3uUaChain[uaAttemptIdx];
+                        } else if (isM3uRoute && remoteUaOverride && uaAttemptIdx > 0 && uaAttemptIdx <= m3uUaChain.length) {
+                            chosenUa = m3uUaChain[uaAttemptIdx - 1];
                         } else if (isXtreamRoute && !remoteUaOverride && uaAttemptIdx === 1) {
                             chosenUa = VLC_UA;
                         } else if (isXtreamRoute && !remoteUaOverride && uaAttemptIdx === 2) {
                             chosenUa = xmltvBrowserUa;
                         }
+                        var maxM3uUaIdx = remoteUaOverride ? m3uUaChain.length : (m3uUaChain.length - 1);
                         var rHdrs = {
                             'User-Agent': chosenUa,
                             'Accept': isXmltvRoute ? 'application/xml,text/xml,application/gzip,application/x-gzip,*/*' : '*/*',
@@ -8170,23 +9501,41 @@ function startProxyServer(port) {
                             headers: rHdrs,
                             servername: safeTarget.hostname,
                             agent: isHttpsTarget ? httpsAgent : httpAgent,
-                            timeout: (isXmltvRoute || isFullXtreamDumpUrl) ? 60000 : 35000,
+                            timeout: isM3uRoute ? 65000 : ((isXmltvRoute || isFullXtreamDumpUrl) ? 60000 : 35000),
                             rejectUnauthorized: false
                         }, function(rRes) {
                             if ([301, 302, 303, 307, 308].indexOf(rRes.statusCode) !== -1 && rRes.headers.location) {
+                                var nextRedirUrl = url.resolve(targetUrlStr, rRes.headers.location);
                                 rRes.resume();
-                                fetchRemoteWithRedirects(url.resolve(targetUrlStr, rRes.headers.location), redirectsLeft - 1, uaAttemptIdx);
+                                if (isM3uRoute && uaAttemptIdx < maxM3uUaIdx && /^https?:\/\/(?:www\.)?google\.com(?:\/|$)/i.test(nextRedirUrl)) {
+                                    fetchRemoteWithRedirects(rawTargetUrl, 8, uaAttemptIdx + 1, remTransportRetries);
+                                    return;
+                                }
+                                fetchRemoteWithRedirects(nextRedirUrl, redirectsLeft - 1, uaAttemptIdx, remTransportRetries);
                                 return;
                             }
                             var upstreamStatus = rRes.statusCode || 200;
-                            if ((isXmltvRoute || isM3uRoute) && (upstreamStatus === 401 || upstreamStatus === 403 || upstreamStatus === 406) && uaAttemptIdx === 0) {
+                            var resCtLow = String((rRes.headers && rRes.headers['content-type']) || '').toLowerCase();
+                            if (isXmltvRoute && (upstreamStatus === 401 || upstreamStatus === 403 || upstreamStatus === 406) && uaAttemptIdx === 0) {
                                 rRes.resume();
-                                fetchRemoteWithRedirects(rawTargetUrl, 8, 1);
+                                fetchRemoteWithRedirects(rawTargetUrl, 8, 1, remTransportRetries);
+                                return;
+                            }
+                            if (isM3uRoute && uaAttemptIdx < maxM3uUaIdx &&
+                                (upstreamStatus === 401 || upstreamStatus === 403 || upstreamStatus === 406 ||
+                                    (upstreamStatus === 404 && resCtLow.indexOf('text/html') !== -1))) {
+                                rRes.resume();
+                                fetchRemoteWithRedirects(rawTargetUrl, 8, uaAttemptIdx + 1, remTransportRetries);
+                                return;
+                            }
+                            if (isM3uRoute && upstreamStatus >= 500 && remTransportRetries > 0) {
+                                rRes.resume();
+                                fetchRemoteWithRedirects(rawTargetUrl, 8, uaAttemptIdx, remTransportRetries - 1);
                                 return;
                             }
                             if (isXtreamRoute && !remoteUaOverride && (upstreamStatus === 401 || upstreamStatus === 403 || upstreamStatus === 406) && uaAttemptIdx < 2) {
                                 rRes.resume();
-                                fetchRemoteWithRedirects(rawTargetUrl, 8, uaAttemptIdx + 1);
+                                fetchRemoteWithRedirects(rawTargetUrl, 8, uaAttemptIdx + 1, remTransportRetries);
                                 return;
                             }
 
@@ -8585,6 +9934,12 @@ function startProxyServer(port) {
                             var totalLen = 0;
                             var maxDownloadBytes = isTextRoute ? 104857600 : 167772160;
                             var exceededMaxBytes = false;
+                            var upstreamAborted = false;
+                            var expectedContentLen = parseInt(String((rRes.headers && rRes.headers['content-length']) || '0'), 10) || 0;
+                            var rawContentEncoding = String((rRes.headers && rRes.headers['content-encoding']) || '').toLowerCase();
+                            rRes.on('aborted', function() {
+                                upstreamAborted = true;
+                            });
                             rRes.on('data', function(c) {
                                 if (remoteDone) {
                                     rChunks = [];
@@ -8602,10 +9957,22 @@ function startProxyServer(port) {
                                 }
                             });
                             rRes.on('end', function() {
-                                unbindRemoteAbort();
-                                unregisterCatalogAbort(abortRemoteCatalogFn);
                                 if (remoteDone) {
                                     rChunks = [];
+                                    return;
+                                }
+                                var isTruncatedTransfer = Boolean(
+                                    isM3uRoute &&
+                                    upstreamStatus >= 200 && upstreamStatus < 300 &&
+                                    (upstreamAborted || rRes.complete === false || (expectedContentLen > 0 && totalLen < expectedContentLen))
+                                );
+                                if (isTruncatedTransfer) {
+                                    rChunks = [];
+                                    if (remTransportRetries > 0) {
+                                        fetchRemoteWithRedirects(rawTargetUrl, 8, uaAttemptIdx, remTransportRetries - 1);
+                                        return;
+                                    }
+                                    sendRemoteError(502, 'Incomplete M3U playlist transfer from server');
                                     return;
                                 }
                                 if (exceededMaxBytes && !isTextRoute) {
@@ -8616,12 +9983,21 @@ function startProxyServer(port) {
                                 var bodyBuf = Buffer.concat(rChunks);
                                 rChunks = [];
                                 var decoderFn = isTextRoute ? decompressArchiveOrEncodingBuffer : decodeBufferByEncoding;
-                                decoderFn(bodyBuf, rRes.headers['content-encoding'], function(decodedBuf) {
+                                decoderFn(bodyBuf, rawContentEncoding, function(decodedBuf) {
                                     var finalBuf = decodedBuf || bodyBuf;
                                     bodyBuf = null;
                                     if (remoteDone) {
                                         return;
                                     }
+                                    if (isM3uRoute && upstreamStatus >= 200 && upstreamStatus < 300 && uaAttemptIdx < maxM3uUaIdx) {
+                                        var previewSlice = finalBuf.slice(0, Math.min(finalBuf.length, 16384)).toString('utf8');
+                                        if (!hasPlayableM3uTextProxy(previewSlice)) {
+                                            fetchRemoteWithRedirects(rawTargetUrl, 8, uaAttemptIdx + 1, remTransportRetries);
+                                            return;
+                                        }
+                                    }
+                                    unbindRemoteAbort();
+                                    unregisterCatalogAbort(abortRemoteCatalogFn);
                                     remoteDone = true;
                                     if (!res.headersSent) {
                                         var outHeaders = {
@@ -8639,6 +10015,10 @@ function startProxyServer(port) {
                             });
                             rRes.on('error', function(zErr) {
                                 rChunks = [];
+                                if (isM3uRoute && !remoteDone && remTransportRetries > 0) {
+                                    fetchRemoteWithRedirects(rawTargetUrl, 8, uaAttemptIdx, remTransportRetries - 1);
+                                    return;
+                                }
                                 sendRemoteError(502, zErr ? zErr.message : 'Upstream response error');
                             });
                         });
@@ -8647,17 +10027,25 @@ function startProxyServer(port) {
                         });
                         currentRemoteReq = rReq;
                         rReq.on('error', function(eReq) {
+                            if (isM3uRoute && !remoteDone && remTransportRetries > 0) {
+                                fetchRemoteWithRedirects(rawTargetUrl, 8, uaAttemptIdx, remTransportRetries - 1);
+                                return;
+                            }
                             sendRemoteError(502, eReq ? eReq.message : 'Upstream connection error');
                         });
                         rReq.on('timeout', function() {
-                            sendRemoteError(504, 'Upstream timeout');
                             try {
                                 rReq.abort();
                             } catch (eTimeout) {}
+                            if (isM3uRoute && !remoteDone && remTransportRetries > 0) {
+                                fetchRemoteWithRedirects(rawTargetUrl, 8, uaAttemptIdx, remTransportRetries - 1);
+                                return;
+                            }
+                            sendRemoteError(504, 'Upstream timeout');
                         });
                         rReq.end();
                     });
-                })(rawTargetUrl, isXmltvRoute ? 8 : 5, 0);
+                })(rawTargetUrl, isXmltvRoute ? 8 : 5, 0, isM3uRoute ? 1 : 0);
             };
 
             if (isXmltvRoute && req.method === 'POST') {
@@ -8823,7 +10211,8 @@ function startDvrRecordingSession(opts, cb) {
     var rawChName = String((opts && opts.name) || 'channel').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 32) || 'channel';
     var customUa = sanitizeHeaderValue((opts && opts.ua) || '');
     var customRef = sanitizeHeaderValue((opts && opts.referer) || '');
-    var maxDurationMs = Math.max(60000, Number((opts && opts.maxDurationMs) || 1800000));
+    var maxDurationMs = Math.max(60000, Number((opts && opts.maxDurationMs) || 7200000));
+    var maxBytesCap = Math.max(67108864, Math.min(4294967296, Number((opts && opts.maxBytes) || 1073741824)));
     var scheduleId = String((opts && opts.scheduleId) || '');
     var stopAtMs = Number((opts && opts.stopAtMs) || 0);
     validateSafeUpstreamUrl(recUrl, function(ssrfErr, initialTarget) {
@@ -8833,199 +10222,300 @@ function startDvrRecordingSession(opts, cb) {
             }
             return;
         }
-        stopActiveRecordingSession();
         ensureDirSyncSafe(DVR_DIR);
-        pruneOldDvrRecordingsIfNeeded();
-        var recFileName = 'vortixtv_rec_' + rawChName + '_' + Date.now() + '.ts';
-        var recFilePath = path.join(DVR_DIR, recFileName);
-        var fStream = null;
-        try {
-            fStream = fs.createWriteStream(recFilePath);
-        } catch (eFs) {
-            fStream = null;
-        }
-        if (!fStream) {
-            if (cb) {
-                cb(new Error('Failed to open DVR output file for writing'), null);
-            }
-            return;
-        }
-        var newRecSess = {
-            active: true,
-            url: recUrl,
-            name: rawChName,
-            fileName: recFileName,
-            filePath: recFilePath,
-            scheduleId: scheduleId,
-            stopAtMs: stopAtMs,
-            startedAt: Date.now(),
-            stoppedAt: 0,
-            bytes: 0,
-            fileStream: fStream,
-            upReq: null,
-            upRes: null
-        };
-        activeRecordingSession = newRecSess;
-        var markSchedJobFinished = function(finalStatus, errText) {
-            if (!scheduleId) {
-                return;
-            }
-            for (var ji = 0; ji < scheduledDvrJobs.length; ji++) {
-                if (scheduledDvrJobs[ji] && scheduledDvrJobs[ji].id === scheduleId) {
-                    scheduledDvrJobs[ji].status = finalStatus;
-                    scheduledDvrJobs[ji].fileName = recFileName;
-                    if (errText) {
-                        scheduledDvrJobs[ji].error = String(errText);
-                    }
-                    saveScheduledDvrJobsSync();
-                    break;
+        checkDvrFreeSpaceBytes(DVR_DIR, function(fsErr, freeBytes) {
+            if (freeBytes >= 0 && freeBytes < 67108864) {
+                if (cb) {
+                    cb(new Error('Insufficient free disk space for DVR recording (<64 MB free)'), null);
                 }
-            }
-        };
-        fStream.on('error', function(eFsRuntime) {
-            if (activeRecordingSession === newRecSess) {
-                stopActiveRecordingSession();
-                markSchedJobFinished('failed', eFsRuntime ? eFsRuntime.message : 'Disk write error');
-            }
-        });
-        var startRecordingUpstream = function(targetUrlStr, redirectsLeft, prevalidatedTarget) {
-            if (!activeRecordingSession || activeRecordingSession !== newRecSess || redirectsLeft <= 0) {
                 return;
             }
-            var launchHop = function(safeTarget) {
-                if (!activeRecordingSession || activeRecordingSession !== newRecSess) {
+            stopActiveRecordingSession();
+            pruneOldDvrRecordingsIfNeeded();
+            var recFileName = 'vortixtv_rec_' + rawChName + '_' + Date.now() + '.ts';
+            var recFilePath = path.join(DVR_DIR, recFileName);
+            var fStream = null;
+            try {
+                fStream = fs.createWriteStream(recFilePath);
+            } catch (eFs) {
+                fStream = null;
+            }
+            if (!fStream) {
+                if (cb) {
+                    cb(new Error('Failed to open DVR output file for writing'), null);
+                }
+                return;
+            }
+            var newRecSess = {
+                active: true,
+                url: recUrl,
+                name: rawChName,
+                fileName: recFileName,
+                filePath: recFilePath,
+                scheduleId: scheduleId,
+                stopAtMs: stopAtMs,
+                startedAt: Date.now(),
+                stoppedAt: 0,
+                bytes: 0,
+                fileStream: fStream,
+                upReq: null,
+                upRes: null,
+                hlsTimer: null,
+                isHls: isLikelyHlsUrlStr(recUrl)
+            };
+            activeRecordingSession = newRecSess;
+            var markSchedJobFinished = function(finalStatus, errText) {
+                if (!scheduleId) {
                     return;
                 }
-                var isRecHttps = safeTarget.protocol === 'https:';
-                var recClient = isRecHttps ? https : http;
-                var isRecVod = /\.(?:mkv|mp4|avi|mov)(?:\?|$)/i.test(safeTarget.path || '') ||
-                    /\/(?:movie|series)\//i.test(safeTarget.path || '');
-                var recHeaders = {
-                    'User-Agent': customUa || (isRecVod ? VLC_UA : MAG_UA),
-                    'Accept': '*/*',
-                    'Connection': 'keep-alive',
-                    'Host': safeTarget.host
-                };
-                var recCookie = getHostCookieHeader(safeTarget.hostname, '', lastActiveMac);
-                if (recCookie) {
-                    recHeaders.Cookie = recCookie;
-                }
-                if (customRef) {
-                    recHeaders.Referer = customRef;
-                } else if (lastPortalReferer && !isRecVod) {
-                    recHeaders.Referer = lastPortalReferer;
-                }
-                var recUpReq = recClient.request({
-                    hostname: safeTarget.resolvedIp || safeTarget.hostname,
-                    port: safeTarget.port,
-                    path: safeTarget.path,
-                    method: 'GET',
-                    headers: recHeaders,
-                    servername: safeTarget.hostname,
-                    agent: isRecHttps ? httpsAgent : httpAgent,
-                    timeout: 20000,
-                    rejectUnauthorized: false
-                }, function(recRes) {
-                    if (recRes.headers && recRes.headers['set-cookie']) {
-                        storeSetCookies(safeTarget.hostname, recRes.headers['set-cookie'], lastActiveMac);
-                    }
-                    if (recRes.statusCode >= 300 && recRes.statusCode < 400 && recRes.headers.location && redirectsLeft > 1) {
-                        var nextRecUrl = url.resolve(targetUrlStr, recRes.headers.location);
-                        recRes.resume();
-                        startRecordingUpstream(nextRecUrl, redirectsLeft - 1, null);
-                        return;
-                    }
-                    if (recRes.statusCode && recRes.statusCode >= 400) {
-                        recRes.resume();
-                        if (activeRecordingSession === newRecSess) {
-                            stopActiveRecordingSession();
-                            markSchedJobFinished('failed', 'HTTP ' + recRes.statusCode);
+                for (var ji = 0; ji < scheduledDvrJobs.length; ji++) {
+                    if (scheduledDvrJobs[ji] && scheduledDvrJobs[ji].id === scheduleId) {
+                        scheduledDvrJobs[ji].status = finalStatus;
+                        scheduledDvrJobs[ji].fileName = recFileName;
+                        if (errText) {
+                            scheduledDvrJobs[ji].error = String(errText);
                         }
-                        return;
+                        saveScheduledDvrJobsSync();
+                        break;
                     }
-                    newRecSess.upRes = recRes;
-                    recRes.on('data', function(chunk) {
-                        if (!activeRecordingSession || activeRecordingSession !== newRecSess) {
+                }
+            };
+            var checkCapsAndMaybeStop = function() {
+                var hitSizeCap = newRecSess.bytes >= maxBytesCap;
+                var hitDurationCap = (Date.now() - newRecSess.startedAt) >= maxDurationMs;
+                var hitStopTime = stopAtMs > 0 && Date.now() >= stopAtMs;
+                if (hitSizeCap || hitDurationCap || hitStopTime) {
+                    stopActiveRecordingSession();
+                    markSchedJobFinished('completed', '');
+                    return true;
+                }
+                return false;
+            };
+            fStream.on('error', function(eFsRuntime) {
+                if (activeRecordingSession === newRecSess) {
+                    stopActiveRecordingSession();
+                    markSchedJobFinished('failed', eFsRuntime ? eFsRuntime.message : 'Disk write error');
+                }
+            });
+            var startHlsDvrPoller = function(hlsMediaUrl) {
+                var seenSegs = {};
+                var seenOrder = [];
+                var activeMediaUrl = hlsMediaUrl;
+                var pollDvrHls = function() {
+                    if (activeRecordingSession !== newRecSess || !newRecSess.active) return;
+                    if (checkCapsAndMaybeStop()) return;
+                    fetchUrlBufferSafe(activeMediaUrl, {
+                        maxBytes: 1048576,
+                        timeoutMs: 9000,
+                        userAgent: customUa || VLC_UA,
+                        headers: customRef ? { 'Referer': customRef } : {}
+                    }, function(plErr, plRes) {
+                        if (activeRecordingSession !== newRecSess || !newRecSess.active) return;
+                        if (plErr || !plRes || plRes.statusCode >= 400) {
+                            newRecSess.hlsTimer = setTimeout(pollDvrHls, 3000);
                             return;
                         }
-                        var bChunk = Buffer.isBuffer(chunk) ? chunk : allocBufferUtf8(chunk);
-                        newRecSess.bytes += bChunk.length;
-                        if (newRecSess.fileStream) {
-                            try {
-                                var canContinueWriting = newRecSess.fileStream.write(bChunk);
-                                if (!canContinueWriting && typeof recRes.pause === 'function') {
-                                    recRes.pause();
-                                    newRecSess.fileStream.once('drain', function() {
-                                        if (activeRecordingSession === newRecSess && newRecSess.upRes === recRes && typeof recRes.resume === 'function') {
-                                            try {
-                                                recRes.resume();
-                                            } catch (eResDvr) {}
-                                        }
-                                    });
+                        var parsedPl = parseHlsPlaylistText(plRes.buffer.toString('utf8'), activeMediaUrl);
+                        if (parsedPl.isMaster && parsedPl.variants.length > 0) {
+                            activeMediaUrl = parsedPl.variants[0].url;
+                            newRecSess.hlsTimer = setTimeout(pollDvrHls, 200);
+                            return;
+                        }
+                        var segQueue = [];
+                        for (var si = 0; si < parsedPl.segments.length; si++) {
+                            var sUrl = parsedPl.segments[si].url;
+                            if (!seenSegs[sUrl]) {
+                                seenSegs[sUrl] = true;
+                                seenOrder.push(sUrl);
+                                segQueue.push(sUrl);
+                            }
+                        }
+                        while (seenOrder.length > 120) {
+                            delete seenSegs[seenOrder.shift()];
+                        }
+                        var sIdx = 0;
+                        var nextDvrSeg = function() {
+                            if (activeRecordingSession !== newRecSess || !newRecSess.active) return;
+                            if (checkCapsAndMaybeStop()) return;
+                            if (sIdx >= segQueue.length) {
+                                var waitMs = Math.max(1500, Math.min(6000, Math.round((parsedPl.targetDurationSec || 4) * 500)));
+                                newRecSess.hlsTimer = setTimeout(pollDvrHls, waitMs);
+                                return;
+                            }
+                            var segUrl = segQueue[sIdx++];
+                            fetchUrlBufferSafe(segUrl, {
+                                maxBytes: 16 * 1024 * 1024,
+                                timeoutMs: 12000,
+                                userAgent: customUa || VLC_UA,
+                                headers: customRef ? { 'Referer': customRef } : {}
+                            }, function(sErr, sRes) {
+                                if (activeRecordingSession !== newRecSess || !newRecSess.active) return;
+                                if (!sErr && sRes && sRes.statusCode < 400 && sRes.buffer && sRes.buffer.length && newRecSess.fileStream) {
+                                    newRecSess.bytes += sRes.buffer.length;
+                                    try {
+                                        newRecSess.fileStream.write(sRes.buffer);
+                                    } catch (eHlsWr) {}
                                 }
-                            } catch (eWr) {}
-                        }
-                        var hitSizeCap = newRecSess.bytes >= 262144000;
-                        var hitDurationCap = (Date.now() - newRecSess.startedAt) >= maxDurationMs;
-                        var hitStopTime = stopAtMs > 0 && Date.now() >= stopAtMs;
-                        if (hitSizeCap || hitDurationCap || hitStopTime) {
-                            stopActiveRecordingSession();
-                            markSchedJobFinished('completed', '');
-                        }
+                                if (!checkCapsAndMaybeStop()) {
+                                    nextDvrSeg();
+                                }
+                            });
+                        };
+                        nextDvrSeg();
                     });
-                    recRes.on('end', function() {
-                        if (activeRecordingSession === newRecSess) {
-                            stopActiveRecordingSession();
-                            markSchedJobFinished('completed', '');
-                        }
-                    });
-                    recRes.on('error', function(recErr) {
-                        if (activeRecordingSession === newRecSess) {
-                            stopActiveRecordingSession();
-                            markSchedJobFinished('failed', recErr ? recErr.message : 'Stream error');
-                        }
-                    });
-                });
-                recUpReq.on('socket', function(sock) {
-                    guardUpstreamSocketLookup(sock, recUpReq);
-                });
-                recUpReq.on('timeout', function() {
-                    try {
-                        recUpReq.abort();
-                    } catch (eRecTo) {}
-                    if (activeRecordingSession === newRecSess) {
-                        stopActiveRecordingSession();
-                        markSchedJobFinished('failed', 'Timeout');
-                    }
-                });
-                recUpReq.on('error', function(eUp) {
-                    if (activeRecordingSession === newRecSess) {
-                        stopActiveRecordingSession();
-                        markSchedJobFinished('failed', eUp ? eUp.message : 'Connection error');
-                    }
-                });
-                recUpReq.end();
-                newRecSess.upReq = recUpReq;
+                };
+                pollDvrHls();
             };
-            if (prevalidatedTarget) {
-                launchHop(prevalidatedTarget);
-            } else {
-                validateSafeUpstreamUrl(targetUrlStr, function(hopErr, hopTarget) {
-                    if (hopErr || !hopTarget) {
-                        if (activeRecordingSession === newRecSess) {
-                            stopActiveRecordingSession();
-                            markSchedJobFinished('failed', hopErr ? hopErr.message : 'Redirect blocked');
-                        }
+            var startRecordingUpstream = function(targetUrlStr, redirectsLeft, prevalidatedTarget) {
+                if (!activeRecordingSession || activeRecordingSession !== newRecSess || redirectsLeft <= 0) {
+                    return;
+                }
+                if (isLikelyHlsUrlStr(targetUrlStr)) {
+                    newRecSess.isHls = true;
+                    startHlsDvrPoller(targetUrlStr);
+                    return;
+                }
+                var launchHop = function(safeTarget) {
+                    if (!activeRecordingSession || activeRecordingSession !== newRecSess) {
                         return;
                     }
-                    launchHop(hopTarget);
-                });
+                    var isRecHttps = safeTarget.protocol === 'https:';
+                    var recClient = isRecHttps ? https : http;
+                    var isRecVod = /\.(?:mkv|mp4|avi|mov)(?:\?|$)/i.test(safeTarget.path || '') ||
+                        /\/(?:movie|series)\//i.test(safeTarget.path || '');
+                    var recHeaders = {
+                        'User-Agent': customUa || (isRecVod ? VLC_UA : MAG_UA),
+                        'Accept': '*/*',
+                        'Connection': 'keep-alive',
+                        'Host': safeTarget.host
+                    };
+                    var recCookie = getHostCookieHeader(safeTarget.hostname, '', lastActiveMac);
+                    if (recCookie) {
+                        recHeaders.Cookie = recCookie;
+                    }
+                    if (customRef) {
+                        recHeaders.Referer = customRef;
+                    } else if (lastPortalReferer && !isRecVod) {
+                        recHeaders.Referer = lastPortalReferer;
+                    }
+                    var recUpReq = recClient.request({
+                        hostname: safeTarget.resolvedIp || safeTarget.hostname,
+                        port: safeTarget.port,
+                        path: safeTarget.path,
+                        method: 'GET',
+                        headers: recHeaders,
+                        servername: safeTarget.hostname,
+                        agent: isRecHttps ? httpsAgent : httpAgent,
+                        timeout: 20000,
+                        rejectUnauthorized: false
+                    }, function(recRes) {
+                        if (recRes.headers && recRes.headers['set-cookie']) {
+                            storeSetCookies(safeTarget.hostname, recRes.headers['set-cookie'], lastActiveMac);
+                        }
+                        if (recRes.statusCode >= 300 && recRes.statusCode < 400 && recRes.headers.location && redirectsLeft > 1) {
+                            var nextRecUrl = url.resolve(targetUrlStr, recRes.headers.location);
+                            recRes.resume();
+                            if (isLikelyHlsUrlStr(nextRecUrl)) {
+                                newRecSess.isHls = true;
+                                startHlsDvrPoller(nextRecUrl);
+                            } else {
+                                startRecordingUpstream(nextRecUrl, redirectsLeft - 1, null);
+                            }
+                            return;
+                        }
+                        if (recRes.statusCode && recRes.statusCode >= 400) {
+                            recRes.resume();
+                            if (activeRecordingSession === newRecSess) {
+                                stopActiveRecordingSession();
+                                markSchedJobFinished('failed', 'HTTP ' + recRes.statusCode);
+                            }
+                            return;
+                        }
+                        var recCt = String((recRes.headers && recRes.headers['content-type']) || '').toLowerCase();
+                        if (recCt.indexOf('mpegurl') !== -1 || recCt.indexOf('x-mpegurl') !== -1) {
+                            recRes.resume();
+                            newRecSess.isHls = true;
+                            startHlsDvrPoller(targetUrlStr);
+                            return;
+                        }
+                        newRecSess.upRes = recRes;
+                        recRes.on('data', function(chunk) {
+                            if (!activeRecordingSession || activeRecordingSession !== newRecSess) {
+                                return;
+                            }
+                            var bChunk = Buffer.isBuffer(chunk) ? chunk : allocBufferUtf8(chunk);
+                            newRecSess.bytes += bChunk.length;
+                            if (newRecSess.fileStream) {
+                                try {
+                                    var canContinueWriting = newRecSess.fileStream.write(bChunk);
+                                    if (!canContinueWriting && typeof recRes.pause === 'function') {
+                                        recRes.pause();
+                                        newRecSess.fileStream.once('drain', function() {
+                                            if (activeRecordingSession === newRecSess && newRecSess.upRes === recRes && typeof recRes.resume === 'function') {
+                                                try {
+                                                    recRes.resume();
+                                                } catch (eResDvr) {}
+                                            }
+                                        });
+                                    }
+                                } catch (eWr) {}
+                            }
+                            checkCapsAndMaybeStop();
+                        });
+                        recRes.on('end', function() {
+                            if (activeRecordingSession === newRecSess) {
+                                stopActiveRecordingSession();
+                                markSchedJobFinished('completed', '');
+                            }
+                        });
+                        recRes.on('error', function(recErr) {
+                            if (activeRecordingSession === newRecSess) {
+                                stopActiveRecordingSession();
+                                markSchedJobFinished('failed', recErr ? recErr.message : 'Stream error');
+                            }
+                        });
+                    });
+                    recUpReq.on('socket', function(sock) {
+                        guardUpstreamSocketLookup(sock, recUpReq);
+                    });
+                    recUpReq.on('timeout', function() {
+                        try {
+                            recUpReq.abort();
+                        } catch (eRecTo) {}
+                        if (activeRecordingSession === newRecSess) {
+                            stopActiveRecordingSession();
+                            markSchedJobFinished('failed', 'Timeout');
+                        }
+                    });
+                    recUpReq.on('error', function(eUp) {
+                        if (activeRecordingSession === newRecSess) {
+                            stopActiveRecordingSession();
+                            markSchedJobFinished('failed', eUp ? eUp.message : 'Connection error');
+                        }
+                    });
+                    recUpReq.end();
+                    newRecSess.upReq = recUpReq;
+                };
+                if (prevalidatedTarget) {
+                    launchHop(prevalidatedTarget);
+                } else {
+                    validateSafeUpstreamUrl(targetUrlStr, function(hopErr, hopTarget) {
+                        if (hopErr || !hopTarget) {
+                            if (activeRecordingSession === newRecSess) {
+                                stopActiveRecordingSession();
+                                markSchedJobFinished('failed', hopErr ? hopErr.message : 'Redirect blocked');
+                            }
+                            return;
+                        }
+                        launchHop(hopTarget);
+                    });
+                }
+            };
+            startRecordingUpstream(recUrl, 5, initialTarget);
+            if (cb) {
+                cb(null, newRecSess);
             }
-        };
-        startRecordingUpstream(recUrl, 5, initialTarget);
-        if (cb) {
-            cb(null, newRecSess);
-        }
+        });
     });
 }
 
@@ -9156,6 +10646,9 @@ module.exports = {
     createStreamingXmltvParser: createStreamingXmltvParser,
     parseXmltvDateSecProxy: parseXmltvDateSecProxy,
     rewriteM3u8Manifest: rewriteM3u8Manifest,
+    extractAuthQueryFromUrlProxy: extractAuthQueryFromUrlProxy,
+    appendMissingAuthQueryProxy: appendMissingAuthQueryProxy,
+    hasPlayableM3uTextProxy: hasPlayableM3uTextProxy,
     resetAllProxySessions: resetAllProxySessions,
     bindPrematureClientAbort: bindPrematureClientAbort,
     pipeFileStreamSafely: pipeFileStreamSafely,
@@ -9177,6 +10670,15 @@ module.exports = {
     buildRemoteSetupHtml: buildRemoteSetupHtml,
     normalizeSubtitleSearchResults: normalizeSubtitleSearchResults,
     generateLanSyncCode: generateLanSyncCode,
+    isLikelyHlsUrlStr: isLikelyHlsUrlStr,
+    parseHlsPlaylistText: parseHlsPlaylistText,
+    decodeSubtitleBufferSmart: decodeSubtitleBufferSmart,
+    checkDvrFreeSpaceBytes: checkDvrFreeSpaceBytes,
+    pruneProxyMemory: pruneProxyMemory,
+    STREAM_PIPE_HWM_BYTES: STREAM_PIPE_HWM_BYTES,
+    pipeWithHighThroughputBuffer: pipeWithHighThroughputBuffer,
+    computeSustainedSpeedMbps: computeSustainedSpeedMbps,
+    shouldAbortPreviousVodRangeStream: shouldAbortPreviousVodRangeStream,
     getPairingPin: function() {
         return currentPairingPin;
     },
