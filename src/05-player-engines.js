@@ -434,18 +434,17 @@
                 return false;
             }
         }
-        // On Tizen 4.0, calling webapis.avplay.stop()/close() synchronously while prepareAsync() OR an active/buffering
-        // proxied Live TV stream is waiting on a stalled socket blocks the main WebKit thread for ~10s, freezing the OSD
-        // and triggering Samsung TV Watchdog app exit. Abort the loopback socket first and wait ~60ms for RST before close().
-        var isLegacyTz = Boolean(typeof isLegacyTizen4Device !== 'undefined' && isLegacyTizen4Device);
-        var shouldDeferNativeClose = Boolean(deferIfPreparing !== false && (wasPreparing || wasProxiedStream || (isLegacyTz && wasBuffering)) && (wasProxiedStream || isLegacyTz));
+        // Calling webapis.avplay.stop()/close() synchronously while prepareAsync() OR an active/buffering
+        // Live TV stream is waiting on a stalled socket blocks Samsung WebKit's main thread, freezing the OSD
+        // and triggering Samsung TV Watchdog app exit. Defer close across all Tizen models when preparing/buffering/proxied.
+        var shouldDeferNativeClose = Boolean(deferIfPreparing !== false && (wasPreparing || wasBuffering || wasProxiedStream));
         if (shouldDeferNativeClose) {
             try {
                 if (typeof webapis.avplay.setListener === 'function') {
                     webapis.avplay.setListener({});
                 }
             } catch (eDetList) {}
-            var closeDelayMs = wasProxiedStream ? 60 : 25;
+            var closeDelayMs = wasProxiedStream ? 60 : (wasPreparing ? 45 : 35);
             avplayDeferredCloseTimer = setTimeout(function() {
                 avplayDeferredCloseTimer = null;
                 if (!avplaySessionOpened && !avplayPrepareInFlight) {
@@ -1267,6 +1266,7 @@
         if (finalMs !== null && finalMs !== undefined) {
             executeSafeVodSeek(finalMs);
         }
+        if (typeof scheduleOsdAutoHide === 'function' && osdBar && osdBar.classList && osdBar.classList.contains('visible')) { scheduleOsdAutoHide(); }
     }
 
     function cancelPendingVodSeek() {
@@ -4993,11 +4993,12 @@
             }
             var isFastRectReopenSettle = Boolean(item && item._isRectReopen && !isLegacyTizen4Device && !avplayDeferredCloseTimer && !(extraSettleMs > 0));
             var sinceClose = avplayLastClosedAt > 0 ? (Date.now() - avplayLastClosedAt) : 9999;
-            var deferredCloseWaitMs = avplayDeferredCloseTimer ? 95 : 0;
+            var deferredCloseWaitMs = avplayDeferredCloseTimer ? 130 : 0;
             // Give Live TV Mini-Picture reopens a brief 180ms TCP release window so single-connection
             // IPTV servers finish closing the fullscreen socket before opening the Mini-Picture stream.
             var liveRectReopenGraceMs = (item && item._isRectReopen && !isPlayingVod && !isPlayingCatchup) ? 180 : 0;
-            var waitMs = isFastRectReopenSettle ? liveRectReopenGraceMs : Math.max(extraSettleMs || 0, deferredCloseWaitMs, liveRectReopenGraceMs, Math.max(0, 60 - sinceClose));
+            var minCloseSettleMs = (!isPlayingVod && !isPlayingCatchup) ? 110 : 60;
+            var waitMs = isFastRectReopenSettle ? liveRectReopenGraceMs : Math.max(extraSettleMs || 0, deferredCloseWaitMs, liveRectReopenGraceMs, Math.max(0, minCloseSettleMs - sinceClose));
             if (waitMs > 0 && typeof webapis !== 'undefined' && webapis.avplay) {
                 clearAvPlayOpenDeferTimer();
                 avplayOpenDeferTimer = setTimeout(function() {

@@ -2924,6 +2924,17 @@
         return true;
     }
 
+    function formatRuntimeDisplay(val) {
+        if (!isValidRuntimeStr(val)) {
+            return '';
+        }
+        var s = String(val).trim();
+        if (/^\d{1,3}$/.test(s)) {
+            return s + ' min';
+        }
+        return s;
+    }
+
     var vodMetaDebounceTimer = null;
     function fetchExtendedVodOrSeriesMeta(item) {
         if (vodMetaDebounceTimer) {
@@ -2937,7 +2948,7 @@
         if (vodExtendedMetaCache[cacheKey]) {
             var cached = vodExtendedMetaCache[cacheKey];
             item.rating = cached.rating || item.rating;
-            item.runtime = isValidRuntimeStr(cached.runtime) ? cached.runtime : (isValidRuntimeStr(item.runtime) ? item.runtime : '');
+            item.runtime = isValidRuntimeStr(cached.runtime) ? formatRuntimeDisplay(cached.runtime) : (isValidRuntimeStr(item.runtime) ? formatRuntimeDisplay(item.runtime) : '');
             item.genre = cached.genre || item.genre;
             item.director = cached.director || item.director;
             item.cast = cached.cast || item.cast;
@@ -2961,9 +2972,9 @@
                 api.xtreamRequest(act, paramObj).then(function(res) {
                     var info = (res && res.info) ? res.info : {};
                     var cleanYtId = extractYoutubeTrailerId(info.youtube_trailer || (res && res.movie_data && res.movie_data.youtube_trailer) || item.youtube_trailer || '');
-                    var resolvedRuntime = isValidRuntimeStr(info.duration) ? String(info.duration).trim() :
-                        (isValidRuntimeStr(info.episode_run_time) ? String(info.episode_run_time).trim() :
-                        (isValidRuntimeStr(item.runtime) ? String(item.runtime).trim() : ''));
+                    var resolvedRuntime = isValidRuntimeStr(info.duration) ? formatRuntimeDisplay(info.duration) :
+                        (isValidRuntimeStr(info.episode_run_time) ? formatRuntimeDisplay(info.episode_run_time) :
+                        (isValidRuntimeStr(item.runtime) ? formatRuntimeDisplay(item.runtime) : ''));
                     var probeInfoPayload = (!item.isSeries && info && (info.audio || info.subtitle || info.subtitles)) ? info : null;
                     if (item.isSeries && res && res.episodes && typeof res.episodes === 'object') {
                         var epSKeys = Object.keys(res.episodes);
@@ -3293,7 +3304,7 @@
                 vodPills.push({ text: '★ ' + displayRating + ' IMDb', cls: 'gold' });
             }
             if (isValidRuntimeStr(item.runtime)) {
-                vodPills.push({ text: '⏱ ' + item.runtime, cls: '' });
+                vodPills.push({ text: '⏱ ' + formatRuntimeDisplay(item.runtime), cls: '' });
             }
             if (item.genre) {
                 vodPills.push({ text: '🎭 ' + item.genre, cls: '' });

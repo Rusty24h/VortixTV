@@ -2008,7 +2008,7 @@
                 });
             }
         } else if (modalMode === 'sub') {
-            items.push({ id: 'hdr_sub', kind: 'header', label: tr('tracks_hdr_sub', null, 'Stream Subtitles') });
+            var hasOnlineSubs = Array.isArray(tracksOnlineSearchResults) && tracksOnlineSearchResults.length > 0;
             if (isTargetPlayingNow) {
                 var subOffActive = (!subtitlesEnabled || textIdx === -1) && !currentExternalSubActive;
                 items.push({
@@ -2019,19 +2019,6 @@
                     label: tr('tracks_sub_off', null, 'Off (No Subtitles)'),
                     meta: subOffActive ? 'ACTIVE' : ''
                 });
-                var liveSubLabels = buildDisambiguatedTrackLabels(liveSubTracks, true);
-                for (var t = 0; t < liveSubTracks.length; t++) {
-                    var isActSub = (subtitlesEnabled && !currentExternalSubActive && t === textIdx);
-                    items.push({
-                        id: 'sub_' + t,
-                        kind: 'sub',
-                        trackArrIdx: t,
-                        _trackObj: liveSubTracks[t],
-                        checked: isActSub,
-                        label: liveSubLabels[t],
-                        meta: isActSub ? 'ACTIVE' : ''
-                    });
-                }
             } else {
                 var preSubOff = Boolean(savedPrefForModal && savedPrefForModal.subOn === false);
                 var preSelSubIdx = (savedPrefForModal && savedPrefForModal.subOn !== false && typeof savedPrefForModal.subIdx === 'number') ? savedPrefForModal.subIdx : -1;
@@ -2048,6 +2035,37 @@
                     label: tr('tracks_sub_off', null, 'Off (No Subtitles)'),
                     meta: preSubOff ? 'PRE-SELECTED' : ''
                 });
+            }
+            if (externalSubtitleData && Array.isArray(externalSubtitleData.cues) && externalSubtitleData.cues.length > 0) {
+                items.push({
+                    id: 'clear_ext_sub',
+                    kind: 'clear_ext_sub',
+                    label: 'Remove Loaded Subtitle (' + externalSubtitleData.name + ')',
+                    meta: 'REMOVE'
+                });
+            }
+            if (hasOnlineSubs) {
+                items.push({ id: 'online_sub_hdr', kind: 'header', label: 'Online Subtitles (' + tracksOnlineSearchResults.length + ')' });
+                for (var os = 0; os < tracksOnlineSearchResults.length; os++) {
+                    items.push(tracksOnlineSearchResults[os]);
+                }
+            }
+            items.push({ id: 'hdr_sub', kind: 'header', label: tr('tracks_hdr_sub', null, 'Stream Subtitles') });
+            if (isTargetPlayingNow) {
+                var liveSubLabels = buildDisambiguatedTrackLabels(liveSubTracks, true);
+                for (var t = 0; t < liveSubTracks.length; t++) {
+                    var isActSub = (subtitlesEnabled && !currentExternalSubActive && t === textIdx);
+                    items.push({
+                        id: 'sub_' + t,
+                        kind: 'sub',
+                        trackArrIdx: t,
+                        _trackObj: liveSubTracks[t],
+                        checked: isActSub,
+                        label: liveSubLabels[t],
+                        meta: isActSub ? 'ACTIVE' : ''
+                    });
+                }
+            } else {
                 if (isProbingNow && (!probeEntry || probeEntry.status !== 'ready')) {
                     items.push({ id: 'probe_loading_sub', kind: 'info', label: 'Scanning subtitle tracks...', meta: 'PROBING' });
                 }
@@ -2063,20 +2081,6 @@
                         label: preSubLabels[pt],
                         meta: isPreSub ? 'PRE-SELECTED' : ''
                     });
-                }
-            }
-            if (externalSubtitleData && Array.isArray(externalSubtitleData.cues) && externalSubtitleData.cues.length > 0) {
-                items.push({
-                    id: 'clear_ext_sub',
-                    kind: 'clear_ext_sub',
-                    label: 'Remove Loaded Subtitle (' + externalSubtitleData.name + ')',
-                    meta: 'REMOVE'
-                });
-            }
-            if (Array.isArray(tracksOnlineSearchResults) && tracksOnlineSearchResults.length > 0) {
-                items.push({ id: 'online_sub_hdr', kind: 'header', label: 'Online Subtitles (' + tracksOnlineSearchResults.length + ')' });
-                for (var os = 0; os < tracksOnlineSearchResults.length; os++) {
-                    items.push(tracksOnlineSearchResults[os]);
                 }
             }
         } else {
@@ -2153,11 +2157,12 @@
             }
         }
 
+        var prevZone = tracksFocusZone;
+        var prevIdx = tracksModalIdx;
+        var prevItemId = (Array.isArray(tracksModalItems) && tracksModalItems[prevIdx] && tracksModalItems[prevIdx].id) ? String(tracksModalItems[prevIdx].id) : '';
         tracksModalTab = modalMode;
         tracksModalMode = modalMode;
         tracksModalItems = items;
-        var prevZone = tracksFocusZone;
-        var prevIdx = tracksModalIdx;
         if (!(opts && opts.preserveFocus)) {
             tracksFocusZone = 'list';
             tracksSearchCol = 2;
@@ -2184,7 +2189,16 @@
             }
         } else {
             tracksFocusZone = prevZone || 'list';
-            tracksModalIdx = Math.max(0, Math.min(Math.max(0, items.length - 1), prevIdx));
+            var preservedById = -1;
+            if (prevItemId) {
+                for (var pi = 0; pi < items.length; pi++) {
+                    if (items[pi] && String(items[pi].id || '') === prevItemId && isTrackRowSelectable(items[pi])) {
+                        preservedById = pi;
+                        break;
+                    }
+                }
+            }
+            tracksModalIdx = (preservedById !== -1) ? preservedById : Math.max(0, Math.min(Math.max(0, items.length - 1), prevIdx));
             if (!isTrackRowSelectable(items[tracksModalIdx])) {
                 tracksModalIdx = findFirstSelectableTrackRowIndex(items);
             }
@@ -2693,7 +2707,7 @@
         var zapNextTxt = '';
         var cachedZapEpg = shortEpgCache[String(targetCh.id)];
         var zapEpgList = (cachedZapEpg && Array.isArray(cachedZapEpg.list) && cachedZapEpg.list.length > 0) ? cachedZapEpg.list : null;
-        if (!zapEpgList && api && typeof api.getLoadedXmltvCatalogSync === 'function') {
+        if (!zapEpgList && pendingZapRapidCount < 2 && api && typeof api.getLoadedXmltvCatalogSync === 'function') {
             var loadedXmlZap = api.getLoadedXmltvCatalogSync();
             if (loadedXmlZap) {
                 var xmlZapList = lookupXmltvChannelPrograms(loadedXmlZap, targetCh);
@@ -2710,11 +2724,11 @@
             zapNowTxt = tr('osd_loading_epg', null, 'Loading EPG...');
             zapNextTxt = '';
         }
-        if (typeof syncOsdStationIdentity === 'function') {
-            syncOsdStationIdentity(targetCh);
-        }
         var surfStatus = tr('osd_surfing_status', null, 'SURFING \u2022 OK TO TUNE');
-        showOSD(formatOsdTitle(targetCh), surfStatus, zapNowTxt, zapNextTxt, targetCh);
+        showOSD(formatOsdTitle(targetCh), surfStatus, zapNowTxt, zapNextTxt, targetCh, {
+            surfing: true,
+            deferLogo: pendingZapRapidCount >= 2 || Boolean(zapTimeout)
+        });
         if (zapTimeout) {
             clearTimeout(zapTimeout);
         }
@@ -4042,8 +4056,12 @@
                 exitOsdControlFocus();
             }
             if (isPosterGridActive() && itemsListEl) {
+                if (typeof vodDetailsModalOpen === 'undefined' || !vodDetailsModalOpen) {
+                    lockedPreviewItem = null;
+                }
                 itemsListEl._forceRebuild = true;
                 renderItems();
+                updatePreviewPanel(false, true);
             } else if (itemsListEl && itemsListEl._forceRebuild) {
                 renderItems();
             }
@@ -4098,7 +4116,9 @@
         }
         if (typeof isVodDetailsEligibleItem === 'function' && isVodDetailsEligibleItem(sel) && typeof openVodDetailsModal === 'function') {
             lockedPreviewItem = sel;
-            updatePreviewPanel(true);
+            if (!isPosterGridActive()) {
+                updatePreviewPanel(true);
+            }
             openVodDetailsModal(sel);
             return;
         }

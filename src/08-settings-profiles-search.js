@@ -701,7 +701,7 @@
     if (btnProfileDelEl) {
         btnProfileDelEl.onclick = function() { deleteCurrentProfileInSettings(); };
     }
-    var VORTIX_APP_VERSION = '2.2.8';
+    var VORTIX_APP_VERSION = '2.2.9';
 
     function refreshSettingsVersionBadge() {
         var verLabel = 'v' + VORTIX_APP_VERSION;
@@ -1813,11 +1813,31 @@
                     if (pInt.tmdbApiKey !== undefined) safeSetStorage('cfg_tmdb_api_key', String(pInt.tmdbApiKey || '').trim());
                     if (pInt.traktUser !== undefined) safeSetStorage('cfg_trakt_user', String(pInt.traktUser || '').trim());
                     if (pInt.traktToken !== undefined) safeSetStorage('cfg_trakt_token', String(pInt.traktToken || '').trim());
-                    if (pInt.openSubApiKey !== undefined) safeSetStorage('cfg_opensub_api_key', String(pInt.openSubApiKey || '').trim());
+                    if (pInt.openSubApiKey !== undefined) {
+                        safeSetStorage('cfg_opensub_api_key', String(pInt.openSubApiKey || '').trim());
+                        safeSetStorage('cfg_opensub_token', '');
+                        safeSetStorage('cfg_opensub_base_url', '');
+                    }
+                    if (pInt.openSubUser !== undefined) {
+                        safeSetStorage('cfg_opensub_user', String(pInt.openSubUser || '').trim());
+                        safeSetStorage('cfg_opensub_token', '');
+                    }
+                    if (pInt.openSubPass !== undefined) {
+                        safeSetStorage('cfg_opensub_pass', String(pInt.openSubPass || ''));
+                        safeSetStorage('cfg_opensub_token', '');
+                    }
                     if (typeof syncTiviMateSettingsInputs === 'function') {
                         syncTiviMateSettingsInputs();
                     }
                     showToast('🔑 Received API integration keys from Phone/PC!');
+                    if (typeof loginOpenSubtitlesAccount === 'function') {
+                        var pushedOsKey = String(localStorage.getItem('cfg_opensub_api_key') || '').trim();
+                        var pushedOsUser = String(localStorage.getItem('cfg_opensub_user') || '').trim();
+                        var pushedOsPass = String(localStorage.getItem('cfg_opensub_pass') || '');
+                        if (pushedOsKey && pushedOsUser && pushedOsPass) {
+                            loginOpenSubtitlesAccount(true);
+                        }
+                    }
                 }
                 if (data && data.pendingSyncCode && data.pendingSyncCode.payload) {
                     if (typeof applyPortableSyncCodeString === 'function' && applyPortableSyncCodeString(data.pendingSyncCode.payload, false)) {
@@ -4378,6 +4398,9 @@
                 if (btn.id === 'btn-vod-playpause') {
                     togglePlayPause();
                     refreshVodTimelineExtras();
+                    if (typeof scheduleOsdAutoHide === 'function') {
+                        scheduleOsdAutoHide();
+                    }
                     return;
                 }
                 var seekAttr = btn.getAttribute('data-seek-ms');
@@ -4385,6 +4408,9 @@
                     var delta = Number(seekAttr);
                     if (!isNaN(delta) && delta !== 0) {
                         scrubVodByOffset(delta, { stepMs: Math.abs(delta), debounceMs: 380 });
+                    }
+                    if (typeof scheduleOsdAutoHide === 'function') {
+                        scheduleOsdAutoHide();
                     }
                 }
             };

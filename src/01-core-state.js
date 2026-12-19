@@ -1103,6 +1103,9 @@
     var selEpgFuzzyEl = document.getElementById('sel-epg-fuzzy');
     var inpTmdbKeyEl = document.getElementById('inp-tmdb-key');
     var inpOpensubKeyEl = document.getElementById('inp-opensub-key');
+    var inpOpensubUserEl = document.getElementById('inp-opensub-user');
+    var inpOpensubPassEl = document.getElementById('inp-opensub-pass');
+    var btnOpensubLoginEl = document.getElementById('btn-opensub-login');
     var inpTraktClientIdEl = document.getElementById('inp-trakt-client-id');
     var inpTraktUserEl = document.getElementById('inp-trakt-user');
     var inpTraktTokenEl = document.getElementById('inp-trakt-token');
@@ -1235,7 +1238,7 @@
         selAutoReconnectEl, selAutoBootEl, selStreamHealthHudEl, inpEpgExtraUrlsEl, selLogoPriorityEl,
         selGuidePipEl, selVodMiniPipEl, selDedupChannelsEl, btnOpenCatPrefixEl, selEpgFuzzyEl,
         btnOpenKeymapEl, inpNasTargetEl, inpNasUserEl, inpNasPassEl, selNasAutoExportEl, btnNasTestEl,
-        inpTmdbKeyEl, inpOpensubKeyEl, inpTraktClientIdEl, inpTraktUserEl, inpTraktTokenEl, btnTraktSyncEl,
+        inpTmdbKeyEl, inpOpensubKeyEl, inpOpensubUserEl, inpOpensubPassEl, btnOpensubLoginEl, inpTraktClientIdEl, inpTraktUserEl, inpTraktTokenEl, btnTraktSyncEl,
         btnSyncExportEl, btnSyncImportEl,
         btnSaveEl, btnProfileNewEl, btnProfileDelEl,
         btnTestConnEl, btnRestartEl, btnCancelEl, btnBackupExportEl, btnBackupImportEl,
@@ -1529,6 +1532,8 @@
             rows.push([typeof inpNasUserEl !== 'undefined' ? inpNasUserEl : null, typeof inpNasPassEl !== 'undefined' ? inpNasPassEl : null].filter(Boolean));
             rows.push([typeof btnNasTestEl !== 'undefined' ? btnNasTestEl : null].filter(Boolean));
             rows.push([typeof inpTmdbKeyEl !== 'undefined' ? inpTmdbKeyEl : null, typeof inpOpensubKeyEl !== 'undefined' ? inpOpensubKeyEl : null].filter(Boolean));
+            rows.push([typeof inpOpensubUserEl !== 'undefined' ? inpOpensubUserEl : null, typeof inpOpensubPassEl !== 'undefined' ? inpOpensubPassEl : null].filter(Boolean));
+            rows.push([typeof btnOpensubLoginEl !== 'undefined' ? btnOpensubLoginEl : null].filter(Boolean));
             rows.push([typeof inpTraktClientIdEl !== 'undefined' ? inpTraktClientIdEl : null].filter(Boolean));
             rows.push([typeof inpTraktUserEl !== 'undefined' ? inpTraktUserEl : null, typeof inpTraktTokenEl !== 'undefined' ? inpTraktTokenEl : null].filter(Boolean));
             rows.push([typeof btnTraktSyncEl !== 'undefined' ? btnTraktSyncEl : null].filter(Boolean));

@@ -1446,7 +1446,7 @@
                 e.preventDefault();
                 if (osdControlsFocused) {
                     if (isBack) {
-                        exitOsdControlFocus();
+                        exitOsdControlFocus(true);
                     } else if (isLeft) {
                         navigateOsdControls('left');
                     } else if (isRight) {
@@ -1478,12 +1478,21 @@
                         isPlayingVod = false;
                         isPlayingCatchup = false;
                         isPaused = false;
+                        if (typeof isPosterGridNavActive === 'function' && isPosterGridNavActive()) {
+                            lockedPreviewItem = null;
+                        }
                         stopPlayback();
                         setOverlayVisible(true);
                         renderItems();
-                        updatePreviewPanel();
+                        updatePreviewPanel(false, true);
                     } else {
+                        if (typeof isPosterGridNavActive === 'function' && isPosterGridNavActive()) {
+                            lockedPreviewItem = null;
+                        }
                         setOverlayVisible(true);
+                        if (typeof isPosterGridNavActive === 'function' && isPosterGridNavActive()) {
+                            updatePreviewPanel(false, true);
+                        }
                     }
                 } else if (isEnter) {
                     if (typeof commitPendingLiveZap === 'function' && commitPendingLiveZap()) {
@@ -2572,7 +2581,7 @@
             resolveSelectionIndexAfterLiveDedup: resolveSelectionIndexAfterLiveDedup
         };
         window.__tizenIptvApp = {
-            version: '2.2.8',
+            version: '2.2.9',
             toggleStatsHud: toggleStatsHud,
             openSyncCodeModal: openSyncCodeModal,
             closeSyncCodeModal: closeSyncCodeModal,

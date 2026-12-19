@@ -3149,15 +3149,19 @@
         applyOsdControlFocusVisuals();
         return true;
     }
-    function exitOsdControlFocus() {
+    function exitOsdControlFocus(hideOsdNow) {
         osdControlsFocused = false;
         clearOsdControlFocusVisuals();
+        if (hideOsdNow && osdBar && osdBar.classList) {
+            osdBar.classList.remove('visible');
+            if (osdTimeout) { clearTimeout(osdTimeout); osdTimeout = null; }
+        }
     }
     function navigateOsdControls(dir) {
         if (!osdControlsFocused) { return false; }
         var rows = getVisibleOsdRows();
         if (rows.length === 0) {
-            exitOsdControlFocus();
+            exitOsdControlFocus(false);
             return false;
         }
         if (dir === 'left' || dir === 'right') {
@@ -3166,6 +3170,7 @@
                 osdFocusCol = (osdFocusCol + (dir === 'right' ? 1 : -1) + btns.length) % btns.length;
                 applyOsdControlFocusVisuals();
             }
+            scheduleOsdAutoHide();
             return true;
         }
         if (dir === 'down') {
@@ -3174,6 +3179,7 @@
                 osdFocusCol = Math.min(osdFocusCol, Math.max(0, rows[osdFocusRow].btns.length - 1));
                 applyOsdControlFocusVisuals();
             }
+            scheduleOsdAutoHide();
             return true;
         }
         if (dir === 'up') {
@@ -3181,8 +3187,10 @@
                 osdFocusRow--;
                 osdFocusCol = (rows[osdFocusRow].key === 'seek' && rows[osdFocusRow].btns.length >= 4) ? 3 : Math.min(osdFocusCol, Math.max(0, rows[osdFocusRow].btns.length - 1));
                 applyOsdControlFocusVisuals();
+                scheduleOsdAutoHide();
             } else {
-                exitOsdControlFocus();
+                exitOsdControlFocus(false);
+                scheduleOsdAutoHide();
             }
             return true;
         }
@@ -3229,6 +3237,7 @@
         if (btn.id === 'btn-vod-playpause') {
             togglePlayPause();
             applyOsdControlFocusVisuals();
+            scheduleOsdAutoHide();
             return true;
         }
         var seekMsAttr = btn.getAttribute('data-seek-ms');
@@ -3245,18 +3254,20 @@
                     var target = Math.max(0, Math.min(vodDurationMs > 2000 ? (vodDurationMs - 2000) : vodDurationMs, vodCurrentMs + delta));
                     executeSafeVodSeek(target);
                 }
-                applyOsdControlFocusVisuals();
             }
+            applyOsdControlFocusVisuals();
+            scheduleOsdAutoHide();
             return true;
         }
         if (btn.classList && btn.classList.contains('osd-recent-chip')) {
-            exitOsdControlFocus();
+            exitOsdControlFocus(false);
             if (typeof btn.click === 'function') { btn.click(); }
             return true;
         }
         if (typeof btn.click === 'function') {
             btn.click();
             applyOsdControlFocusVisuals();
+            scheduleOsdAutoHide();
             return true;
         }
         return false;
@@ -3778,9 +3789,12 @@
     }
     var lastOsdLogoSig = '';
     var lastOsdChNumSig = '';
+    var osdLogoDeferTimer = null;
     function syncOsdStationIdentity(overrideItem) {
+        var deferLogo = arguments.length > 1 ? Boolean(arguments[1]) : false;
         var activeItem = overrideItem || currentPlayingItem;
         if (!activeItem) {
+            if (osdLogoDeferTimer) { clearTimeout(osdLogoDeferTimer); osdLogoDeferTimer = null; }
             if (osdChNumEl && lastOsdChNumSig !== '') {
                 lastOsdChNumSig = '';
                 osdChNumEl.textContent = '';
@@ -3794,35 +3808,34 @@
         if (osdChNumEl && nextChNumSig !== lastOsdChNumSig) {
             lastOsdChNumSig = nextChNumSig;
             osdChNumEl.textContent = nextChNumSig;
-            if (nextChNumSig) {
-                osdChNumEl.classList.add('visible');
-            } else {
-                osdChNumEl.classList.remove('visible');
-            }
+            if (nextChNumSig) { osdChNumEl.classList.add('visible'); } else { osdChNumEl.classList.remove('visible'); }
         }
         if (osdLogoBoxEl) {
             var logoSrc = activeItem.logo || activeItem.poster || '';
             var monoText = activeItem._monogram || (activeItem._monogram = getChannelStationMonogram(activeItem.name));
             var nextLogoSig = String(activeItem.id || '') + '|' + logoSrc + '|' + monoText;
             if (nextLogoSig === lastOsdLogoSig) {
-                return;
+                if (!osdLogoDeferTimer || deferLogo) { return; }
             }
             lastOsdLogoSig = nextLogoSig;
-            osdLogoBoxEl.innerHTML = '';
-            if (logoSrc) {
+            if (osdLogoDeferTimer) { clearTimeout(osdLogoDeferTimer); osdLogoDeferTimer = null; }
+            var oldImgs = osdLogoBoxEl.getElementsByTagName ? osdLogoBoxEl.getElementsByTagName('img') : [];
+            for (var oi = 0; oi < oldImgs.length; oi++) { oldImgs[oi].onload = null; oldImgs[oi].onerror = null; try { oldImgs[oi].src = ''; } catch (eOi) {} }
+            var mountLogoNow = function() {
+                if (!osdLogoBoxEl || lastOsdLogoSig !== nextLogoSig) { return; }
+                osdLogoBoxEl.innerHTML = '';
+                if (!logoSrc) { osdLogoBoxEl.textContent = monoText; return; }
                 var img = document.createElement('img');
                 img.alt = '';
                 img.decoding = 'async';
                 img.src = resolveLogoUrl(logoSrc);
-                img.onerror = function() {
-                    if (osdLogoBoxEl) {
-                        osdLogoBoxEl.textContent = monoText;
-                    }
-                };
+                img.onerror = function() { if (osdLogoBoxEl && lastOsdLogoSig === nextLogoSig) { osdLogoBoxEl.textContent = monoText; } };
                 osdLogoBoxEl.appendChild(img);
-            } else {
+            };
+            if (deferLogo && logoSrc) {
                 osdLogoBoxEl.textContent = monoText;
-            }
+                osdLogoDeferTimer = setTimeout(function() { osdLogoDeferTimer = null; mountLogoNow(); }, 220);
+            } else { mountLogoNow(); }
         }
     }
     var lastOsdTitleText = null;
@@ -3832,12 +3845,13 @@
     var lastOsdNextText = null;
     var lastOsdVodBarVisible = null;
     var lastOsdVodTimeSig = '';
-    function showOSD(title, status, nowText, nextText, overrideItem) {
+    function showOSD(title, status, nowText, nextText, overrideItem, osdOpts) {
         if (!osdBar) {
             return;
         }
+        var isSurfingOsd = Boolean(osdOpts && osdOpts.surfing);
         var targetItem = overrideItem || currentPlayingItem;
-        syncOsdStationIdentity(overrideItem);
+        syncOsdStationIdentity(overrideItem, Boolean(osdOpts && osdOpts.deferLogo));
         if (title !== undefined && osdTitle) {
             var resolvedTitle = (targetItem && !targetItem.isVod && !targetItem.isEpisode && targetItem.num && osdChNumEl) ?
                 (targetItem.name || title) :
@@ -3926,11 +3940,9 @@
                 refreshVodTimelineExtras();
             }
         }
-        if (typeof renderOsdRecentChannelsStrip === 'function') {
-            renderOsdRecentChannelsStrip();
-        }
-        if (typeof syncOsdQuickActionsVisibility === 'function') {
-            syncOsdQuickActionsVisibility();
+        if (!isSurfingOsd) {
+            try { if (typeof renderOsdRecentChannelsStrip === 'function') { renderOsdRecentChannelsStrip(); } } catch (eOsdRec) {}
+            try { if (typeof syncOsdQuickActionsVisibility === 'function') { syncOsdQuickActionsVisibility(); } } catch (eOsdQa) {}
         }
         if (typeof document !== 'undefined' && document.body && document.body.classList) {
             var showErrBackdrop = Boolean(!uiVisible && typeof hasActivePlaybackError !== 'undefined' && hasActivePlaybackError && !isPlaybackHealthy);
@@ -3943,33 +3955,34 @@
             }
         }
         if (uiVisible) {
-            if (osdBar.classList.contains('visible')) {
-                osdBar.classList.remove('visible');
-            }
-            if (osdTimeout) {
-                clearTimeout(osdTimeout);
-                osdTimeout = null;
-            }
+            if (osdBar.classList.contains('visible')) { osdBar.classList.remove('visible'); }
+            if (osdTimeout) { clearTimeout(osdTimeout); osdTimeout = null; }
             return;
         }
-        if (!osdBar.classList.contains('visible')) {
-            osdBar.classList.add('visible');
-        }
-        if (osdTimeout) {
-            clearTimeout(osdTimeout);
-            osdTimeout = null;
-        }
+        if (!osdBar.classList.contains('visible')) { osdBar.classList.add('visible'); }
         if (typeof shouldKeepOsdPinned === 'function' && shouldKeepOsdPinned()) {
+            if (osdTimeout) { clearTimeout(osdTimeout); osdTimeout = null; }
             return;
         }
+        scheduleOsdAutoHide();
+    }
+
+    function scheduleOsdAutoHide(customDelayMs) {
+        if (osdTimeout) { clearTimeout(osdTimeout); osdTimeout = null; }
+        if (!osdBar || uiVisible) { return; }
+        if (typeof shouldKeepOsdPinned === 'function' && shouldKeepOsdPinned()) { return; }
+        var waitMs = (typeof customDelayMs === 'number' && customDelayMs > 0) ? customDelayMs : (osdTimeoutDurationMs || 5000);
         osdTimeout = setTimeout(function() {
-            if (typeof shouldKeepOsdPinned === 'function' && shouldKeepOsdPinned()) {
-                return;
-            }
+            osdTimeout = null;
+            if (!osdBar || uiVisible) { return; }
+            if (typeof shouldKeepOsdPinned === 'function' && shouldKeepOsdPinned()) { return; }
             if (!liveTimeshiftPaused && (!seekDebounceTimer || (!isPlayingVod && !isPlayingCatchup))) {
                 osdBar.classList.remove('visible');
+                if (osdControlsFocused) { exitOsdControlFocus(false); }
+            } else if (!liveTimeshiftPaused && seekDebounceTimer && (isPlayingVod || isPlayingCatchup)) {
+                scheduleOsdAutoHide(1500);
             }
-        }, osdTimeoutDurationMs || 5000);
+        }, waitMs);
     }
 
     function shouldKeepOsdPinned(stateOverride) {
@@ -3979,15 +3992,8 @@
             isVodOrCatchup: Boolean((typeof isPlayingVod !== 'undefined' && isPlayingVod) || (typeof isPlayingCatchup !== 'undefined' && isPlayingCatchup)),
             osdControlsFocused: Boolean(typeof osdControlsFocused !== 'undefined' && osdControlsFocused)
         };
-        if (st.hasError) {
-            return true;
-        }
-        if (st.vodSeekDragging && st.isVodOrCatchup) {
-            return true;
-        }
-        if (st.osdControlsFocused) {
-            return true;
-        }
+        if (st.hasError) { return true; }
+        if (st.vodSeekDragging && st.isVodOrCatchup) { return true; }
         return false;
     }
 
@@ -4113,16 +4119,13 @@
         if (document.body && document.body.classList) {
             document.body.classList.remove('vod-details-open');
         }
+        if (typeof isPosterGridNavActive === 'function' && isPosterGridNavActive()) {
+            lockedPreviewItem = null;
+        }
         if (!startingPlayback) {
-            if (typeof updateColumnFocusClasses === 'function') {
-                updateColumnFocusClasses();
-            }
-            if (typeof renderItems === 'function') {
-                renderItems();
-            }
-            if (typeof updatePreviewPanel === 'function') {
-                updatePreviewPanel(false, true);
-            }
+            if (typeof updateColumnFocusClasses === 'function') { updateColumnFocusClasses(); }
+            if (typeof renderItems === 'function') { renderItems(); }
+            if (typeof updatePreviewPanel === 'function') { updatePreviewPanel(false, true); }
         }
         return true;
     }
@@ -4461,7 +4464,7 @@
                             } else if (isValidRuntimeStr(ep.runtime)) {
                                 var durSpan = document.createElement('span');
                                 durSpan.className = 'vod-ep-dur';
-                                durSpan.textContent = String(ep.runtime).trim();
+                                durSpan.textContent = formatRuntimeDisplay(ep.runtime);
                                 topRow.appendChild(durSpan);
                             }
 
@@ -5030,7 +5033,7 @@
                 metaSegs.push({ text: validYr, cls: '' });
             }
             if (isValidRuntimeStr(item.runtime)) {
-                metaSegs.push({ text: String(item.runtime).trim(), cls: '' });
+                metaSegs.push({ text: formatRuntimeDisplay(item.runtime), cls: '' });
             }
             if (item.rating) {
                 var rNum = parseFloat(String(item.rating).replace(',', '.'));

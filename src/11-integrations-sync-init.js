@@ -630,9 +630,9 @@
     // --- F2: Online Subtitle Search & Download inside Tracks Modal ---
     function cleanTitleForOnlineSearch(rawTitle) {
         return String(rawTitle || '')
-            .replace(/^\s*(?:\[[A-Za-z0-9\s]{1,8}\]|\([A-Za-z0-9\s]{1,8}\)|[A-Za-z]{2,3}\s*[:|\-])\s*/g, '')
-            .replace(/[\[\(]\s*(?:4K|UHD|FHD|HD|SD|1080p|720p|2160p|HEVC|H\.?265|BLURAY|WEB-?DL|MULTI|SUB|DUB)\s*[\]\)]/gi, ' ')
-            .replace(/\b(?:4K|UHD|FHD|1080p|720p|2160p|HEVC|H265|BLURAY|WEBRIP|WEB-DL)\b/gi, ' ')
+            .replace(/^\s*(?:\[[A-Za-z0-9\s\-]{1,12}\]|\([A-Za-z0-9\s\-]{1,10}\)|[A-Za-z]{2,3}\s*[:|\-])\s*/g, '')
+            .replace(/[\[\(]\s*(?:MULTI(?:[\s\-_/]+(?:SUBS?|AUDIO|LANG))?|[A-Za-z]{2,3}[\s\-_/]+(?:SUBS?|DUBS?|AUDIO)|(?:SUBS?|DUBS?)[\s\-_/]+[A-Za-z]{2,3}|4K|UHD|FHD|HD|SD|1080p|720p|2160p|HEVC|H\.?265|BLURAY|WEB-?DL|WEBRIP|CAM|HDTS|EXTENDED|UNRATED|DUAL(?:[\s\-_/]+AUDIO)?|SUBBED|DUBBED|SUB|DUB|VOSTFR)\s*[\]\)]/gi, ' ')
+            .replace(/\b(?:4K|UHD|FHD|1080p|720p|2160p|HEVC|H265|BLURAY|WEBRIP|WEB-DL|MULTI-?SUBS?|MULTI-?AUDIO|VOSTFR)\b/gi, ' ')
             .replace(/\s+/g, ' ')
             .trim();
     }
@@ -681,6 +681,65 @@
         if (eNum && /^\d+$/.test(String(eNum).trim())) out.episode = String(parseInt(eNum, 10));
         return out;
     }
+    function loginOpenSubtitlesAccount(silent) {
+        var osKey = String(localStorage.getItem('cfg_opensub_api_key') || '').trim();
+        var osUser = String(localStorage.getItem('cfg_opensub_user') || '').trim();
+        var osPass = String(localStorage.getItem('cfg_opensub_pass') || '');
+        if (!osKey || !osUser || !osPass) {
+            if (!silent) {
+                showToast('⚠ Enter OpenSubtitles API Key, Username & Password first (or leave blank for keyless subtitles)');
+            }
+            return Promise.resolve({ ok: false, error: 'Missing OpenSubtitles credentials' });
+        }
+        if (!silent) {
+            showToast('🔑 Signing in to OpenSubtitles.com...');
+        }
+        return proxyFetch(api.proxyUrl + '/opensubtitles-login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ apiKey: osKey, username: osUser, password: osPass })
+        })
+            .then(function(r) { return r.json(); })
+            .then(function(d) {
+                if (d && d.ok && d.token) {
+                    safeSetStorage('cfg_opensub_token', String(d.token));
+                    safeSetStorage('cfg_opensub_base_url', String(d.baseUrl || 'api.opensubtitles.com'));
+                    if (!silent) {
+                        var quotaHint = (d.user && d.user.allowed_downloads) ? (' (' + d.user.allowed_downloads + ' DL/day)') : '';
+                        showToast('✅ OpenSubtitles signed in' + quotaHint);
+                    }
+                    return { ok: true, token: String(d.token), baseUrl: String(d.baseUrl || 'api.opensubtitles.com'), user: d.user || null };
+                }
+                safeSetStorage('cfg_opensub_token', '');
+                var errMsg = (d && d.error) ? String(d.error) : 'OpenSubtitles login failed';
+                if (!silent) {
+                    showToast('⚠ ' + errMsg);
+                }
+                return { ok: false, error: errMsg };
+            })
+            .catch(function() {
+                if (!silent) {
+                    showToast('⚠ OpenSubtitles sign-in failed (check connection / proxy)');
+                }
+                return { ok: false, error: 'Network error' };
+            });
+    }
+    function buildOpenSubtitlesRequestHeaders() {
+        var headers = {};
+        var osKey = String(localStorage.getItem('cfg_opensub_api_key') || '').trim();
+        if (osKey) {
+            headers['X-OpenSubtitles-Key'] = osKey;
+        }
+        var osToken = String(localStorage.getItem('cfg_opensub_token') || '').trim();
+        if (osToken) {
+            headers['X-OpenSubtitles-Token'] = osToken;
+        }
+        var osBaseUrl = String(localStorage.getItem('cfg_opensub_base_url') || '').trim();
+        if (osBaseUrl) {
+            headers['X-OpenSubtitles-Base-Url'] = osBaseUrl;
+        }
+        return headers;
+    }
     function performOnlineSubtitleSearch() {
         var inp = document.getElementById('inp-sub-search');
         var sel = document.getElementById('sel-sub-search-lang');
@@ -693,16 +752,11 @@
             return;
         }
         showToast('🔎 Searching online subtitles for "' + (q || coords.imdbId || ('TMDB #' + coords.tmdbId)) + '"...');
-        var headers = {};
-        var osKey = String(localStorage.getItem('cfg_opensub_api_key') || '').trim();
-        if (osKey) {
-            headers['X-OpenSubtitles-Key'] = osKey;
-        }
-        var osToken = String(localStorage.getItem('cfg_opensub_token') || '').trim();
-        if (osToken) {
-            headers['X-OpenSubtitles-Token'] = osToken;
-        }
+        var headers = buildOpenSubtitlesRequestHeaders();
         var searchUrl = api.proxyUrl + '/subtitles-search?q=' + encodeURIComponent(q) + '&lang=' + encodeURIComponent(lang);
+        if (activeSubItem && (activeSubItem.isSeries || activeSubItem.isEpisode || activeSubItem.isSeason || (coords.season && coords.episode))) {
+            searchUrl += '&type=series';
+        }
         if (coords.tmdbId) searchUrl += '&tmdb_id=' + encodeURIComponent(coords.tmdbId);
         if (coords.imdbId) searchUrl += '&imdb_id=' + encodeURIComponent(coords.imdbId);
         if (coords.season) searchUrl += '&season=' + encodeURIComponent(coords.season);
@@ -721,15 +775,24 @@
                 var mappedOnline = [];
                 for (var ri = 0; ri < results.length && ri < 15; ri++) {
                     var sr = results[ri];
+                    var rawSubTitle = String(sr.title || ('Online Sub #' + (ri + 1)));
+                    var varMatch = rawSubTitle.match(/\s*\[(HI|SDH|Forced)\]\s*$/i);
+                    var subVariant = varMatch ? varMatch[1].toUpperCase() : '';
+                    var cleanSubLabelTitle = varMatch ? rawSubTitle.replace(/\s*\[(HI|SDH|Forced)\]\s*$/i, '').trim() : rawSubTitle;
+                    var srcBadge = sr.downloads ? (sr.downloads + ' DL') :
+                        (sr.source === 'OpenSubtitles Free' ? 'FREE' : (sr.source ? String(sr.source).toUpperCase() : 'DOWNLOAD'));
+                    if (subVariant) {
+                        srcBadge = subVariant + ' • ' + srcBadge;
+                    }
                     mappedOnline.push({
                         id: 'online_sub_' + ri,
                         kind: 'online_sub',
                         fileId: sr.fileId || '',
                         downloadUrl: sr.downloadUrl || '',
-                        title: sr.title || ('Online Sub #' + (ri + 1)),
+                        title: rawSubTitle,
                         lang: sr.lang || lang,
-                        label: '[' + String(sr.lang || lang).toUpperCase() + '] ' + (sr.title || 'Subtitle'),
-                        meta: sr.downloads ? (sr.downloads + ' DL') : (sr.source ? String(sr.source).toUpperCase() : 'DOWNLOAD')
+                        label: '[' + String(sr.lang || lang).toUpperCase() + '] ' + (cleanSubLabelTitle || 'Subtitle'),
+                        meta: srcBadge
                     });
                 }
                 tracksOnlineSearchResults = mappedOnline;
@@ -753,39 +816,51 @@
                 showToast('⚠ Online subtitle search failed (check connection / proxy)');
             });
     }
-    function downloadAndApplyOnlineSubtitle(entry) {
+    function downloadAndApplyOnlineSubtitle(entry, retriedAfterLogin) {
         if (!entry) return;
-        showToast('⬇ Downloading subtitle: ' + (entry.title || 'Subtitle') + '...');
-        var headers = {};
+        if (!retriedAfterLogin) {
+            showToast('⬇ Downloading subtitle: ' + (entry.title || 'Subtitle') + '...');
+        }
         var osKey = String(localStorage.getItem('cfg_opensub_api_key') || '').trim();
-        if (osKey) {
-            headers['X-OpenSubtitles-Key'] = osKey;
-        }
+        var osUser = String(localStorage.getItem('cfg_opensub_user') || '').trim();
+        var osPass = String(localStorage.getItem('cfg_opensub_pass') || '');
         var osToken = String(localStorage.getItem('cfg_opensub_token') || '').trim();
-        if (osToken) {
-            headers['X-OpenSubtitles-Token'] = osToken;
-        }
-        var fetchUrl = api.proxyUrl + '/subtitles-fetch?title=' + encodeURIComponent(entry.title || 'Online Subtitle') +
-            (entry.lang ? ('&lang=' + encodeURIComponent(entry.lang)) : '') +
-            (entry.downloadUrl ? ('&url=' + encodeURIComponent(entry.downloadUrl)) : '') +
-            (entry.fileId ? ('&file_id=' + encodeURIComponent(entry.fileId)) : '');
-        proxyFetch(fetchUrl, { method: 'GET', headers: headers })
-            .then(function(r) { return r.json(); })
-            .then(function(d) {
-                if (!d || !d.ok || !d.rawText) {
-                    showToast('⚠ ' + ((d && d.error) ? d.error : 'Could not download subtitle'));
-                    return;
-                }
-                applyReceivedExternalSubtitle({
-                    name: d.name || entry.title || 'Online Subtitle',
-                    format: d.format || 'srt',
-                    rawText: d.rawText
-                }, false);
-                closeTracksModal();
-            })
-            .catch(function() {
-                showToast('⚠ Subtitle download failed');
-            });
+        var hasOsLoginCreds = Boolean(osKey && osUser && osPass);
+        var needsPreLogin = Boolean(entry.fileId && !entry.downloadUrl && hasOsLoginCreds && !osToken && !retriedAfterLogin);
+        var startPromise = needsPreLogin ? loginOpenSubtitlesAccount(true) : Promise.resolve({ ok: true });
+        startPromise.then(function() {
+            var headers = buildOpenSubtitlesRequestHeaders();
+            var fetchUrl = api.proxyUrl + '/subtitles-fetch?title=' + encodeURIComponent(entry.title || 'Online Subtitle') +
+                (entry.lang ? ('&lang=' + encodeURIComponent(entry.lang)) : '') +
+                (entry.downloadUrl ? ('&url=' + encodeURIComponent(entry.downloadUrl)) : '') +
+                (entry.fileId ? ('&file_id=' + encodeURIComponent(entry.fileId)) : '');
+            return proxyFetch(fetchUrl, { method: 'GET', headers: headers })
+                .then(function(r) { return r.json(); })
+                .then(function(d) {
+                    if ((!d || !d.ok || !d.rawText) && !retriedAfterLogin && hasOsLoginCreds && d && (d.needsLogin || d.statusCode === 401 || d.statusCode === 406)) {
+                        safeSetStorage('cfg_opensub_token', '');
+                        return loginOpenSubtitlesAccount(true).then(function(loginRes) {
+                            if (loginRes && loginRes.ok) {
+                                downloadAndApplyOnlineSubtitle(entry, true);
+                                return;
+                            }
+                            showToast('⚠ ' + ((loginRes && loginRes.error) ? loginRes.error : ((d && d.error) ? d.error : 'Could not download subtitle')));
+                        });
+                    }
+                    if (!d || !d.ok || !d.rawText) {
+                        showToast('⚠ ' + ((d && d.error) ? d.error : 'Could not download subtitle'));
+                        return;
+                    }
+                    applyReceivedExternalSubtitle({
+                        name: d.name || entry.title || 'Online Subtitle',
+                        format: d.format || 'srt',
+                        rawText: d.rawText
+                    }, false);
+                    closeTracksModal();
+                });
+        }).catch(function() {
+            showToast('⚠ Subtitle download failed');
+        });
     }
 
     // --- F3: TMDB Metadata Enrichment & Trakt Watch History Sync ---
@@ -3118,6 +3193,8 @@
         if (selNasAutoExportEl) selNasAutoExportEl.value = localStorage.getItem('cfg_nas_auto_export') || 'off';
         if (inpTmdbKeyEl) inpTmdbKeyEl.value = localStorage.getItem('cfg_tmdb_api_key') || '';
         if (inpOpensubKeyEl) inpOpensubKeyEl.value = localStorage.getItem('cfg_opensub_api_key') || '';
+        if (inpOpensubUserEl) inpOpensubUserEl.value = localStorage.getItem('cfg_opensub_user') || '';
+        if (inpOpensubPassEl) inpOpensubPassEl.value = localStorage.getItem('cfg_opensub_pass') || '';
         if (inpTraktClientIdEl) inpTraktClientIdEl.value = localStorage.getItem('cfg_trakt_client_id') || '';
         if (inpTraktUserEl) inpTraktUserEl.value = localStorage.getItem('cfg_trakt_user') || '';
         if (inpTraktTokenEl) inpTraktTokenEl.value = localStorage.getItem('cfg_trakt_token') || '';
@@ -3188,7 +3265,19 @@
         if (inpNasPassEl) safeSetStorage('cfg_nas_pass', String(inpNasPassEl.value || ''));
         if (selNasAutoExportEl) safeSetStorage('cfg_nas_auto_export', selNasAutoExportEl.value);
         if (inpTmdbKeyEl) safeSetStorage('cfg_tmdb_api_key', String(inpTmdbKeyEl.value || '').trim());
+        var prevOsKey = String(localStorage.getItem('cfg_opensub_api_key') || '').trim();
+        var prevOsUser = String(localStorage.getItem('cfg_opensub_user') || '').trim();
+        var prevOsPass = String(localStorage.getItem('cfg_opensub_pass') || '');
         if (inpOpensubKeyEl) safeSetStorage('cfg_opensub_api_key', String(inpOpensubKeyEl.value || '').trim());
+        if (inpOpensubUserEl) safeSetStorage('cfg_opensub_user', String(inpOpensubUserEl.value || '').trim());
+        if (inpOpensubPassEl) safeSetStorage('cfg_opensub_pass', String(inpOpensubPassEl.value || ''));
+        var nextOsKey = String(localStorage.getItem('cfg_opensub_api_key') || '').trim();
+        var nextOsUser = String(localStorage.getItem('cfg_opensub_user') || '').trim();
+        var nextOsPass = String(localStorage.getItem('cfg_opensub_pass') || '');
+        if (prevOsKey !== nextOsKey || prevOsUser !== nextOsUser || prevOsPass !== nextOsPass) {
+            safeSetStorage('cfg_opensub_token', '');
+            safeSetStorage('cfg_opensub_base_url', '');
+        }
         if (inpTraktClientIdEl) safeSetStorage('cfg_trakt_client_id', String(inpTraktClientIdEl.value || '').trim());
         if (inpTraktUserEl) safeSetStorage('cfg_trakt_user', String(inpTraktUserEl.value || '').trim());
         if (inpTraktTokenEl) safeSetStorage('cfg_trakt_token', String(inpTraktTokenEl.value || '').trim());
@@ -3214,6 +3303,11 @@
         }
         if (focusedEl === btnNasTestEl) {
             saveAndTestNasTarget();
+            return true;
+        }
+        if (focusedEl === btnOpensubLoginEl) {
+            persistTiviMateSettingsFromInputs(profiles[editingProfileIndex]);
+            loginOpenSubtitlesAccount(false);
             return true;
         }
         if (focusedEl === btnTraktSyncEl) {
@@ -3291,6 +3385,10 @@
         bindClick('btn-open-keymap', openKeymapModal);
         bindClick('btn-nas-test', saveAndTestNasTarget);
         bindClick('btn-dvr-nas', exportSelectedDvrClipToNas);
+        bindClick('btn-opensub-login', function() {
+            persistTiviMateSettingsFromInputs(profiles[editingProfileIndex]);
+            loginOpenSubtitlesAccount(false);
+        });
         bindClick('btn-trakt-sync', function() {
             persistTiviMateSettingsFromInputs(profiles[editingProfileIndex]);
             syncTraktAllWatched();
