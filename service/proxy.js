@@ -2307,6 +2307,172 @@ function escapeHtmlText(rawStr) {
         .replace(/'/g, '&#39;');
 }
 
+function isDirectSubtitleDownloadUrl(rawUrl) {
+    var u = String(rawUrl || '').trim();
+    if (!/^https?:\/\//i.test(u)) {
+        return false;
+    }
+    var clean = u.split('#')[0];
+    var pathOnly = clean.split('?')[0];
+    if (/\.(srt|vtt|gz)$/i.test(pathOnly)) {
+        return true;
+    }
+    if (/^https?:\/\/subs[0-9a-z-]*\.strem\.io\//i.test(clean)) {
+        return true;
+    }
+    if (/^https?:\/\/dl\.opensubtitles\.(org|com)\//i.test(clean)) {
+        return true;
+    }
+    if (/^https?:\/\/sub\.wyzie\.(io|ru)\//i.test(clean)) {
+        return true;
+    }
+    if (/^https?:\/\/(?:www\.)?opensubtitles\.(com|org)\//i.test(clean)) {
+        return /\/download\//i.test(pathOnly);
+    }
+    return false;
+}
+
+function sanitizeOpenSubBaseHost(rawHost) {
+    var h = String(rawHost || '').trim().toLowerCase().replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
+    if (h && /^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.opensubtitles\.com$/i.test(h)) {
+        return h;
+    }
+    return 'api.opensubtitles.com';
+}
+
+function cleanSubtitleSearchTitle(rawTitle) {
+    var s = String(rawTitle || '').trim();
+    var season = '';
+    var episode = '';
+    var seMatch = s.match(/\bS0*(\d{1,2})\s*E0*(\d{1,3})\b/i) || s.match(/\b(\d{1,2})x0*(\d{1,3})\b/i);
+    if (seMatch) {
+        season = String(parseInt(seMatch[1], 10));
+        episode = String(parseInt(seMatch[2], 10));
+        s = s.replace(seMatch[0], ' ');
+    }
+    // Strip common IPTV portal prefixes like "EN - ", "VOD | ", "AR | ", "[EN] ", "NF - "
+    for (var p = 0; p < 3; p++) {
+        var next = s
+            .replace(/^\s*(?:\[[A-Z0-9\s/-]{1,12}\]|\([A-Z0-9\s/-]{1,10}\))\s*[-|:]?\s*/i, '')
+            .replace(/^\s*(?:VOD|MOVIES?|SERIES?|FILM|TV|4K|UHD|FHD|HD|NF|NETFLIX|DISNEY\+?|HBO|AMZ|PRIME|APPLE|TOP|NEW|VIP|MULTI(?:-?LANG)?|EN|AR|FR|DE|ES|TR|IT|PT|RU|NL|PL|UK|US|CA|IN)\s*[|:\-]\s*/i, '');
+        if (next === s) break;
+        s = next;
+    }
+    var year = '';
+    var yrMatch = s.match(/(?:[\(\[\-\s])((?:19|20)\d{2})(?:[\)\]\s]|$)/);
+    if (yrMatch) {
+        year = yrMatch[1];
+        s = s.replace(yrMatch[0], ' ');
+    }
+    // Strip bracketed/parenthesized IPTV language/subtitle/quality tags like [MULTI-SUB], [ENG-SUB], [MULTI-AUDIO], [4K], (SUBBED)
+    s = s.replace(/[\[\(]\s*(?:MULTI(?:[\s\-_/]+(?:SUBS?|AUDIO|LANG))?|[A-Z]{2,3}[\s\-_/]+(?:SUBS?|DUBS?|AUDIO)|(?:SUBS?|DUBS?)[\s\-_/]+[A-Z]{2,3}|4K|2160p|1080p|720p|480p|UHD|FHD|HD|SD|HDR10?\+?|DV|HEVC|H\.?265|H\.?264|x264|x265|WEB-?DL|WEBRip|BluRay|BDRip|DVDRip|CAM|HDTS|TS|EXTENDED|UNRATED|DUAL(?:[\s\-_/]+AUDIO)?|SUBBED|DUBBED|VOSTFR)\s*[\]\)]/gi, ' ');
+    s = s.replace(/\b(?:4K|2160p|1080p|720p|480p|UHD|FHD|HDR10?\+?|DV|HEVC|H\.?265|H\.?264|x264|x265|WEB-?DL|WEBRip|BluRay|BDRip|DVDRip|MULTI-?SUBS?|MULTI-?AUDIO|MULTI|DUAL|SUBBED|DUBBED|VOSTFR)\b/gi, ' ');
+    s = s.replace(/\[\s*\]|\(\s*\)/g, ' ');
+    s = s.replace(/[_|]+/g, ' ').replace(/\s*[-:]+\s*$/, '').replace(/\s{2,}/g, ' ').trim();
+    return { title: s || String(rawTitle || '').trim(), year: year, season: season, episode: episode };
+}
+
+function mapIsoLangToStremioCodes(langCode) {
+    var lc = String(langCode || '').trim().toLowerCase();
+    if (!lc || lc === 'all' || lc === '*') {
+        return null;
+    }
+    var base = lc.split(',')[0].trim();
+    var map = {
+        en: ['eng'], eng: ['eng'],
+        ar: ['ara'], ara: ['ara'],
+        tr: ['tur'], tur: ['tur'],
+        es: ['spa', 'spl'], spa: ['spa', 'spl'],
+        fr: ['fre', 'fra'], fre: ['fre', 'fra'], fra: ['fre', 'fra'],
+        de: ['ger', 'deu'], ger: ['ger', 'deu'], deu: ['ger', 'deu'],
+        pt: ['por', 'pob'], 'pt-br': ['pob', 'por'], 'pt-pt': ['por', 'pob'], por: ['por', 'pob'], pob: ['pob', 'por'],
+        it: ['ita'], ita: ['ita'],
+        ru: ['rus'], rus: ['rus'],
+        nl: ['dut', 'nld'], dut: ['dut', 'nld'], nld: ['dut', 'nld'],
+        pl: ['pol'], pol: ['pol'],
+        ro: ['rum', 'ron'], rum: ['rum', 'ron'], ron: ['rum', 'ron'],
+        el: ['gre', 'ell'], gre: ['gre', 'ell'], ell: ['gre', 'ell'],
+        he: ['heb'], heb: ['heb'],
+        fa: ['per', 'fas'], per: ['per', 'fas'], fas: ['per', 'fas'],
+        cs: ['cze', 'ces'], cze: ['cze', 'ces'], ces: ['cze', 'ces'],
+        hu: ['hun'], hun: ['hun'],
+        sv: ['swe'], swe: ['swe'],
+        da: ['dan'], dan: ['dan'],
+        no: ['nor'], nb: ['nor'], nor: ['nor'],
+        fi: ['fin'], fin: ['fin'],
+        hr: ['hrv'], hrv: ['hrv'],
+        sr: ['scc', 'srp'], scc: ['scc', 'srp'], srp: ['scc', 'srp'],
+        bg: ['bul'], bul: ['bul'],
+        uk: ['ukr'], ukr: ['ukr'],
+        vi: ['vie'], vie: ['vie'],
+        id: ['ind'], ind: ['ind'],
+        th: ['tha'], tha: ['tha'],
+        hi: ['hin'], hin: ['hin'],
+        zh: ['chi', 'zho', 'zht', 'zhe'], 'zh-cn': ['chi', 'zho'], 'zh-tw': ['zht', 'chi'],
+        ja: ['jpn'], jpn: ['jpn'],
+        ko: ['kor'], kor: ['kor'],
+        sq: ['alb', 'sqi'], sl: ['slv'], sk: ['slo', 'slk'], ms: ['may', 'msa']
+    };
+    if (map[base]) return map[base];
+    var two = base.slice(0, 2);
+    if (map[two]) return map[two];
+    return [base.slice(0, 3)];
+}
+
+function normalizeStremioSubtitleResults(rawSubs, langCode, fallbackTitle) {
+    var out = [];
+    if (!Array.isArray(rawSubs)) {
+        return out;
+    }
+    var wantedCodes = mapIsoLangToStremioCodes(langCode);
+    var seenKeys = {};
+    for (var i = 0; i < rawSubs.length && out.length < 25; i++) {
+        var row = rawSubs[i];
+        if (!row || !row.url || !isDirectSubtitleDownloadUrl(row.url)) {
+            continue;
+        }
+        var rowLang = String(row.lang || '').trim().toLowerCase();
+        if (wantedCodes && wantedCodes.length > 0 && rowLang && wantedCodes.indexOf(rowLang) === -1) {
+            continue;
+        }
+        var fileBase = String(row.subtitleFileName || '').replace(/\.(?:srt|vtt|ass|ssa|sub)$/i, '').trim();
+        var title = cleanProbedMetaStr(
+            row.movieReleaseName ||
+            fileBase ||
+            row.release ||
+            fallbackTitle ||
+            'Subtitle Track'
+        );
+        if (fileBase) {
+            if (/(?:^|[\s._\-\[\(])HI(?:$|[\s._\-\]\)])/i.test(fileBase) && !/(?:^|[\s._\-\[\(])HI(?:$|[\s._\-\]\)])/i.test(title)) {
+                title += ' [HI]';
+            } else if (/(?:^|[\s._\-\[\(])SDH(?:$|[\s._\-\]\)])/i.test(fileBase) && !/(?:^|[\s._\-\[\(])SDH(?:$|[\s._\-\]\)])/i.test(title)) {
+                title += ' [SDH]';
+            } else if (/(?:^|[\s._\-\[\(])forced(?:$|[\s._\-\]\)])/i.test(fileBase) && !/(?:^|[\s._\-\[\(])forced(?:$|[\s._\-\]\)])/i.test(title)) {
+                title += ' [Forced]';
+            }
+        }
+        var finalTitle = title || ('Subtitle #' + (i + 1));
+        var effLang = rowLang || String(langCode || 'eng').slice(0, 10);
+        var dedupKey = effLang + '|' + finalTitle.toLowerCase().replace(/\s+/g, ' ').trim();
+        if (seenKeys[dedupKey]) {
+            continue;
+        }
+        seenKeys[dedupKey] = true;
+        out.push({
+            id: String(row.id || ('strem_' + i)),
+            fileId: '',
+            title: finalTitle,
+            lang: effLang,
+            format: 'srt',
+            downloads: Number(row.downloads || 0) || 0,
+            downloadUrl: String(row.url).trim(),
+            source: 'OpenSubtitles Free'
+        });
+    }
+    return out;
+}
+
 function normalizeSubtitleSearchResults(rawItems, sourceName) {
     var out = [];
     if (!Array.isArray(rawItems)) {
@@ -2320,14 +2486,15 @@ function normalizeSubtitleSearchResults(rawItems, sourceName) {
         var attrs = row.attributes || row;
         var files = Array.isArray(attrs.files) ? attrs.files : [];
         var firstFile = files[0] || {};
-        var dlUrl = String(
+        var rawCandidateUrl = String(
             attrs.SubDownloadLink ||
             attrs.downloadUrl ||
             attrs.url ||
             (attrs.SubtitlesLink && /\.(srt|vtt|gz)(\?|$)/i.test(String(attrs.SubtitlesLink)) ? attrs.SubtitlesLink : '') ||
             ''
         ).trim();
-        var fileId = firstFile.file_id || attrs.IDSubtitleFile || row.id || '';
+        var dlUrl = isDirectSubtitleDownloadUrl(rawCandidateUrl) ? rawCandidateUrl : '';
+        var fileId = firstFile.file_id || attrs.IDSubtitleFile || (!dlUrl ? row.id : '') || '';
         if (!dlUrl && !fileId) {
             continue;
         }
@@ -2407,7 +2574,7 @@ function fetchUrlBufferSafe(targetUrl, opts, callback, redirectsLeft) {
         }
         var mod = safeTarget.protocol === 'https:' ? https : http;
         var reqHdrs = {
-            'User-Agent': String(options.userAgent || 'VortixTV/2.2.8'),
+            'User-Agent': String(options.userAgent || 'VortixTV/2.2.9'),
             'Accept': String(options.accept || '*/*'),
             'Accept-Encoding': 'gzip, deflate'
         };
@@ -2516,7 +2683,7 @@ function buildRemoteSetupHtml(endpointUrl) {
     return [
         '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">',
         '<meta name="viewport" content="width=device-width,initial-scale=1">',
-        '<title>VortixTV v2.2.8 Companion Setup & Backup</title>',
+        '<title>VortixTV v2.2.9 Companion Setup & Backup</title>',
         '<style>',
         ':root{--bg:#060a14;--panel:#0f172a;--panel2:#131d33;--line:#1e293b;--accent:#38bdf8;--brand:#2563eb;--ok:#10b981;--warn:#f59e0b;--bad:#ef4444;--text:#f8fafc;--muted:#94a3b8;}',
         '*{box-sizing:border-box;}',
@@ -2569,7 +2736,7 @@ function buildRemoteSetupHtml(endpointUrl) {
         '</style></head><body><div class="wrap">',
         '<header class="hero"><div class="hero-top">',
         '<div class="brand">Vortix<span>TV</span> LAN Companion</div>',
-        '<span class="ver-pill">v2.2.8 &bull; ' + safeEndpointText + '</span>',
+        '<span class="ver-pill">v2.2.9 &bull; ' + safeEndpointText + '</span>',
         '</div><p class="hero-sub">Configure portals, API integrations, subtitles, cross-device sync codes, backups, and DVR recordings directly from your phone or computer.</p></header>',
         '<section class="pin-bar" aria-label="TV Pairing PIN">',
         '<div class="pin-left"><span class="pin-label">🔑 4-Digit TV Pairing PIN (Required)</span>',
@@ -2622,7 +2789,11 @@ function buildRemoteSetupHtml(endpointUrl) {
         '<div><label>Trakt Username</label><input id="traktUser" placeholder="username"></div>',
         '<div><label>Trakt Access Token</label><input id="traktToken" type="password" placeholder="Optional OAuth token"></div>',
         '</div>',
-        '<label>OpenSubtitles API Key (Optional for Online Search)</label><input id="openSubKey" type="password" placeholder="Optional OpenSubtitles REST API key">',
+        '<label>OpenSubtitles API Key (Optional — Free Keyless Search Built-In)</label><input id="openSubKey" type="password" placeholder="Optional OpenSubtitles.com REST API key">',
+        '<div class="row">',
+        '<div><label>OpenSubtitles Username (Optional)</label><input id="openSubUser" placeholder="OpenSubtitles username"></div>',
+        '<div><label>OpenSubtitles Password (Optional)</label><input id="openSubPass" type="password" placeholder="OpenSubtitles password"></div>',
+        '</div>',
         '<button class="sec" onclick="pushIntegrations()">💾 Save Integrations to TV</button>',
         '<div id="integrationsStatus" class="msg"></div></div>',
         '<div class="card"><div class="card-hdr"><h3>External Subtitle Upload (.SRT / .VTT)</h3><span class="card-tag">Max 5 MB</span></div>',
@@ -2659,7 +2830,7 @@ function buildRemoteSetupHtml(endpointUrl) {
         'var uploadedM3uName="";var uploadedM3uRaw="";var uploadedSubName="";var uploadedSubRaw="";var uploadedBackupRaw="";',
         'function showTab(name){var tabs=["portals","integrations","sync","media"];for(var i=0;i<tabs.length;i++){var t=tabs[i];var btn=document.getElementById("tab-btn-"+t);var pan=document.getElementById("sec-"+t);if(btn)btn.className="tab-btn"+(t===name?" active":"");if(pan)pan.className="tab-panel"+(t===name?" active":"");}}',
         'function verifyPinAction(){var pin=document.getElementById("pin").value;var b=document.getElementById("pinVerifyBadge");if(!pin){b.className="pin-badge err";b.textContent="Enter 4-Digit PIN";return;}b.textContent="Checking...";fetch("/remote-setup",{method:"POST",headers:{"Content-Type":"application/json","X-Vortix-Pin":pin},body:JSON.stringify({action:"verify_pin",pin:pin})}).then(function(r){return r.json();}).then(function(d){if(d.ok){b.className="pin-badge ok";b.textContent="Paired with TV ✓";}else{b.className="pin-badge err";b.textContent="✕ "+(d.error||"Invalid PIN");}}).catch(function(e){b.className="pin-badge err";b.textContent="✕ "+e.message;});}',
-        'function pushIntegrations(){var pin=document.getElementById("pin").value;var st=document.getElementById("integrationsStatus");st.textContent="⏳ Sending API keys to TV...";fetch("/remote-setup",{method:"POST",headers:{"Content-Type":"application/json","X-Vortix-Pin":pin},body:JSON.stringify({action:"save_integrations",pin:pin,tmdbApiKey:document.getElementById("tmdbKey").value,traktUser:document.getElementById("traktUser").value,traktToken:document.getElementById("traktToken").value,openSubApiKey:document.getElementById("openSubKey").value})}).then(function(r){return r.json();}).then(function(d){st.textContent=d.ok?"✓ API keys queued for TV! Settings will update automatically.":"✕ "+(d.error||"Failed");}).catch(function(e){st.textContent="✕ "+e.message;});}',
+        'function pushIntegrations(){var pin=document.getElementById("pin").value;var st=document.getElementById("integrationsStatus");st.textContent="⏳ Sending API keys to TV...";fetch("/remote-setup",{method:"POST",headers:{"Content-Type":"application/json","X-Vortix-Pin":pin},body:JSON.stringify({action:"save_integrations",pin:pin,tmdbApiKey:document.getElementById("tmdbKey").value,traktUser:document.getElementById("traktUser").value,traktToken:document.getElementById("traktToken").value,openSubApiKey:document.getElementById("openSubKey").value,openSubUser:document.getElementById("openSubUser").value,openSubPass:document.getElementById("openSubPass").value})}).then(function(r){return r.json();}).then(function(d){st.textContent=d.ok?"✓ API keys queued for TV! Settings will update automatically.":"✕ "+(d.error||"Failed");}).catch(function(e){st.textContent="✕ "+e.message;});}',
         'function pushLanSyncCode(){var pin=document.getElementById("pin").value;var raw=String(document.getElementById("syncCodeInput").value||"").trim();var code=String(document.getElementById("syncLanCode").value||"").trim();var st=document.getElementById("syncCodeStatus");if(!raw&&!code){st.textContent="⚠ Paste a VTX1:... sync code or enter a 6-digit code.";return;}st.textContent="⏳ Pushing sync code to TV...";fetch("/remote-setup",{method:"POST",headers:{"Content-Type":"application/json","X-Vortix-Pin":pin},body:JSON.stringify({action:"push_sync_code",pin:pin,code:code,payload:raw})}).then(function(r){return r.json();}).then(function(d){if(d.ok){if(d.code)document.getElementById("syncLanCode").value=d.code;st.textContent="✓ Sync code sent to TV ("+(d.code||"VTX1")+")!";}else{st.textContent="✕ "+(d.error||"Failed");}}).catch(function(e){st.textContent="✕ "+e.message;});}',
         'function pullLanSyncCode(){var pin=document.getElementById("pin").value;var code=String(document.getElementById("syncLanCode").value||"").trim();var st=document.getElementById("syncCodeStatus");st.textContent="⏳ Fetching sync payload...";fetch("/remote-setup",{method:"POST",headers:{"Content-Type":"application/json","X-Vortix-Pin":pin},body:JSON.stringify({action:"pull_sync_code",pin:pin,code:code})}).then(function(r){return r.json();}).then(function(d){if(d.ok){if(d.code)document.getElementById("syncLanCode").value=d.code;if(d.payload)document.getElementById("syncCodeInput").value=d.payload;st.textContent="✓ Sync payload loaded"+(d.code?" (Code: "+d.code+")":"")+".";}else{st.textContent="✕ "+(d.error||"Not found");}}).catch(function(e){st.textContent="✕ "+e.message;});}',
         'function syncType(){var t=document.getElementById("type").value;document.getElementById("grp-stalker").style.display=(t==="stalker"?"block":"none");document.getElementById("grp-xtream").style.display=(t==="xtream"?"block":"none");document.getElementById("grp-m3u").style.display=(t==="m3u"?"block":"none");}',
@@ -5696,6 +5867,10 @@ function startProxyServer(port) {
     server = http.createServer(function(req, res) {
         res.setHeader('Access-Control-Allow-Origin', '*');
         res.setHeader('Access-Control-Allow-Headers', '*');
+        var reqAllowHdrs = String((req.headers && req.headers['access-control-request-headers']) || '').trim();
+        if (reqAllowHdrs) {
+            res.setHeader('Access-Control-Allow-Headers', reqAllowHdrs);
+        }
         res.setHeader('Access-Control-Expose-Headers', '*');
         res.setHeader('Access-Control-Allow-Methods', 'GET, POST, HEAD, OPTIONS');
         if (req.method === 'OPTIONS') {
@@ -6524,7 +6699,9 @@ function startProxyServer(port) {
                                 tmdbApiKey: String(parsedCfg.tmdbApiKey || '').trim().slice(0, 256),
                                 traktUser: String(parsedCfg.traktUser || '').trim().slice(0, 128),
                                 traktToken: String(parsedCfg.traktToken || '').trim().slice(0, 512),
-                                openSubApiKey: String(parsedCfg.openSubApiKey || '').trim().slice(0, 256)
+                                openSubApiKey: String(parsedCfg.openSubApiKey || '').trim().slice(0, 256),
+                                openSubUser: String(parsedCfg.openSubUser || '').trim().slice(0, 128),
+                                openSubPass: String(parsedCfg.openSubPass || '').slice(0, 256)
                             };
                             res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
                             res.end(JSON.stringify({ ok: true, ts: pendingRemoteIntegrations.ts }));
@@ -7161,19 +7338,30 @@ function startProxyServer(port) {
                     method: 'POST',
                     maxBytes: 65536,
                     timeoutMs: 8000,
-                    userAgent: 'VortixTV v2.2.8',
+                    userAgent: 'VortixTV v2.2.9',
                     headers: { 'Api-Key': apiKey, 'Content-Type': 'application/json', 'Accept': 'application/json' },
                     bodyText: JSON.stringify({ username: username, password: password })
                 }, function(lErr, lRes) {
+                    var lHdrs = (lRes && lRes.headers) || {};
+                    var kongId = String(lHdrs['x-kong-request-id'] || '');
+                    var cfRay = String(lHdrs['cf-ray'] || '');
                     if (lErr || !lRes || lRes.statusCode >= 400) {
+                        var errMsg = lErr ? lErr.message : ('OpenSubtitles login HTTP ' + (lRes ? lRes.statusCode : 0));
+                        try {
+                            var errBody = lRes && lRes.buffer ? JSON.parse(lRes.buffer.toString('utf8') || '{}') : null;
+                            if (errBody && (errBody.message || errBody.error)) {
+                                errMsg = 'OpenSubtitles HTTP ' + lRes.statusCode + ': ' + String(errBody.message || errBody.error);
+                            }
+                        } catch (eLParse) {}
                         res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-                        res.end(JSON.stringify({ ok: false, error: lErr ? lErr.message : ('Login failed HTTP ' + (lRes ? lRes.statusCode : 0)) }));
+                        res.end(JSON.stringify({ ok: false, error: errMsg, statusCode: lRes ? lRes.statusCode : 0, kongRequestId: kongId, cfRay: cfRay }));
                         return;
                     }
                     try {
                         var lj = JSON.parse(lRes.buffer.toString('utf8') || '{}');
+                        var safeBase = sanitizeOpenSubBaseHost(lj && lj.base_url);
                         res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-                        res.end(JSON.stringify({ ok: Boolean(lj && lj.token), token: (lj && lj.token) || '', user: (lj && lj.user) || null }));
+                        res.end(JSON.stringify({ ok: Boolean(lj && lj.token), token: (lj && lj.token) || '', baseUrl: safeBase, user: (lj && lj.user) || null }));
                     } catch (eLj) {
                         res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
                         res.end(JSON.stringify({ ok: false, error: 'Invalid OpenSubtitles login response' }));
@@ -7195,103 +7383,165 @@ function startProxyServer(port) {
             var subImdbId = String((parsedUrl.query && parsedUrl.query.imdb_id) || '').trim().replace(/[^a-zA-Z0-9]/g, '');
             var subSeason = String((parsedUrl.query && parsedUrl.query.season) || '').replace(/[^0-9]/g, '');
             var subEpisode = String((parsedUrl.query && parsedUrl.query.episode) || '').replace(/[^0-9]/g, '');
+            var subType = String((parsedUrl.query && parsedUrl.query.type) || '').trim().toLowerCase();
             var osApiKey = String(req.headers['x-opensubtitles-key'] || (parsedUrl.query && parsedUrl.query.apikey) || '').trim();
+            var osSearchToken = String(req.headers['x-opensubtitles-token'] || '').trim();
+            var osSearchBase = sanitizeOpenSubBaseHost(req.headers['x-opensubtitles-base-url'] || '');
             if (!subQ && !subTmdbId && !subImdbId) {
                 res.writeHead(400, { 'Content-Type': 'application/json' });
                 res.end(JSON.stringify({ ok: false, results: [], error: 'Missing query or media ID' }));
                 return;
             }
-            var runWyzieFallback = function() {
-                var wyzId = subTmdbId || subImdbId;
-                var wyzBase = 'https://sub.wyzie.ru/search?';
-                var wyzParams = [];
-                if (wyzId) {
-                    wyzParams.push('id=' + encodeURIComponent(wyzId));
-                } else {
-                    wyzParams.push('query=' + encodeURIComponent(subQ));
+            var cleanedMeta = cleanSubtitleSearchTitle(subQ);
+            var effSeason = subSeason || cleanedMeta.season;
+            var effEpisode = subEpisode || cleanedMeta.episode;
+            var runKeylessStremioSearch = function() {
+                var fetchStremioSubsForImdb = function(imdbCode, mediaKind, onEmptyFallback) {
+                    var normImdb = /^tt\d+$/i.test(imdbCode) ? imdbCode.toLowerCase() : ('tt' + String(imdbCode).replace(/[^0-9]/g, ''));
+                    var isSer = (mediaKind === 'series');
+                    var stremPath = isSer ?
+                        ('series/' + encodeURIComponent(normImdb + ':' + (effSeason || '1') + ':' + (effEpisode || '1')) + '.json') :
+                        ('movie/' + encodeURIComponent(normImdb) + '.json');
+                    fetchUrlBufferSafe('https://opensubtitles-v3.strem.io/subtitles/' + stremPath, {
+                        maxBytes: 2097152,
+                        timeoutMs: 9000,
+                        userAgent: 'VortixTV/2.2.9',
+                        headers: { 'Accept': 'application/json' }
+                    }, function(sErr, sRes) {
+                        if (sErr || !sRes || sRes.statusCode >= 400) {
+                            if (typeof onEmptyFallback === 'function') {
+                                onEmptyFallback();
+                                return;
+                            }
+                            res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                            res.end(JSON.stringify({
+                                ok: false,
+                                results: [],
+                                error: sErr ? sErr.message : ('Keyless subtitle search HTTP ' + (sRes ? sRes.statusCode : 0))
+                            }));
+                            return;
+                        }
+                        try {
+                            var parsedStrem = JSON.parse(sRes.buffer.toString('utf8') || '{}');
+                            var normStrem = normalizeStremioSubtitleResults(parsedStrem.subtitles || [], subLang, cleanedMeta.title || subQ);
+                            if (normStrem.length === 0 && typeof onEmptyFallback === 'function') {
+                                onEmptyFallback();
+                                return;
+                            }
+                            res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                            res.end(JSON.stringify({ ok: true, results: normStrem, provider: 'stremio-opensubtitles-v3', imdbId: normImdb }));
+                        } catch (eStP) {
+                            if (typeof onEmptyFallback === 'function') {
+                                onEmptyFallback();
+                                return;
+                            }
+                            res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                            res.end(JSON.stringify({ ok: false, results: [], error: 'Failed to parse online subtitle results' }));
+                        }
+                    });
+                };
+                if (subImdbId && /^(?:tt)?\d{5,10}$/i.test(subImdbId)) {
+                    var initImdbKind = (subType === 'series' || (effSeason && effEpisode)) ? 'series' : 'movie';
+                    fetchStremioSubsForImdb(subImdbId, initImdbKind, function() {
+                        fetchStremioSubsForImdb(subImdbId, initImdbKind === 'series' ? 'movie' : 'series');
+                    });
+                    return;
                 }
-                if (subSeason && subEpisode) {
-                    wyzParams.push('season=' + encodeURIComponent(subSeason));
-                    wyzParams.push('episode=' + encodeURIComponent(subEpisode));
+                var searchTerm = cleanedMeta.title || subQ;
+                if (!searchTerm) {
+                    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                    res.end(JSON.stringify({ ok: false, results: [], error: 'Enter a movie or episode title to search subtitles' }));
+                    return;
                 }
-                if (subLang && subLang !== 'all') {
-                    wyzParams.push('language=' + encodeURIComponent(subLang.slice(0, 2)));
-                }
-                fetchUrlBufferSafe(wyzBase + wyzParams.join('&'), {
-                    maxBytes: 2097152,
-                    timeoutMs: 9000,
-                    userAgent: 'VortixTV/2.3',
-                    headers: { 'Accept': 'application/json' }
-                }, function(wErr, wRes) {
-                    if (wErr || !wRes || wRes.statusCode >= 400) {
-                        res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-                        res.end(JSON.stringify({
-                            ok: false,
-                            results: [],
-                            error: wErr ? wErr.message : ('Wyzie subtitle search HTTP ' + (wRes ? wRes.statusCode : 0) + '. Add a free OpenSubtitles.com API key in Settings for title search.')
-                        }));
-                        return;
-                    }
-                    try {
-                        var parsedWyz = JSON.parse(wRes.buffer.toString('utf8') || '[]');
-                        var wyzArr = Array.isArray(parsedWyz) ? parsedWyz : (Array.isArray(parsedWyz.subtitles) ? parsedWyz.subtitles : []);
-                        var outWyz = [];
-                        for (var wi = 0; wi < wyzArr.length && outWyz.length < 30; wi++) {
-                            var wr = wyzArr[wi];
-                            if (!wr || !wr.url) continue;
-                            outWyz.push({
-                                id: String(wr.id || ('wyz_' + wi)),
-                                title: String(wr.display || wr.release || wr.fileName || subQ || 'Subtitle'),
-                                lang: String(wr.language || subLang || 'en').slice(0, 10),
-                                format: String(wr.format || 'srt').toLowerCase(),
-                                downloads: Number(wr.downloads || 0),
-                                url: String(wr.url),
-                                source: 'Wyzie Subs'
-                            });
+                var primaryKind = (subType === 'series' || (effSeason && effEpisode)) ? 'series' : 'movie';
+                var secondaryKind = primaryKind === 'series' ? 'movie' : 'series';
+                var resolveViaCinemeta = function(kind, allowFallback) {
+                    var cmUrl = 'https://v3-cinemeta.strem.io/catalog/' + kind + '/top/search=' + encodeURIComponent(searchTerm) + '.json';
+                    fetchUrlBufferSafe(cmUrl, {
+                        maxBytes: 1048576,
+                        timeoutMs: 7000,
+                        userAgent: 'VortixTV/2.2.9',
+                        headers: { 'Accept': 'application/json' }
+                    }, function(cErr, cRes) {
+                        var pickedImdb = '';
+                        if (!cErr && cRes && cRes.statusCode === 200) {
+                            try {
+                                var cmJson = JSON.parse(cRes.buffer.toString('utf8') || '{}');
+                                var metas = Array.isArray(cmJson.metas) ? cmJson.metas : [];
+                                var lowQ = searchTerm.toLowerCase();
+                                for (var mi = 0; mi < metas.length; mi++) {
+                                    var m = metas[mi];
+                                    var mid = String((m && (m.imdb_id || m.id)) || '');
+                                    if (!/^tt\d+$/i.test(mid)) continue;
+                                    var mName = String((m && m.name) || '').toLowerCase();
+                                    var mRel = String((m && m.releaseInfo) || '');
+                                    if (!pickedImdb) pickedImdb = mid;
+                                    if (cleanedMeta.year && mRel.indexOf(cleanedMeta.year) !== -1 && (mName === lowQ || mName.indexOf(lowQ) !== -1 || lowQ.indexOf(mName) !== -1)) {
+                                        pickedImdb = mid;
+                                        break;
+                                    }
+                                    if (mName === lowQ) {
+                                        pickedImdb = mid;
+                                        if (!cleanedMeta.year) break;
+                                    }
+                                }
+                            } catch (eCmP) {}
+                        }
+                        if (pickedImdb) {
+                            fetchStremioSubsForImdb(pickedImdb, kind, allowFallback ? function() {
+                                resolveViaCinemeta(secondaryKind, false);
+                            } : null);
+                            return;
+                        }
+                        if (allowFallback) {
+                            resolveViaCinemeta(secondaryKind, false);
+                            return;
                         }
                         res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-                        res.end(JSON.stringify({ ok: true, results: outWyz }));
-                    } catch (eWyzP) {
-                        res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-                        res.end(JSON.stringify({ ok: false, results: [], error: 'Failed to parse Wyzie subtitle results' }));
-                    }
-                });
+                        res.end(JSON.stringify({ ok: true, results: [], provider: 'stremio-opensubtitles-v3' }));
+                    });
+                };
+                resolveViaCinemeta(primaryKind, true);
             };
             if (osApiKey) {
                 var osParams = [];
                 if (subTmdbId) osParams.push('tmdb_id=' + encodeURIComponent(subTmdbId));
                 else if (subImdbId) osParams.push('imdb_id=' + encodeURIComponent(subImdbId.replace(/^tt/i, '')));
-                if (subQ) osParams.push('query=' + encodeURIComponent(subQ));
-                if (subSeason) osParams.push('season_number=' + encodeURIComponent(subSeason));
-                if (subEpisode) osParams.push('episode_number=' + encodeURIComponent(subEpisode));
+                if (cleanedMeta.title || subQ) osParams.push('query=' + encodeURIComponent(cleanedMeta.title || subQ));
+                if (effSeason) osParams.push('season_number=' + encodeURIComponent(effSeason));
+                if (effEpisode) osParams.push('episode_number=' + encodeURIComponent(effEpisode));
                 if (subLang && subLang !== 'all') osParams.push('languages=' + encodeURIComponent(subLang.slice(0, 2)));
-                var v1Url = 'https://api.opensubtitles.com/api/v1/subtitles?' + osParams.join('&');
+                var v1Url = 'https://' + osSearchBase + '/api/v1/subtitles?' + osParams.join('&');
+                var v1Hdrs = { 'Api-Key': osApiKey, 'Accept': 'application/json' };
+                if (osSearchToken) {
+                    v1Hdrs.Authorization = 'Bearer ' + osSearchToken;
+                }
                 fetchUrlBufferSafe(v1Url, {
                     maxBytes: 1048576,
                     timeoutMs: 7000,
-                    userAgent: 'VortixTV v2.2.8',
-                    headers: { 'Api-Key': osApiKey, 'Accept': 'application/json' }
+                    userAgent: 'VortixTV v2.2.9',
+                    headers: v1Hdrs
                 }, function(osErr, osRes) {
                     if (osErr || !osRes || osRes.statusCode >= 400) {
-                        runWyzieFallback();
+                        runKeylessStremioSearch();
                         return;
                     }
                     try {
                         var parsedV1 = JSON.parse(osRes.buffer.toString('utf8'));
                         var normV1 = normalizeSubtitleSearchResults(parsedV1.data || [], 'OpenSubtitles v1');
-                        if (normV1.length === 0 && (subTmdbId || subImdbId)) {
-                            runWyzieFallback();
+                        if (normV1.length === 0) {
+                            runKeylessStremioSearch();
                             return;
                         }
                         res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-                        res.end(JSON.stringify({ ok: true, results: normV1 }));
+                        res.end(JSON.stringify({ ok: true, results: normV1, provider: 'opensubtitles-v1' }));
                     } catch (eV1) {
-                        runWyzieFallback();
+                        runKeylessStremioSearch();
                     }
                 });
                 return;
             }
-            runWyzieFallback();
+            runKeylessStremioSearch();
             return;
         }
 
@@ -7301,11 +7551,13 @@ function startProxyServer(port) {
                 res.end(JSON.stringify({ ok: false, error: 'Restricted to TV loopback' }));
                 return;
             }
-            var dlTarget = String((parsedUrl.query && parsedUrl.query.url) || '').trim();
+            var rawDlTarget = String((parsedUrl.query && parsedUrl.query.url) || '').trim();
+            var dlTarget = isDirectSubtitleDownloadUrl(rawDlTarget) ? rawDlTarget : '';
             var dlFileId = String((parsedUrl.query && parsedUrl.query.file_id) || '').replace(/[^0-9]/g, '');
             var dlLangHint = String((parsedUrl.query && parsedUrl.query.lang) || '').trim();
             var osFetchKey = String(req.headers['x-opensubtitles-key'] || '').trim();
             var osJwtToken = String(req.headers['x-opensubtitles-token'] || '').trim();
+            var osFetchBase = sanitizeOpenSubBaseHost(req.headers['x-opensubtitles-base-url'] || '');
             var sendRawSubtitlePayload = function(rawBuf, titleHint) {
                 decompressArchiveOrEncodingBuffer(rawBuf, '', function(decBuf) {
                     var finalSubBuf = decBuf || rawBuf;
@@ -7320,22 +7572,46 @@ function startProxyServer(port) {
                     res.end(JSON.stringify({ ok: true, format: subCheck.format, name: subCheck.name, rawText: subCheck.rawText }));
                 });
             };
-            if (dlFileId && osFetchKey && !dlTarget) {
+            if (dlFileId && osFetchKey) {
                 var dlHeaders = { 'Api-Key': osFetchKey, 'Content-Type': 'application/json', 'Accept': 'application/json' };
                 if (osJwtToken) {
                     dlHeaders.Authorization = 'Bearer ' + osJwtToken;
                 }
-                fetchUrlBufferSafe('https://api.opensubtitles.com/api/v1/download', {
+                fetchUrlBufferSafe('https://' + osFetchBase + '/api/v1/download', {
                     method: 'POST',
                     maxBytes: 262144,
-                    timeoutMs: 7000,
-                    userAgent: 'VortixTV v2.2.8',
+                    timeoutMs: 8000,
+                    userAgent: 'VortixTV v2.2.9',
                     headers: dlHeaders,
                     bodyText: JSON.stringify({ file_id: Number(dlFileId) })
                 }, function(dlLinkErr, dlLinkRes) {
+                    var dlResHdrs = (dlLinkRes && dlLinkRes.headers) || {};
+                    var dlKongId = String(dlResHdrs['x-kong-request-id'] || '');
+                    var dlCfRay = String(dlResHdrs['cf-ray'] || '');
                     if (dlLinkErr || !dlLinkRes || dlLinkRes.statusCode >= 400) {
-                        res.writeHead(502, { 'Content-Type': 'application/json' });
-                        res.end(JSON.stringify({ ok: false, error: dlLinkErr ? dlLinkErr.message : 'OpenSubtitles download link error' }));
+                        var statusNum = dlLinkRes ? dlLinkRes.statusCode : 0;
+                        var osDetail = '';
+                        try {
+                            var errJson = dlLinkRes && dlLinkRes.buffer ? JSON.parse(dlLinkRes.buffer.toString('utf8') || '{}') : null;
+                            if (errJson && (errJson.message || errJson.error)) {
+                                osDetail = String(errJson.message || errJson.error);
+                            }
+                        } catch (eOsDlErr) {}
+                        var needsLogin = (statusNum === 401 || statusNum === 406) && !osJwtToken;
+                        var msgOut = dlLinkErr ? dlLinkErr.message : (
+                            'OpenSubtitles download HTTP ' + statusNum +
+                            (osDetail ? (': ' + osDetail) : '') +
+                            (needsLogin ? ' — Add your OpenSubtitles Username & Password in Settings to sign in' : '')
+                        );
+                        res.writeHead(statusNum >= 400 ? statusNum : 502, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                        res.end(JSON.stringify({
+                            ok: false,
+                            error: msgOut,
+                            statusCode: statusNum,
+                            needsLogin: needsLogin,
+                            kongRequestId: dlKongId,
+                            cfRay: dlCfRay
+                        }));
                         return;
                     }
                     try {
@@ -7345,13 +7621,13 @@ function startProxyServer(port) {
                             res.end(JSON.stringify({ ok: false, error: 'Missing subtitle download link' }));
                             return;
                         }
-                        fetchUrlBufferSafe(String(linkJson.link), { maxBytes: 5242880, timeoutMs: 8000 }, function(fErr, fRes) {
+                        fetchUrlBufferSafe(String(linkJson.link), { maxBytes: 5242880, timeoutMs: 8000, userAgent: 'VortixTV v2.2.9' }, function(fErr, fRes) {
                             if (fErr || !fRes || fRes.statusCode >= 400) {
                                 res.writeHead(502, { 'Content-Type': 'application/json' });
-                                res.end(JSON.stringify({ ok: false, error: fErr ? fErr.message : 'Download failed' }));
+                                res.end(JSON.stringify({ ok: false, error: fErr ? fErr.message : ('Download failed HTTP ' + (fRes ? fRes.statusCode : 0)) }));
                                 return;
                             }
-                            sendRawSubtitlePayload(fRes.buffer, parsedUrl.query.title || 'Online Subtitle');
+                            sendRawSubtitlePayload(fRes.buffer, linkJson.file_name || parsedUrl.query.title || 'Online Subtitle');
                         });
                     } catch (eDlP) {
                         res.writeHead(502, { 'Content-Type': 'application/json' });
@@ -7362,10 +7638,10 @@ function startProxyServer(port) {
             }
             if (!dlTarget) {
                 res.writeHead(400, { 'Content-Type': 'application/json' });
-                res.end(JSON.stringify({ ok: false, error: 'Missing subtitle url' }));
+                res.end(JSON.stringify({ ok: false, error: 'Missing direct subtitle download URL or OpenSubtitles API key' }));
                 return;
             }
-            fetchUrlBufferSafe(dlTarget, { maxBytes: 5242880, timeoutMs: 8000, userAgent: 'VortixTV/2.3' }, function(sErr, sRes) {
+            fetchUrlBufferSafe(dlTarget, { maxBytes: 5242880, timeoutMs: 8000, userAgent: 'VortixTV/2.2.9' }, function(sErr, sRes) {
                 if (sErr || !sRes || sRes.statusCode >= 400) {
                     res.writeHead(502, { 'Content-Type': 'application/json' });
                     res.end(JSON.stringify({ ok: false, error: sErr ? sErr.message : ('HTTP ' + (sRes ? sRes.statusCode : 0)) }));
@@ -10669,6 +10945,11 @@ module.exports = {
     stopTsHlsSession: stopTsHlsSession,
     buildRemoteSetupHtml: buildRemoteSetupHtml,
     normalizeSubtitleSearchResults: normalizeSubtitleSearchResults,
+    isDirectSubtitleDownloadUrl: isDirectSubtitleDownloadUrl,
+    sanitizeOpenSubBaseHost: sanitizeOpenSubBaseHost,
+    cleanSubtitleSearchTitle: cleanSubtitleSearchTitle,
+    mapIsoLangToStremioCodes: mapIsoLangToStremioCodes,
+    normalizeStremioSubtitleResults: normalizeStremioSubtitleResults,
     generateLanSyncCode: generateLanSyncCode,
     isLikelyHlsUrlStr: isLikelyHlsUrlStr,
     parseHlsPlaylistText: parseHlsPlaylistText,
