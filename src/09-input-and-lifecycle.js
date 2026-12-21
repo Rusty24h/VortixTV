@@ -699,6 +699,18 @@
                                 var leftType = (tabLeftEl === tabProvXtreamEl) ? 'xtream' : ((tabLeftEl === tabProvM3uEl) ? 'm3u' : 'stalker');
                                 setSettingsProviderType(leftType);
                             }
+                        } else if (settingsGrid[settingsRow] && settingsGrid[settingsRow][settingsCol] && settingsGrid[settingsRow][settingsCol].getAttribute && settingsGrid[settingsRow][settingsCol].getAttribute('data-sub-color')) {
+                            if (settingsCol !== prevColLeft) {
+                                var leftSwatchColor = settingsGrid[settingsRow][settingsCol].getAttribute('data-sub-color');
+                                if (SUBTITLE_COLOR_META[leftSwatchColor]) {
+                                    subtitleColor = leftSwatchColor;
+                                    safeSetStorage('cfg_sub_color', subtitleColor);
+                                    applySubtitleAppearance();
+                                }
+                            }
+                            if (settingsGrid[settingsRow].length > 1) {
+                                settingsLastColRatio = settingsCol / (settingsGrid[settingsRow].length - 1);
+                            }
                         } else if (settingsGrid[settingsRow] && settingsGrid[settingsRow].length > 1) {
                             settingsLastColRatio = settingsCol / (settingsGrid[settingsRow].length - 1);
                         }
@@ -718,6 +730,18 @@
                                 var tabRightEl = settingsGrid[settingsRow][settingsCol];
                                 var rightType = (tabRightEl === tabProvXtreamEl) ? 'xtream' : ((tabRightEl === tabProvM3uEl) ? 'm3u' : 'stalker');
                                 setSettingsProviderType(rightType);
+                            }
+                        } else if (settingsGrid[settingsRow] && settingsGrid[settingsRow][settingsCol] && settingsGrid[settingsRow][settingsCol].getAttribute && settingsGrid[settingsRow][settingsCol].getAttribute('data-sub-color')) {
+                            if (settingsCol !== prevColRight) {
+                                var rightSwatchColor = settingsGrid[settingsRow][settingsCol].getAttribute('data-sub-color');
+                                if (SUBTITLE_COLOR_META[rightSwatchColor]) {
+                                    subtitleColor = rightSwatchColor;
+                                    safeSetStorage('cfg_sub_color', subtitleColor);
+                                    applySubtitleAppearance();
+                                }
+                            }
+                            if (settingsGrid[settingsRow].length > 1) {
+                                settingsLastColRatio = settingsCol / (settingsGrid[settingsRow].length - 1);
                             }
                         } else if (settingsGrid[settingsRow] && settingsGrid[settingsRow].length > 1) {
                             settingsLastColRatio = settingsCol / (settingsGrid[settingsRow].length - 1);
@@ -800,7 +824,7 @@
                         bufferModePref = selBufferModeEl.value;
                         safeSetStorage('cfg_buffer_mode', bufferModePref);
                     } else if (focusedEl === selStartupModeEl) {
-                        var startModes = ['last_channel', 'profile_picker', 'guide', 'favorites'];
+                        var startModes = ['last_channel', 'home', 'guide', 'favorites', 'profile_picker'];
                         var curSM = startModes.indexOf(selStartupModeEl.value);
                         selStartupModeEl.value = startModes[(curSM + 1) % startModes.length];
                         startupModePref = selStartupModeEl.value;
@@ -835,6 +859,11 @@
                         selPrefSubLangEl.value = subLangOpts[(curSL + 1) % subLangOpts.length];
                         prefSubLang = selPrefSubLangEl.value;
                         safeSetStorage('cfg_pref_sub_lang', prefSubLang);
+                    } else if (typeof selAutoOnlineSubEl !== 'undefined' && focusedEl === selAutoOnlineSubEl) {
+                        autoOnlineSubPref = (String(selAutoOnlineSubEl.value) === 'on') ? 'off' : 'on';
+                        selAutoOnlineSubEl.value = autoOnlineSubPref;
+                        safeSetStorage('cfg_auto_online_sub', autoOnlineSubPref);
+                        showToast(autoOnlineSubPref === 'on' ? '🌐 Auto-Fetch Online Subtitles: ON' : '🌐 Auto-Fetch Online Subtitles: OFF');
                     } else if (focusedEl === selPlaylistAutoUpdateEl) {
                         var autoUpdOpts = ['startup', '6h', '12h', '24h', 'off'];
                         var curAU = autoUpdOpts.indexOf(String(selPlaylistAutoUpdateEl.value));
@@ -1470,7 +1499,7 @@
                     }
                     if (seekTargetMs !== null && (isPlayingVod || isPlayingCatchup)) {
                         cancelPendingVodSeek();
-                    } else if ((isPlayingVod || isPlayingCatchup) && (typeof isVodMiniPipEnabled !== 'function' || !isVodMiniPipEnabled())) {
+                    } else if (isPlayingVod || isPlayingCatchup) {
                         if (isPlayingVod && currentPlayingItem && currentPlayingItem.id && vodCurrentMs > 15000 && vodDurationMs > 0) {
                             saveResumeTime(currentPlayingItem.id, vodCurrentMs / 1000, vodDurationMs / 1000);
                         }
@@ -1589,6 +1618,11 @@
                 }
                 return;
             }
+            if (homeHubOpen && activeCol === 'home' && typeof handleHomeHubKeydown === 'function') {
+                if (handleHomeHubKeydown({ uiPrev: uiPrev, uiNext: uiNext, isUp: isUp, isDown: isDown, isEnter: isEnter, isBack: isBack })) {
+                    return;
+                }
+            }
             if (uiPrev) {
                 if (activeCol === 'info') {
                     if (infoFocusZone === 'chips') {
@@ -1613,8 +1647,13 @@
                         updateColumnFocusClasses();
                     }
                 } else if (activeCol === 'items') {
-                    if (isPosterGridNavActive() && currentItems.length > 0) {
-                        if (itemIdx % 3 === 0) {
+                    if (itemsHeaderBtnFocused) {
+                        itemsHeaderBtnFocused = false;
+                        activeCol = 'cats';
+                        updateColumnFocusClasses();
+                    } else if (isPosterGridNavActive() && currentItems.length > 0) {
+                        var gridColsLeft = (typeof getPosterGridCols === 'function') ? getPosterGridCols() : 4;
+                        if (itemIdx % gridColsLeft === 0) {
                             if (!stepOutSeries()) {
                                 activeCol = 'cats';
                                 updateColumnFocusClasses();
@@ -1644,6 +1683,15 @@
                 }
             } else if (uiNext) {
                 if (activeCol === 'modes') {
+                    if (modes[modeIdx] && modes[modeIdx].id === 'home') {
+                        if (typeof openHomeHub === 'function') {
+                            openHomeHub();
+                        }
+                        return;
+                    }
+                    if (homeHubOpen && typeof closeHomeHub === 'function') {
+                        closeHomeHub(true);
+                    }
                     if (modes[modeIdx] && isContentModeId(modes[modeIdx].id) && modeIdx !== lastContentModeIdx) {
                         switchMode(modeIdx);
                     } else {
@@ -1663,9 +1711,14 @@
                     updateColumnFocusClasses();
                     selectCategory(catIdx, false, true);
                 } else if (activeCol === 'items') {
-                    if (isPosterGridNavActive() && currentItems.length > 0) {
-                        if (itemIdx % 3 === 2 || itemIdx === currentItems.length - 1) {
-                            if (quickActionButtons.length > 0 || discoveryChipButtons.length > 0 || canElementScrollVertically(previewDescEl)) {
+                    if (itemsHeaderBtnFocused) {
+                        itemsHeaderBtnFocused = false;
+                        updateColumnFocusClasses();
+                    } else if (isPosterGridNavActive() && currentItems.length > 0) {
+                        var gridColsRight = (typeof getPosterGridCols === 'function') ? getPosterGridCols() : 4;
+                        var cinemaHiddenInfo = Boolean(typeof isCinemaGridActive === 'function' && isCinemaGridActive());
+                        if (itemIdx % gridColsRight === (gridColsRight - 1) || itemIdx === currentItems.length - 1) {
+                            if (!cinemaHiddenInfo && (quickActionButtons.length > 0 || discoveryChipButtons.length > 0 || canElementScrollVertically(previewDescEl))) {
                                 activeCol = 'info';
                                 infoFocusZone = quickActionButtons.length > 0 ? 'actions' : (discoveryChipButtons.length > 0 ? 'chips' : 'desc');
                                 infoActionIdx = 0;
@@ -1738,20 +1791,33 @@
                     var isFastRepeatUp = isFastNavigating || isPlaybackHealthy || (nowUpMs - lastKeyRepeatTime) < 110;
                     lastKeyRepeatTime = nowUpMs;
                     var inGridUp = isPosterGridNavActive();
-                    if (inGridUp) {
-                        itemIdx = Math.max(0, itemIdx - 3);
-                        markFastNavActivity();
-                    } else {
-                        itemIdx = Math.max(0, itemIdx - 1);
-                    }
-                    if (isFastRepeatUp || inGridUp) {
-                        scheduleCoalescedNavRender(true, false);
-                        if (!inGridUp) {
-                            schedulePreviewPanelDebounced(isPlaybackHealthy ? 180 : undefined);
-                        }
-                    } else {
+                    var gridColsUp = (typeof getPosterGridCols === 'function') ? getPosterGridCols() : 4;
+                    var viewToggleElUp = document.getElementById('btn-items-view-toggle');
+                    var viewToggleVisibleUp = Boolean(viewToggleElUp && viewToggleElUp.style.display !== 'none');
+                    if (itemsHeaderBtnFocused) {
+                        itemsHeaderBtnFocused = false;
+                        itemIdx = currentItems.length - 1;
+                        updateColumnFocusClasses();
                         renderItems();
-                        updatePreviewPanel();
+                    } else if (viewToggleVisibleUp && (inGridUp ? (itemIdx < gridColsUp) : (itemIdx === 0))) {
+                        itemsHeaderBtnFocused = true;
+                        updateColumnFocusClasses();
+                    } else {
+                        if (inGridUp) {
+                            itemIdx = Math.max(0, itemIdx - gridColsUp);
+                            markFastNavActivity();
+                        } else {
+                            itemIdx = Math.max(0, itemIdx - 1);
+                        }
+                        if (isFastRepeatUp || inGridUp) {
+                            scheduleCoalescedNavRender(true, false);
+                            if (!inGridUp) {
+                                schedulePreviewPanelDebounced(isPlaybackHealthy ? 180 : undefined);
+                            }
+                        } else {
+                            renderItems();
+                            updatePreviewPanel();
+                        }
                     }
                 } else if (activeCol === 'info') {
                     if (infoFocusZone === 'chips') {
@@ -1811,26 +1877,33 @@
                         scheduleCategoryPreview();
                     }
                 } else if (activeCol === 'items' && currentItems.length > 0) {
-                    var nowDownMs = Date.now();
-                    var isFastRepeatDown = isFastNavigating || isPlaybackHealthy || (nowDownMs - lastKeyRepeatTime) < 110;
-                    lastKeyRepeatTime = nowDownMs;
-                    var inGridDown = isPosterGridNavActive();
-                    if (inGridDown) {
-                        itemIdx = Math.min(currentItems.length - 1, itemIdx + 3);
-                        markFastNavActivity();
-                    } else {
-                        itemIdx = Math.min(currentItems.length - 1, itemIdx + 1);
-                    }
-                    if (isFastRepeatDown || inGridDown) {
-                        scheduleCoalescedNavRender(true, false);
-                        if (!inGridDown) {
-                            schedulePreviewPanelDebounced(isPlaybackHealthy ? 180 : undefined);
-                        }
-                    } else {
+                    if (itemsHeaderBtnFocused) {
+                        itemsHeaderBtnFocused = false;
+                        updateColumnFocusClasses();
                         renderItems();
-                        updatePreviewPanel();
+                    } else {
+                        var nowDownMs = Date.now();
+                        var isFastRepeatDown = isFastNavigating || isPlaybackHealthy || (nowDownMs - lastKeyRepeatTime) < 110;
+                        lastKeyRepeatTime = nowDownMs;
+                        var inGridDown = isPosterGridNavActive();
+                        var gridColsDown = (typeof getPosterGridCols === 'function') ? getPosterGridCols() : 4;
+                        if (inGridDown) {
+                            itemIdx = Math.min(currentItems.length - 1, itemIdx + gridColsDown);
+                            markFastNavActivity();
+                        } else {
+                            itemIdx = Math.min(currentItems.length - 1, itemIdx + 1);
+                        }
+                        if (isFastRepeatDown || inGridDown) {
+                            scheduleCoalescedNavRender(true, false);
+                            if (!inGridDown) {
+                                schedulePreviewPanelDebounced(isPlaybackHealthy ? 180 : undefined);
+                            }
+                        } else {
+                            renderItems();
+                            updatePreviewPanel();
+                        }
+                        loadMoreCatalogIfNeeded();
                     }
-                    loadMoreCatalogIfNeeded();
                 } else if (activeCol === 'info') {
                     if (infoFocusZone === 'chips') {
                         if (canElementScrollVertically(previewDescEl)) {
@@ -1880,7 +1953,8 @@
                 updateInfoActionsFocus();
             } else if (isChUp && activeCol === 'items' && currentItems.length > 0) {
                 var inGridChUp = isPosterGridNavActive();
-                var pageStepUp = inGridChUp ? 9 : 10;
+                var gridColsChUp = (typeof getPosterGridCols === 'function') ? getPosterGridCols() : 4;
+                var pageStepUp = inGridChUp ? (gridColsChUp * 2) : 10;
                 itemIdx = Math.max(0, itemIdx - pageStepUp);
                 markFastNavActivity();
                 scheduleCoalescedNavRender(true, false);
@@ -1889,7 +1963,8 @@
                 }
             } else if (isChDown && activeCol === 'items' && currentItems.length > 0) {
                 var inGridChDown = isPosterGridNavActive();
-                var pageStepDown = inGridChDown ? 9 : 10;
+                var gridColsChDown = (typeof getPosterGridCols === 'function') ? getPosterGridCols() : 4;
+                var pageStepDown = inGridChDown ? (gridColsChDown * 2) : 10;
                 itemIdx = Math.min(currentItems.length - 1, itemIdx + pageStepDown);
                 markFastNavActivity();
                 scheduleCoalescedNavRender(true, false);
@@ -1921,6 +1996,13 @@
                     updateColumnFocusClasses();
                     selectCategory(catIdx, false, true);
                 } else if (activeCol === 'items') {
+                    if (itemsHeaderBtnFocused) {
+                        itemsHeaderBtnFocused = false;
+                        if (typeof toggleVodGridListView === 'function') {
+                            toggleVodGridListView();
+                        }
+                        return;
+                    }
                     activateCurrentItemSelection();
                 } else if (activeCol === 'info') {
                     if (infoFocusZone === 'chips' && discoveryChipButtons[infoChipIdx]) {
@@ -1952,6 +2034,11 @@
                 }
                 if (activeCol === 'cats' && catsHeaderBtnFocused) {
                     catsHeaderBtnFocused = false;
+                    updateColumnFocusClasses();
+                    return;
+                }
+                if (activeCol === 'items' && itemsHeaderBtnFocused) {
+                    itemsHeaderBtnFocused = false;
                     updateColumnFocusClasses();
                     return;
                 }
@@ -2048,7 +2135,7 @@
             exitModalEl.classList.remove('visible');
         }
         if (!skipRestoreMode && modes[modeIdx] && modes[modeIdx].id === 'exit') {
-            modeIdx = lastContentModeIdx || 0;
+            modeIdx = lastContentModeIdx || getModeIndexById('live');
             renderModes();
         }
         updateContextualHelpBar();
@@ -2467,10 +2554,7 @@
         if (!clockDisplayEl) {
             return;
         }
-        var now = new Date();
-        var hh = ('0' + now.getHours()).slice(-2);
-        var mm = ('0' + now.getMinutes()).slice(-2);
-        clockDisplayEl.textContent = hh + ':' + mm;
+        clockDisplayEl.textContent = (typeof formatDisplayClockHM === 'function') ? formatDisplayClockHM(new Date()) : '';
     }
     function initApp() {
         if (typeof window !== 'undefined' && window.VortixI18n && typeof window.VortixI18n.initFromStorage === 'function') {
@@ -2482,6 +2566,24 @@
         applyTheme(localStorage.getItem('cfg_theme') || 'blue');
         applyUiFontSize(localStorage.getItem('cfg_ui_font_size') || 'large');
         applyUiEffectsMode(localStorage.getItem('cfg_ui_effects') || 'full');
+        var savedDefAspect = localStorage.getItem('cfg_default_aspect');
+        if (savedDefAspect) {
+            currentAspect = savedDefAspect;
+            if (typeof applyCurrentAspectRatioToPlayers === 'function') { applyCurrentAspectRatioToPlayers(); }
+        }
+        if (typeof defaultSleepTimerMinPref === 'number' && defaultSleepTimerMinPref > 0 && typeof setSleepTimerMinutes === 'function') {
+            setSleepTimerMinutes(defaultSleepTimerMinPref, true);
+        }
+        if (shakaVideoEl && typeof applyAudioNightModeToVideo === 'function') {
+            shakaVideoEl.addEventListener('play', function() {
+                if (audioNightModePref && audioNightModePref !== 'off') {
+                    applyAudioNightModeToVideo(shakaVideoEl, audioNightModePref);
+                }
+                if (typeof syncSecondaryDualSubtitleTrack === 'function') {
+                    syncSecondaryDualSubtitleTrack();
+                }
+            });
+        }
         renderLanguagePickerGrid(false);
         updateClock();
         if (clockIntervalTimer) {
@@ -2498,19 +2600,39 @@
         if (typeof startWatchlistRulesAutoEvalLoop === 'function') {
             startWatchlistRulesAutoEvalLoop();
         }
+        if (typeof checkBackupReminderOnStartup === 'function') {
+            setTimeout(checkBackupReminderOnStartup, 4500);
+        }
         setupKeyListeners();
         setupMouseListeners();
         registerLifecycleHandlers();
         renderUI();
-        // Expose v2.2.7 Simulator hooks on window for automated & interactive testing
+        // Expose v2.2.7+ Simulator hooks on window for automated & interactive testing
         window.__tizenDashDrmHelpers = {
             splitM3uPipeHeaders: splitM3uPipeHeaders,
+            formatDisplayClockHM: formatDisplayClockHM,
+            getEffectiveXmltvRefreshMs: getEffectiveXmltvRefreshMs,
+            isAutoPlayNextEpisodeEnabled: isAutoPlayNextEpisodeEnabled,
+            getNextEpisodeCountdownSec: getNextEpisodeCountdownSec,
+            getAudioNightModeCompressorConfig: getAudioNightModeCompressorConfig,
+            computeAppCacheStorageStats: computeAppCacheStorageStats,
+            clearEpgAndPosterCache: clearEpgAndPosterCache,
+            isBackupReminderOverdue: isBackupReminderOverdue,
+            formatBackupReminderStatusText: formatBackupReminderStatusText,
+            refreshCacheAndBackupStatusUi: refreshCacheAndBackupStatusUi,
+            setSleepTimerMinutes: setSleepTimerMinutes,
             parseKodiLicenseKeySpec: parseKodiLicenseKeySpec,
             extractAuthQueryFromHeaders: extractAuthQueryFromHeaders,
             extractAuthQueryFromUrl: extractAuthQueryFromUrl,
             mergeAuthQueryStrings: mergeAuthQueryStrings,
             isLikelyDvrLiveStream: isLikelyDvrLiveStream,
             shouldFallbackAvPlayHlsToShaka: shouldFallbackAvPlayHlsToShaka,
+            shouldFallbackShakaHlsToAvPlay: shouldFallbackShakaHlsToAvPlay,
+            resolveHlsFallbackAction: resolveHlsFallbackAction,
+            applySessionHlsEnginePref: applySessionHlsEnginePref,
+            getHlsEnginePref: getHlsEnginePref,
+            setHlsEnginePref: setHlsEnginePref,
+            resetHlsEnginePrefs: resetHlsEnginePrefs,
             withAuthQuery: withAuthQuery,
             parseM3uPlaylistCatalog: parseM3uPlaylistCatalog,
             normalizeClearKeyLicenseJson: normalizeClearKeyLicenseJson,
@@ -2578,10 +2700,13 @@
             computeNextEpisodeCountdownPct: computeNextEpisodeCountdownPct,
             triggerNextEpisodePrompt: triggerNextEpisodePrompt,
             clearNextEpisodePrompt: clearNextEpisodePrompt,
-            resolveSelectionIndexAfterLiveDedup: resolveSelectionIndexAfterLiveDedup
+            resolveSelectionIndexAfterLiveDedup: resolveSelectionIndexAfterLiveDedup,
+            getPosterGridCols: getPosterGridCols,
+            shouldStopPlaybackOnModeSwitch: shouldStopPlaybackOnModeSwitch,
+            applySubtitleAppearance: applySubtitleAppearance
         };
         window.__tizenIptvApp = {
-            version: '2.2.9',
+            version: '2.3.0',
             toggleStatsHud: toggleStatsHud,
             openSyncCodeModal: openSyncCodeModal,
             closeSyncCodeModal: closeSyncCodeModal,
@@ -2745,9 +2870,13 @@
         };
         refreshSettingsVersionBadge();
         renderAboutKofiQr();
-        setTimeout(maybeShowOneTimeKofiPrompt, 1200);
         setTimeout(function() {
-            checkLatestGithubRelease({ promptIfNew: true, manual: false });
+            if (uiVisible) maybeShowOneTimeKofiPrompt();
+        }, 1200);
+        setTimeout(function() {
+            if (uiVisible && !(typeof isHeavyBackgroundWorkDeferredNow === 'function' && isHeavyBackgroundWorkDeferredNow())) {
+                checkLatestGithubRelease({ promptIfNew: true, manual: false });
+            }
         }, 2400);
         var activeProf = getActiveProfile();
         if (!isProfileConfigured(activeProf)) {
@@ -2770,12 +2899,25 @@
             });
             return;
         }
+        var liveModeIdx = getModeIndexById('live');
+        var bootIntoHome = (startupModePref === 'home');
         var warmSnap = safeGetJson('stalker_live', null);
         var hasWarmLiveCacheForProfile = Boolean(warmSnap && warmSnap.profileId === activeProf.id && Array.isArray(warmSnap.genres) && warmSnap.genres.length > 0);
         var didInitialSwitchMode = false;
-        if (hasWarmLiveCacheForProfile) {
+        if (bootIntoHome) {
+            hasAutoResumedOnBoot = true;
+            lastContentModeIdx = liveModeIdx;
+            if (hasWarmLiveCacheForProfile) {
+                liveGenres = warmSnap.genres || [];
+                allChannels = warmSnap.channels || [];
+                rebuildGenreChannelCounts();
+            }
+            if (typeof openHomeHub === 'function') {
+                openHomeHub();
+            }
+        } else if (hasWarmLiveCacheForProfile) {
             didInitialSwitchMode = true;
-            switchMode(0);
+            switchMode(liveModeIdx);
         }
         wakeLocalService().then(function() {
             syncBackupToProxyNow();
@@ -2785,8 +2927,48 @@
             var isLiveView = (modes[modeIdx] && modes[modeIdx].id === 'live') ||
                 (modes[lastContentModeIdx] && modes[lastContentModeIdx].id === 'live');
             var isM3uAlreadyLoaded = Boolean(didInitialSwitchMode && api && api.m3uCatalogCache && api.m3uCatalogCache.profileId === activeProfileId);
+            if (bootIntoHome && homeHubOpen) {
+                var bootHomeProfId = activeProfileId;
+                scheduleWarmPreloadVodAndSeries();
+                if (liveGenres.length <= 3 && !liveCatalogLoading && !profilePickerOpen) {
+                    liveCatalogLoading = true;
+                    api.fetchLiveCatalog(false).then(function(cat) {
+                        if (activeProfileId !== bootHomeProfId) {
+                            return;
+                        }
+                        liveCatalogLoading = false;
+                        if (cat && Array.isArray(cat.genres) && cat.genres.length > 3) {
+                            liveGenres = cat.genres;
+                        }
+                        if (cat && Array.isArray(cat.channels) && cat.channels.length > 0) {
+                            allChannels = cat.channels;
+                        }
+                        if (typeof applyAllChannelOverridesToList === 'function') {
+                            applyAllChannelOverridesToList(allChannels);
+                        }
+                        if (typeof saveProfileLiveCatalogSnapshot === 'function') {
+                            saveProfileLiveCatalogSnapshot(bootHomeProfId, liveGenres, allChannels);
+                        }
+                        rebuildGenreChannelCounts();
+                        if (homeHubOpen && typeof renderHomeHub === 'function') {
+                            renderHomeHub();
+                        } else if (!homeHubOpen && getActiveContentModeId() === 'live' && (!Array.isArray(rawCats) || rawCats.length <= 3) && liveGenres.length > 3) {
+                            rawCats = liveGenres;
+                            applyColumnFilters();
+                            renderModes();
+                            renderCats();
+                            selectCategory(0, true);
+                        }
+                    }).catch(function() {
+                        if (activeProfileId === bootHomeProfId) {
+                            liveCatalogLoading = false;
+                        }
+                    });
+                }
+                return;
+            }
             if (isLiveView && liveGenres.length <= 3 && !liveCatalogLoading && !profilePickerOpen && !isM3uAlreadyLoaded) {
-                switchMode(0);
+                switchMode(liveModeIdx);
             }
         }).catch(function(err) {
             if (isSessionSwitchedOrAbortError(err)) {

@@ -762,6 +762,8 @@
             catsFilterMemo.modeId === curModeId &&
             catsFilterMemo.cFilter === cFilter &&
             catsFilterMemo.showHidden === showHiddenEntries &&
+            catsFilterMemo.hideEmpty === Boolean(hideEmptyCatsPref) &&
+            catsFilterMemo.hideAdult === Boolean(hideAdultCatsPref) &&
             catsFilterMemo.pinnedRef === pinnedIds &&
             catsFilterMemo.pinnedLen === pinnedIds.length &&
             catsFilterMemo.hiddenCatsRef === hiddenCatIds &&
@@ -785,6 +787,17 @@
                 if (!isBuiltIn && !showHiddenEntries && hiddenCatLookup[rcIdStr]) {
                     continue;
                 }
+                if (!isBuiltIn && hideAdultCatsPref && (Boolean(rc.censored) || ADULT_RE.test(String(rc.title || '')))) {
+                    continue;
+                }
+                if (!isBuiltIn && hideEmptyCatsPref) {
+                    var knownCatCount = (curModeId === 'live' && genreChannelCounts && genreChannelCounts[rcIdStr] !== undefined)
+                        ? Number(genreChannelCounts[rcIdStr])
+                        : ((rc.count !== undefined && rc.count !== null) ? Number(rc.count) : -1);
+                    if (knownCatCount === 0) {
+                        continue;
+                    }
+                }
                 if (isBuiltIn) {
                     builtInCats.push(rc);
                 } else if (pinnedLookup[rcIdStr]) {
@@ -804,6 +817,8 @@
                 modeId: curModeId,
                 cFilter: cFilter,
                 showHidden: showHiddenEntries,
+                hideEmpty: Boolean(hideEmptyCatsPref),
+                hideAdult: Boolean(hideAdultCatsPref),
                 pinnedRef: pinnedIds,
                 pinnedLen: pinnedIds.length,
                 hiddenCatsRef: hiddenCatIds,
@@ -955,6 +970,54 @@
                     row._epgBarTrackEl.classList.remove('visible');
                 }
                 break;
+            }
+        }
+    }
+    function hydrateVisibleInlineEpgRows() {
+        if (!itemsListEl || !itemsListEl.children || itemsListEl.children.length === 0) {
+            return;
+        }
+        var loadedXmlCat = (api && typeof api.getLoadedXmltvCatalogSync === 'function') ? api.getLoadedXmltvCatalogSync() : null;
+        var children = itemsListEl.children;
+        for (var i = 0; i < children.length; i++) {
+            var row = children[i];
+            if (!row || row._epgSubEl || !row._textStack || !row._entryRef) {
+                continue;
+            }
+            var entry = row._entryRef;
+            if (entry.isVod || entry.isSeries || entry.isSeason) {
+                continue;
+            }
+            var cachedCh = shortEpgCache[String(entry.id)];
+            var list = (cachedCh && Array.isArray(cachedCh.list) && cachedCh.list.length > 0) ? cachedCh.list : null;
+            if (!list && loadedXmlCat) {
+                var xmlList = lookupXmltvChannelPrograms(loadedXmlCat, entry);
+                if (xmlList && xmlList.length > 0) {
+                    list = xmlList;
+                }
+            }
+            if (!list || list.length === 0) {
+                continue;
+            }
+            var parsed = parseShortEpgNowNext(list);
+            if (!parsed || !parsed.now || parsed.now === 'No EPG Available') {
+                continue;
+            }
+            var epgSub = document.createElement('span');
+            epgSub.className = 'item-epg-sub';
+            epgSub.textContent = parsed.now + (parsed.remMin > 0 ? ('  • -' + parsed.remMin + 'm') : '');
+            row._textStack.appendChild(epgSub);
+            row._epgSubEl = epgSub;
+            if (parsed.progressPct > 0) {
+                var barTrack = document.createElement('div');
+                barTrack.className = 'item-epg-bar-track visible';
+                var barFill = document.createElement('div');
+                barFill.className = 'item-epg-bar-fill';
+                barFill.style.width = parsed.progressPct + '%';
+                barTrack.appendChild(barFill);
+                row._textStack.appendChild(barTrack);
+                row._epgBarTrackEl = barTrack;
+                row._epgBarFillEl = barFill;
             }
         }
     }
@@ -1178,14 +1241,28 @@
             renderList(container, items, selectedIdx, null, 12);
             return;
         }
-        var win = 9;
-        var selectedRow = Math.floor(selectedIdx / 3);
-        var startRow = Math.max(0, selectedRow - 1);
-        var maxStartRow = Math.max(0, Math.ceil(list.length / 3) - 3);
+        var gridCols = (typeof getPosterGridCols === 'function') ? getPosterGridCols() : 4;
+        var visibleRows = 2;
+        var win = gridCols * visibleRows;
+        var selectedRow = Math.floor(selectedIdx / gridCols);
+        var maxStartRow = Math.max(0, Math.ceil(list.length / gridCols) - visibleRows);
+        var prevStartRow = (container._gridRef === list && typeof container._gridStartRow === 'number')
+            ? container._gridStartRow
+            : Math.max(0, selectedRow - (visibleRows - 1));
+        var startRow = prevStartRow;
+        if (selectedRow < startRow) {
+            startRow = selectedRow;
+        } else if (selectedRow >= startRow + visibleRows) {
+            startRow = selectedRow - visibleRows + 1;
+        }
+        if (startRow < 0) {
+            startRow = 0;
+        }
         if (startRow > maxStartRow) {
             startRow = maxStartRow;
         }
-        var start = startRow * 3;
+        container._gridStartRow = startRow;
+        var start = startRow * gridCols;
         var end = Math.min(list.length, start + win);
         updateVirtualScrollIndicator(container, list.length, start, end);
 
@@ -1215,27 +1292,27 @@
             typeof container._gridEnd === 'number' &&
             (end - start) === win &&
             (container._gridEnd - container._gridStart) === win &&
-            Math.abs(start - container._gridStart) === 3 &&
+            Math.abs(start - container._gridStart) === gridCols &&
             isPosterCardsReady;
 
         if (canShiftGridRow) {
             var s;
-            if (start === container._gridStart + 3) {
-                for (s = 0; s < 3; s++) {
+            if (start === container._gridStart + gridCols) {
+                for (s = 0; s < gridCols; s++) {
                     if (container.firstElementChild) {
                         releaseDetachedCardMedia(container.firstElementChild);
                         container.removeChild(container.firstElementChild);
                     }
                 }
                 var appendFrag = document.createDocumentFragment();
-                for (s = end - 3; s < end; s++) {
+                for (s = end - gridCols; s < end; s++) {
                     if (list[s]) {
                         appendFrag.appendChild(createPosterCardNode(list[s], s, selectedIdx));
                     }
                 }
                 container.appendChild(appendFrag);
-            } else if (start === container._gridStart - 3) {
-                for (s = 0; s < 3; s++) {
+            } else if (start === container._gridStart - gridCols) {
+                for (s = 0; s < gridCols; s++) {
                     if (container.lastElementChild) {
                         releaseDetachedCardMedia(container.lastElementChild);
                         container.removeChild(container.lastElementChild);
@@ -1243,7 +1320,7 @@
                 }
                 var anchorCard = container.firstElementChild;
                 var prependFrag = document.createDocumentFragment();
-                for (s = start; s < start + 3; s++) {
+                for (s = start; s < start + gridCols; s++) {
                     if (list[s]) {
                         prependFrag.appendChild(createPosterCardNode(list[s], s, selectedIdx));
                     }
@@ -1280,8 +1357,59 @@
         container.appendChild(frag);
     }
 
+    function syncCinemaGridLayout() {
+        var isCinema = Boolean(typeof isCinemaGridActive === 'function' ? isCinemaGridActive() : (isPosterGridActive() && !settingsOpen && !(typeof homeHubOpen !== 'undefined' && homeHubOpen)));
+        var prevCinema = Boolean(typeof document !== 'undefined' && document.body && document.body.classList && document.body.classList.contains('cinema-grid-active'));
+        if (typeof document !== 'undefined' && document.body && document.body.classList) {
+            document.body.classList.toggle('cinema-grid-active', isCinema);
+        }
+        var viewToggleBtn = document.getElementById('btn-items-view-toggle');
+        if (viewToggleBtn) {
+            viewToggleBtn.style.display = 'none';
+        }
+        if (typeof itemsHeaderBtnFocused !== 'undefined' && itemsHeaderBtnFocused) {
+            itemsHeaderBtnFocused = false;
+        }
+        if (isCinema && activeCol === 'info') {
+            activeCol = 'items';
+        }
+        if (prevCinema !== isCinema && typeof syncGuideMiniPipState === 'function') {
+            syncGuideMiniPipState();
+        }
+    }
+
+    function toggleVodGridListView() {
+        vodViewMode = (vodViewMode === 'grid') ? 'list' : 'grid';
+        safeSetStorage('cfg_vod_view', vodViewMode);
+        if (typeof selDefaultVodLayoutEl !== 'undefined' && selDefaultVodLayoutEl) {
+            selDefaultVodLayoutEl.value = (vodViewMode === 'list') ? 'list' : 'grid';
+        }
+        if (previewProbeDebounceTimer) {
+            clearTimeout(previewProbeDebounceTimer);
+            previewProbeDebounceTimer = null;
+        }
+        if (vodMetaDebounceTimer) {
+            clearTimeout(vodMetaDebounceTimer);
+            vodMetaDebounceTimer = null;
+        }
+        lockedPreviewItem = null;
+        if (itemsListEl) {
+            itemsListEl._forceRebuild = true;
+            itemsListEl._gridStartRow = 0;
+        }
+        syncCinemaGridLayout();
+        if (typeof syncGuideMiniPipState === 'function') {
+            syncGuideMiniPipState();
+        }
+        showToast(vodViewMode === 'grid' ? '▦ View: 4-Column Cinema Poster Grid' : ('☰ ' + tr('toast_view_list', null, 'View: List')));
+        renderItems();
+        updateColumnFocusClasses();
+        updatePreviewPanel();
+    }
+
     function renderItems() {
-        var activeModeObj = (modes[lastContentModeIdx] && isContentModeId(modes[lastContentModeIdx].id)) ? modes[lastContentModeIdx] : (modes[0] || null);
+        syncCinemaGridLayout();
+        var activeModeObj = (modes[lastContentModeIdx] && isContentModeId(modes[lastContentModeIdx].id)) ? modes[lastContentModeIdx] : (modes[getModeIndexById('live')] || modes[0] || null);
         if (itemsHeaderEl && seriesStack.length === 0 && activeModeObj) {
             var baseTitle = getModeDisplayTitle(activeModeObj);
             if (currentItems.length > 0) {
@@ -1470,6 +1598,10 @@
             hints.push({ key: 'YELLOW', desc: miniZapFavOnly ? _t('vcat_all_channels', 'All Channels') : _t('vcat_favorites', 'Favorites') });
             hints.push({ key: 'OK', desc: _t('help_watch', 'Watch') });
             hints.push({ key: 'BACK', desc: _t('btn_close', 'Close') });
+        } else if (typeof homeHubOpen !== 'undefined' && homeHubOpen && activeCol === 'home') {
+            hints.push({ key: '▲▼◀▶', desc: _t('help_navigate', 'Navigate') });
+            hints.push({ key: 'OK', desc: _t('help_confirm', 'Select') });
+            hints.push({ key: 'BACK', desc: _t('help_modes', 'Modes') });
         } else if (activeCol === 'modes') {
             hints.push({ key: '▲▼', desc: _t('help_modes', 'Modes') });
             hints.push({ key: 'OK / ' + (isRtlHelp ? '◀' : '▶'), desc: _t('help_confirm', 'Select') });
@@ -1492,7 +1624,11 @@
             } else {
                 hints.push({ key: 'YELLOW', desc: _t('help_favorite', 'Favorite') });
                 hints.push({ key: 'GREEN', desc: _t('mode_search', 'Search') });
-                hints.push({ key: isRtlHelp ? '◀' : '▶', desc: _t('help_actions', 'Actions') });
+                if (typeof isCinemaGridActive === 'function' && isCinemaGridActive()) {
+                    hints.push({ key: '▲▼◀▶', desc: _t('help_navigate', 'Navigate') });
+                } else {
+                    hints.push({ key: isRtlHelp ? '◀' : '▶', desc: _t('help_actions', 'Actions') });
+                }
                 hints.push({ key: 'BACK', desc: _t('mode_exit', 'Exit App') });
             }
         } else if (activeCol === 'info') {
@@ -1579,13 +1715,28 @@
                 itemsColEl.classList.add('focused');
             } else {
                 itemsColEl.classList.remove('focused');
+                if (typeof itemsHeaderBtnFocused !== 'undefined') {
+                    itemsHeaderBtnFocused = false;
+                }
             }
+            itemsColEl.classList.toggle('items-header-focused', activeCol === 'items' && Boolean(typeof itemsHeaderBtnFocused !== 'undefined' && itemsHeaderBtnFocused));
+        }
+        var itemsViewBtn = document.getElementById('btn-items-view-toggle');
+        if (itemsViewBtn) {
+            itemsViewBtn.classList.toggle('focused', activeCol === 'items' && Boolean(typeof itemsHeaderBtnFocused !== 'undefined' && itemsHeaderBtnFocused));
         }
         if (infoColEl) {
             if (activeCol === 'info') {
                 infoColEl.classList.add('focused');
             } else {
                 infoColEl.classList.remove('focused');
+            }
+        }
+        if (typeof homeHubPanelEl !== 'undefined' && homeHubPanelEl) {
+            if (activeCol === 'home' && typeof homeHubOpen !== 'undefined' && homeHubOpen) {
+                homeHubPanelEl.classList.add('focused');
+            } else {
+                homeHubPanelEl.classList.remove('focused');
             }
         }
         if (settingsModal) {
@@ -1772,8 +1923,12 @@
                 show = (!isCompactVodPipSidebar && hasMultiPortals) || moreToolsExpanded;
             } else if (g === 'live_primary') {
                 show = isLiveMode;
+            } else if (g === 'vod_only_primary') {
+                show = isVodOrSeries && (!isCompactVodPipSidebar || moreToolsExpanded);
             } else if (g === 'vod_primary') {
-                show = (!isCompactVodPipSidebar && isVodOrSeries) || moreToolsExpanded;
+                show = isVodOrSeries || moreToolsExpanded;
+            } else if (g === 'vod_more') {
+                show = isVodOrSeries && moreToolsExpanded;
             } else if (g === 'vod_watched_toggle') {
                 show = (!isCompactVodPipSidebar && selIsVodPlayable) || (selIsVodPlayable && moreToolsExpanded);
                 var wLabel = selIsWatched ? ('○ ' + tr('qa_mark_unwatched', null, 'Mark Unwatched')) : ('✓ ' + tr('qa_mark_watched', null, 'Mark Watched'));
@@ -1853,6 +2008,12 @@
         if (!previewDescEl || !previewDescEl.parentNode) {
             return;
         }
+        if (!document.getElementById('preview-epg-now')) {
+            var epgNowEl = document.createElement('div');
+            epgNowEl.id = 'preview-epg-now';
+            epgNowEl.className = 'preview-epg-now';
+            previewDescEl.parentNode.insertBefore(epgNowEl, previewDescEl);
+        }
         if (!document.getElementById('preview-epg-progress-wrap')) {
             var epgProgWrap = document.createElement('div');
             epgProgWrap.id = 'preview-epg-progress-wrap';
@@ -1890,7 +2051,7 @@
                     continueSeriesOrSeasonDirect(currentItems[itemIdx]);
                 }
             } },
-            { label: '🎬 ' + tr('qa_trailer', null, 'Trailer'), group: 'vod_primary', fn: function() { openTrailerModalForSelected(); } },
+            { label: '🎬 ' + tr('qa_trailer', null, 'Trailer'), group: 'vod_only_primary', fn: function() { openTrailerModalForSelected(); } },
             { label: '✓ ' + tr('qa_mark_watched', null, 'Mark Watched'), group: 'vod_watched_toggle', fn: function() {
                 if (currentItems[itemIdx]) {
                     toggleItemWatched(currentItems[itemIdx]);
@@ -1920,27 +2081,11 @@
             { label: '⏰ ' + tr('qa_remind_next', null, 'Remind Next'), group: 'more', fn: function() { scheduleNextProgramReminderForSelectedChannel(); } },
             { label: '🔊 ' + tr('qa_audio_subs', null, 'Audio / Subs'), group: 'vod_primary', fn: function() { openTracksModal('audio'); } },
             { id: 'dash_quality', label: tr('qa_quality_res', null, 'Quality & Res'), iconHtml: '<svg class="qa-pill-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="18" x2="12" y2="21"/></svg>', group: 'dash_only', fn: function() { openTracksModal('quality'); } },
-            { label: '▦ ' + tr('qa_grid_list', null, 'Grid / List View'), group: 'vod_primary', fn: function() {
-                vodViewMode = (vodViewMode === 'grid') ? 'list' : 'grid';
-                safeSetStorage('cfg_vod_view', vodViewMode);
-                if (previewProbeDebounceTimer) {
-                    clearTimeout(previewProbeDebounceTimer);
-                    previewProbeDebounceTimer = null;
-                }
-                if (vodMetaDebounceTimer) {
-                    clearTimeout(vodMetaDebounceTimer);
-                    vodMetaDebounceTimer = null;
-                }
-                lockedPreviewItem = null;
-                if (itemsListEl) {
-                    itemsListEl._forceRebuild = true;
-                }
-                showToast(vodViewMode === 'grid' ? ('▦ ' + tr('toast_view_grid', null, 'View: 3-Column Grid')) : ('☰ ' + tr('toast_view_list', null, 'View: List')));
-                renderItems();
-                updatePreviewPanel();
+            { label: '▦ ' + tr('qa_grid_list', null, 'Grid / List View'), group: 'vod_only_primary', fn: function() {
+                toggleVodGridListView();
             } },
-            { label: '⏩ ' + tr('osd_qa_speed', null, 'Speed'), group: 'more', fn: function() { cyclePlaybackSpeed(); } },
-            { label: '🔖 ' + tr('qa_bookmark', null, 'Bookmark'), group: 'more', fn: function() { saveOrJumpVodBookmark(); } },
+            { label: '⏩ ' + tr('osd_qa_speed', null, 'Speed'), group: 'vod_more', fn: function() { cyclePlaybackSpeed(); } },
+            { label: '🔖 ' + tr('qa_bookmark', null, 'Bookmark'), group: 'vod_more', fn: function() { saveOrJumpVodBookmark(); } },
             { label: '● ' + tr('qa_record_clip', null, 'Record Clip'), group: 'live_primary', fn: function() { toggleStreamRecording(); } },
             { label: tr('qa_multiview', null, 'Multi-View'), iconHtml: '<svg class="qa-pill-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="3" width="8" height="8" rx="1"/><rect x="3" y="13" width="8" height="8" rx="1"/><rect x="13" y="13" width="8" height="8" rx="1"/></svg>', group: 'live_primary', fn: function() { if (typeof openMultiViewOverlay === 'function') openMultiViewOverlay(); } },
             { label: tr('qa_custom_groups', null, 'Custom Groups'), iconHtml: '<svg class="qa-pill-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><line x1="12" y1="11" x2="12" y2="17"/><line x1="9" y1="14" x2="15" y2="14"/></svg>', group: 'live_primary', fn: function() { if (typeof openCustomGroupsModal === 'function') openCustomGroupsModal(); } },
@@ -2001,7 +2146,28 @@
         syncQuickActionVisibility();
     }
 
-    function setPreviewEpgProgress(pct, visible) {
+    function setPreviewEpgProgress(pct, visible, nowText, remMin, isLiveNow) {
+        var nowEl = document.getElementById('preview-epg-now');
+        if (nowEl) {
+            if (visible && nowText && nowText !== 'No EPG Available') {
+                var cleanNow = String(nowText).replace(/\s{2,}/g, ' · ');
+                var badgeText = (isLiveNow !== false) ? 'NOW' : 'EPG';
+                var nextNowHtml = '<span class="preview-epg-now-badge">' + badgeText + '</span>' +
+                    '<span class="preview-epg-now-title"></span>' +
+                    (remMin > 0 ? ('<span class="preview-epg-now-rem">-' + remMin + 'm</span>') : '');
+                if (nowEl._lastSig !== (badgeText + '|' + cleanNow + '|' + (remMin || 0))) {
+                    nowEl._lastSig = badgeText + '|' + cleanNow + '|' + (remMin || 0);
+                    nowEl.innerHTML = nextNowHtml;
+                    var tSpan = nowEl.querySelector('.preview-epg-now-title');
+                    if (tSpan) { tSpan.textContent = cleanNow; }
+                }
+                nowEl.classList.add('visible');
+            } else {
+                nowEl._lastSig = '';
+                nowEl.classList.remove('visible');
+                if (nowEl.innerHTML) { nowEl.innerHTML = ''; }
+            }
+        }
         var wrap = document.getElementById('preview-epg-progress-wrap');
         var fill = document.getElementById('preview-epg-progress-fill');
         if (!wrap || !fill) {
@@ -3202,6 +3368,9 @@
         var activeContentMode = (typeof getActiveContentModeId === 'function') ? getActiveContentModeId() : '';
         var isVodBrowse = Boolean(activeContentMode === 'vod' || activeContentMode === 'series');
         document.body.classList.toggle('vod-browse-mode', isVodBrowse);
+        if (typeof syncCinemaGridLayout === 'function') {
+            syncCinemaGridLayout();
+        }
     }
 
     function updatePreviewPanel(forceFromSelection, skipTrackProbe) {
@@ -3244,6 +3413,7 @@
                     previewTitleEl.textContent = 'Select a poster';
                 }
                 if (previewMetaEl) {
+                    lastPreviewMetaSig = '';
                     previewMetaEl.textContent = 'Press OK or click any poster';
                 }
                 if (previewDescEl) {
@@ -3254,6 +3424,7 @@
                     previewTitleEl.textContent = tr('select_item', null, 'Select an item');
                 }
                 if (previewMetaEl) {
+                    lastPreviewMetaSig = '';
                     previewMetaEl.textContent = accountInfoText ? ('Account: ' + accountInfoText) : '';
                 }
                 if (previewDescEl) {
@@ -3271,6 +3442,22 @@
             if (previewDescEl) {
                 previewDescEl.classList.remove('desc-focused');
             }
+        }
+        if (hideLockedPreviewsPref && !window._parentalUnlocked && typeof isAdultContentItem === 'function' && isAdultContentItem(item)) {
+            applyPreviewBackdropArtwork('');
+            renderPreviewDiscoveryChips(null);
+            setPreviewEpgProgress(0, false);
+            renderPreviewUpNextCard([], null);
+            schedulePreviewPosterLoad('', '');
+            if (previewTitleEl) {
+                previewTitleEl.textContent = '🔒 ' + tr('locked_preview_title', null, 'Protected Content');
+            }
+            renderPreviewMetaPills([{ text: '🔒 ' + tr('locked_preview_badge', null, 'Parental Lock Active'), cls: 'gold' }], 0);
+            if (previewDescEl) {
+                previewDescEl.textContent = tr('locked_preview_desc', null, 'Channel artwork, synopsis, and EPG schedule are hidden until you unlock Parental Controls with your 4-digit PIN.');
+            }
+            syncPreviewDescScrollState(true, true);
+            return;
         }
         if (previewTitleEl) {
             var nextTitleTxt = (isFavItem(item) ? '★ ' : '') + item.name;
@@ -3405,7 +3592,7 @@
         if (Array.isArray(syncPreviewList)) {
             if (syncPreviewList.length > 0) {
                 var parsedCached = parseShortEpgNowNext(syncPreviewList);
-                setPreviewEpgProgress(parsedCached.progressPct, true);
+                setPreviewEpgProgress(parsedCached.progressPct, true, parsedCached.now, parsedCached.remMin, parsedCached.isNow);
                 renderPreviewUpNextCard(syncPreviewList, item);
                 if (previewDescEl) {
                     var cachedDesc = (parsedCached.desc || 'No program synopsis available.');
@@ -3448,7 +3635,7 @@
                 }
                 var parsed = parseShortEpgNowNext(epgList);
                 updateInlineRowEpg(item.id, parsed.now);
-                setPreviewEpgProgress(parsed.progressPct, true);
+                setPreviewEpgProgress(parsed.progressPct, true, parsed.now, parsed.remMin, parsed.isNow);
                 renderPreviewUpNextCard(epgList, item);
                 if (previewDescEl) {
                     previewDescEl.textContent = (parsed.desc || 'No program synopsis available.');
@@ -3507,7 +3694,7 @@
             return false;
         }
         var effMode = getEffectiveStartupMode();
-        if (effMode === 'guide' || effMode === 'profile_picker') {
+        if (effMode === 'guide' || effMode === 'profile_picker' || effMode === 'home') {
             return false;
         }
         if (effMode === 'favorites') {
@@ -3552,11 +3739,20 @@
         return false;
     }
 
-    function prefetchActiveXmltvAndRefreshUI(reqProfId) {
+    function prefetchActiveXmltvAndRefreshUI(reqProfId, deferAttempt) {
         if (!api || typeof api.getEffectiveXmltvUrls !== 'function' || typeof api.ensureXmltvLoaded !== 'function') {
             return;
         }
         if (api.getEffectiveXmltvUrls().length === 0) {
+            return;
+        }
+        var attemptNum = Number(deferAttempt) || 0;
+        if (typeof isHeavyBackgroundWorkDeferredNow === 'function' && isHeavyBackgroundWorkDeferredNow() && attemptNum < 4) {
+            setTimeout(function() {
+                if (activeProfileId === reqProfId) {
+                    prefetchActiveXmltvAndRefreshUI(reqProfId, attemptNum + 1);
+                }
+            }, 10000);
             return;
         }
         api.ensureXmltvLoaded().then(function(xmlCat) {
@@ -3568,7 +3764,7 @@
             }
             if (typeof refreshUiAfterXmltvUpdate === 'function') {
                 refreshUiAfterXmltvUpdate();
-            } else if (getActiveContentModeId() === 'live') {
+            } else if (uiVisible && getActiveContentModeId() === 'live') {
                 renderItems();
                 updatePreviewPanel();
             }
@@ -3582,13 +3778,27 @@
         }).catch(function() {});
     }
 
-    function scheduleWarmPreloadVodAndSeries() {
-        // Disabled background preloading of VOD & Series categories while watching Live TV
-        // to eliminate background memory spikes and data leakage on 10k+ category portals.
+    function scheduleWarmPreloadVodAndSeries(deferAttempt) {
+        // Offload Xtream VOD & Series indexing to the background Node.js proxy service
+        // ONLY when the TV is not in active 4K Live TV or early Live TV startup so RAM stays lean.
         if (warmPreloadTimer) {
             clearTimeout(warmPreloadTimer);
             warmPreloadTimer = null;
         }
+        var attemptNum = Number(deferAttempt) || 0;
+        var waitMs = attemptNum > 0 ? 15000 : 12000;
+        warmPreloadTimer = setTimeout(function() {
+            warmPreloadTimer = null;
+            if (typeof isHeavyBackgroundWorkDeferredNow === 'function' && isHeavyBackgroundWorkDeferredNow()) {
+                if (attemptNum < 6) {
+                    scheduleWarmPreloadVodAndSeries(attemptNum + 1);
+                }
+                return;
+            }
+            if (typeof triggerBackgroundProxyCatalogPrewarm === 'function') {
+                triggerBackgroundProxyCatalogPrewarm(false);
+            }
+        }, waitMs);
     }
 
     function switchMode(newModeIdx) {
@@ -3597,6 +3807,12 @@
         }
         var mode = modes[modeIdx];
         if (!mode) {
+            return;
+        }
+        if (mode.id === 'home') {
+            if (typeof openHomeHub === 'function') {
+                openHomeHub();
+            }
             return;
         }
         if (mode.id === 'search') {
@@ -3614,6 +3830,9 @@
         if (mode.id === 'exit') {
             openExitModal();
             return;
+        }
+        if (typeof homeHubOpen !== 'undefined' && homeHubOpen && typeof closeHomeHub === 'function') {
+            closeHomeHub(true);
         }
         if (settingsOpen) {
             closeSettings();
@@ -3640,9 +3859,39 @@
         if (typeof vodDetailsModalOpen !== 'undefined' && vodDetailsModalOpen && typeof closeVodDetailsModal === 'function') {
             closeVodDetailsModal(true);
         }
+        var curItemForSwitch = (typeof currentPlayingItem !== 'undefined') ? currentPlayingItem : null;
+        var hasActiveMediaForSwitch = Boolean(
+            curItemForSwitch ||
+            (typeof activePlaybackBackend !== 'undefined' && activePlaybackBackend !== 'none') ||
+            (typeof avplayRectReopenInFlight !== 'undefined' && avplayRectReopenInFlight)
+        );
+        var isCurrentPlayingVodMedia = Boolean(
+            (typeof isPlayingVod !== 'undefined' && isPlayingVod) ||
+            (curItemForSwitch && (
+                curItemForSwitch.isVod ||
+                curItemForSwitch.isEpisode ||
+                curItemForSwitch.type === 'vod' ||
+                curItemForSwitch.type === 'series'
+            ))
+        );
+        if (typeof shouldStopPlaybackOnModeSwitch === 'function' &&
+            shouldStopPlaybackOnModeSwitch(mode.id, {
+                hasPlayback: hasActiveMediaForSwitch,
+                isVodOrSeries: isCurrentPlayingVodMedia
+            })) {
+            if (typeof stopPlayback === 'function') {
+                stopPlayback();
+            }
+        }
         lastContentModeIdx = modeIdx;
         if (typeof syncVodBrowseBodyClass === 'function') {
             syncVodBrowseBodyClass();
+        }
+        if (typeof syncCinemaGridLayout === 'function') {
+            syncCinemaGridLayout();
+        }
+        if (typeof syncGuideMiniPipState === 'function') {
+            syncGuideMiniPipState();
         }
         lockedPreviewItem = null;
         seriesStack = [];
@@ -3754,6 +4003,13 @@
                     }
                 }
                 prefetchActiveXmltvAndRefreshUI(reqProfId);
+                if (typeof hydrateUnresolvedFavorites === 'function') {
+                    setTimeout(function() {
+                        if (activeProfileId === reqProfId) {
+                            hydrateUnresolvedFavorites('all');
+                        }
+                    }, 900);
+                }
                 scheduleWarmPreloadVodAndSeries();
             }).catch(function(err) {
                 if (activeProfileId !== reqProfId) {
@@ -4162,17 +4418,16 @@
                 return;
             }
             if (cat.id === 'fav') {
-                var favIds = getFavList('live');
-                var favChannels = [];
-                for (var i = 0; i < favIds.length; i++) {
-                    var foundFav = channelByIdMap[String(favIds[i])];
-                    if (foundFav) {
-                        favChannels.push(foundFav);
-                    }
-                }
-                rawItems = favChannels;
+                var liveFavMetaInfo = {};
+                rawItems = (typeof resolveFavoriteLiveChannels === 'function') ? resolveFavoriteLiveChannels(liveFavMetaInfo) : [];
                 applyColumnFilters();
                 renderUI();
+                if (liveFavMetaInfo.missingIds && liveFavMetaInfo.missingIds.length > 0 && typeof hydrateUnresolvedFavorites === 'function') {
+                    if (rawItems.length === 0 && itemsListEl) {
+                        itemsListEl.innerHTML = '<div class="item">Loading favorite channels...</div>';
+                    }
+                    hydrateUnresolvedFavorites('live');
+                }
             } else if (cat.id === 'rec') {
                 rawItems = getRecentItems(false);
                 applyColumnFilters();
@@ -4278,10 +4533,14 @@
                 applyColumnFilters();
                 renderUI();
             } else if (cat.id === 'fav') {
-                rawItems = getFavList('vod');
+                var vodFavMetaInfo = {};
+                rawItems = (typeof resolveFavoriteMediaItems === 'function') ? resolveFavoriteMediaItems('vod', vodFavMetaInfo) : getFavList('vod');
                 vodHasMore = false;
                 applyColumnFilters();
                 renderUI();
+                if (vodFavMetaInfo.missingIds && vodFavMetaInfo.missingIds.length > 0 && typeof hydrateUnresolvedFavorites === 'function') {
+                    hydrateUnresolvedFavorites('vod');
+                }
             } else if (cat.id === 'rec') {
                 rawItems = getRecentItems(true).filter(function(x) { return !x.isSeries; });
                 vodHasMore = false;
@@ -4361,10 +4620,14 @@
                 applyColumnFilters();
                 renderUI();
             } else if (cat.id === 'fav') {
-                rawItems = getFavList('series');
+                var serFavMetaInfo = {};
+                rawItems = (typeof resolveFavoriteMediaItems === 'function') ? resolveFavoriteMediaItems('series', serFavMetaInfo) : getFavList('series');
                 vodHasMore = false;
                 applyColumnFilters();
                 renderUI();
+                if (serFavMetaInfo.missingIds && serFavMetaInfo.missingIds.length > 0 && typeof hydrateUnresolvedFavorites === 'function') {
+                    hydrateUnresolvedFavorites('series');
+                }
             } else if (cat.id === 'rec') {
                 rawItems = getRecentItems(true).filter(function(x) { return Boolean(x.isSeries); });
                 vodHasMore = false;

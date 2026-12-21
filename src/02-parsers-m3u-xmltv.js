@@ -80,7 +80,93 @@
     }
 
     function shouldFallbackAvPlayHlsToShaka(eventType) {
-        return /NOT_SUPPORTED_FORMAT|INVALID_FORMAT|NOT_SUPPORTED_CODEC|NOT_SUPPORTED_FILE|INVALID_URI|INVALID_OPERATION|CONNECTION_FAILED|LIVE_STREAM_EOF/i.test(String(eventType || ''));
+        return /NOT_SUPPORTED_FORMAT|INVALID_FORMAT|NOT_SUPPORTED_CODEC|NOT_SUPPORTED_FILE|INVALID_URI|INVALID_OPERATION|CONNECTION_FAILED|BUFFER_TIMEOUT|PREPARE_FAILED|INIT_ERROR|TIMEOUT|PLAYER_ERROR_GENERIC|LIVE_STREAM_EOF/i.test(String(eventType || ''));
+    }
+
+    function shouldFallbackShakaHlsToAvPlay(eventType) {
+        return /SHAKA_BUFFER_TIMEOUT|SHAKA_STALL_TIMEOUT|SHAKA_LIVE_ENDED|SHAKA_LOAD_ERR|SHAKA_ATTACH_ERR|SHAKA_FATAL|SHAKA_DECODE_|SHAKA_(?:ERR_)?(?:3014|3015|3016|4000|4012|4020|4024|4032|4036)\b/i.test(String(eventType || ''));
+    }
+
+    var hlsEnginePrefByUrlKey = {};
+
+    function normalizeHlsEnginePrefKey(rawUrl) {
+        var s = String(rawUrl || '').trim();
+        if (!s) {
+            return '';
+        }
+        var markers = ['/stream?url=', '/dash-proxy?url='];
+        for (var i = 0; i < markers.length; i++) {
+            var idx = s.indexOf(markers[i]);
+            if (idx !== -1) {
+                var enc = s.substring(idx + markers[i].length).split('&')[0];
+                try {
+                    s = decodeURIComponent(enc);
+                } catch (eDec) {
+                    s = enc;
+                }
+                break;
+            }
+        }
+        return s.split('#')[0].split('?')[0].toLowerCase();
+    }
+
+    function getHlsEnginePref(rawUrl) {
+        var key = normalizeHlsEnginePrefKey(rawUrl);
+        return (key && hlsEnginePrefByUrlKey[key]) ? hlsEnginePrefByUrlKey[key] : '';
+    }
+
+    function setHlsEnginePref(rawUrl, engine) {
+        var key = normalizeHlsEnginePrefKey(rawUrl);
+        if (!key) {
+            return;
+        }
+        if (engine === 'shaka' || engine === 'avplay') {
+            hlsEnginePrefByUrlKey[key] = engine;
+        } else {
+            delete hlsEnginePrefByUrlKey[key];
+        }
+    }
+
+    function resetHlsEnginePrefs() {
+        hlsEnginePrefByUrlKey = {};
+    }
+
+    function applySessionHlsEnginePref(streamUrl, item) {
+        if (!item || item._triedShakaHls || item._triedAvPlayHls || item._forceAvPlay || item._preferAvPlayLegacyDrm || item._preferShakaHls) {
+            return '';
+        }
+        var isHls = /\.(?:m3u8)(?:$|[?#])/i.test(String(streamUrl || '')) ||
+            /[?&](?:output|type|extension|format)=m3u8(?:&|$)/i.test(String(streamUrl || '')) ||
+            Boolean(item.mimeType === 'application/vnd.apple.mpegurl' || item.manifestType === 'hls');
+        if (!isHls || (item.drmType && String(item.drmType).toLowerCase() !== 'none')) {
+            return '';
+        }
+        var pref = getHlsEnginePref(streamUrl);
+        if (pref === 'shaka') {
+            item._preferShakaHls = true;
+            return 'shaka';
+        }
+        if (pref === 'avplay') {
+            item._preferAvPlayLegacyDrm = true;
+            return 'avplay';
+        }
+        return '';
+    }
+
+    function resolveHlsFallbackAction(opts) {
+        var o = opts || {};
+        if (!o.isHls) {
+            return 'none';
+        }
+        var backend = String(o.currentBackend || '').toLowerCase();
+        var reason = String(o.reason || '');
+        if (backend === 'avplay' && o.hasShaka && !o.triedShaka && shouldFallbackAvPlayHlsToShaka(reason)) {
+            return 'shaka';
+        }
+        if (backend === 'shaka' && o.hasAvPlay && !o.triedAvPlay && !o.isClearKeyDrm && !o.isDvrHls && shouldFallbackShakaHlsToAvPlay(reason)) {
+            return 'avplay';
+        }
+        return 'none';
     }
 
     function parseM3uAttributesMap(attrLine) {
@@ -1275,6 +1361,37 @@
                                     }
                                 } else if (vKey === 'http-authorization' || vKey === 'authorization') {
                                     pendingDrm.streamHeaders.Authorization = vVal;
+                                } else if (vKey === 'http-extra-headers') {
+                                    var extraPairs = vVal.split(/\s*(?:;|\\r?\\n|\r?\n)\s*/);
+                                    for (var epi = 0; epi < extraPairs.length; epi++) {
+                                        var ep = extraPairs[epi];
+                                        var epColon = ep.indexOf(':');
+                                        if (epColon <= 0) {
+                                            continue;
+                                        }
+                                        var epName = ep.slice(0, epColon).trim();
+                                        var epVal = ep.slice(epColon + 1).trim();
+                                        if (!epName || !epVal) {
+                                            continue;
+                                        }
+                                        var epLow = epName.toLowerCase();
+                                        if (epLow === 'user-agent') {
+                                            pendingDrm.userAgent = epVal;
+                                            delete pendingDrm.streamHeaders['user-agent'];
+                                            pendingDrm.streamHeaders['User-Agent'] = epVal;
+                                        } else if (epLow === 'referer' || epLow === 'referrer') {
+                                            delete pendingDrm.streamHeaders.referer;
+                                            pendingDrm.streamHeaders.Referer = epVal;
+                                        } else if (epLow === 'origin') {
+                                            delete pendingDrm.streamHeaders.origin;
+                                            pendingDrm.streamHeaders.Origin = epVal;
+                                        } else if (epLow === 'cookie') {
+                                            delete pendingDrm.streamHeaders.cookie;
+                                            pendingDrm.streamHeaders.Cookie = epVal;
+                                        } else {
+                                            pendingDrm.streamHeaders[epName] = epVal;
+                                        }
+                                    }
                                 }
                             }
                         } else if (reExtHttp.test(line)) {
@@ -2347,9 +2464,10 @@
             var matchedEpgIcon = String(catalog.channelsById[resolvedKey].icon || '').trim();
             if (matchedEpgIcon) {
                 channelObj._epgFallbackLogo = matchedEpgIcon;
-                var logoPrio = '';
-                try { logoPrio = localStorage.getItem('cfg_logo_priority') || 'playlist'; } catch (eLp) {}
-                if (!channelObj.logo || logoPrio === 'epg') {
+                if (typeof cachedLogoPriorityPref !== 'string' || !cachedLogoPriorityPref) {
+                    try { cachedLogoPriorityPref = localStorage.getItem('cfg_logo_priority') || 'playlist'; } catch (eLp) { cachedLogoPriorityPref = 'playlist'; }
+                }
+                if (!channelObj.logo || cachedLogoPriorityPref === 'epg') {
                     channelObj.logo = matchedEpgIcon;
                 }
             }

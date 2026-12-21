@@ -64,6 +64,7 @@
         return SERVICE_ID || DEFAULT_SERVICE_ID;
     }
     var modes = [
+        { id: 'home', title: 'Home', icon: '', svgIcon: 'home' },
         { id: 'live', title: 'Live TV', icon: '', svgIcon: 'tv' },
         { id: 'vod', title: 'Movies', icon: '', svgIcon: 'film' },
         { id: 'series', title: 'Series', icon: '', svgIcon: 'layers' },
@@ -73,6 +74,9 @@
         { id: 'exit', title: 'Exit App', icon: '', svgIcon: 'power' }
     ];
     function getModeSvgMarkup(svgIcon) {
+        if (svgIcon === 'home') {
+            return '<svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5"/></svg>';
+        }
         if (svgIcon === 'tv') {
             return '<svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="7" width="20" height="14" rx="2"/><polyline points="17 2 12 7 7 2"/></svg>';
         }
@@ -104,12 +108,88 @@
         }
         return 0;
     }
-    var modeIdx = 0;
-    var lastContentModeIdx = 0;
+    function getPosterGridCols() {
+        return 4;
+    }
+    function shouldStopPlaybackOnModeSwitch(targetModeId, playbackState) {
+        var st = playbackState || {};
+        if (!st.hasPlayback) {
+            return false;
+        }
+        var target = String(targetModeId || '');
+        var isTargetLive = (target === 'live');
+        var isTargetVod = (target === 'vod' || target === 'series');
+        if (!isTargetLive && !isTargetVod) {
+            return false;
+        }
+        var isPlayingVodMedia = Boolean(st.isVodOrSeries);
+        if (!isPlayingVodMedia && isTargetVod) {
+            return true;
+        }
+        if (isPlayingVodMedia && isTargetLive) {
+            return true;
+        }
+        return false;
+    }
+    function isCinemaGridActive() {
+        return Boolean(
+            typeof isPosterGridActive === 'function' &&
+            isPosterGridActive() &&
+            (typeof settingsOpen === 'undefined' || !settingsOpen) &&
+            !homeHubOpen
+        );
+    }
+    function shouldDeferHeavyBackgroundWork(opts) {
+        var o = opts || {};
+        if (o.avplayPrepareInFlight || o.liveCatalogLoading) {
+            return true;
+        }
+        if (!o.hasActivePlayback || o.isVodOrCatchup) {
+            return false;
+        }
+        if (o.isLikely4k) {
+            return true;
+        }
+        if (!o.uiVisible) {
+            var ageMs = (typeof o.playbackAgeMs === 'number' && isFinite(o.playbackAgeMs)) ? o.playbackAgeMs : 0;
+            if (ageMs < 15000) {
+                return true;
+            }
+        }
+        return false;
+    }
+    function isActive4kLivePlayback() {
+        if (!currentPlayingItem || isPlayingVod || isPlayingCatchup || activePlaybackBackend === 'none') {
+            return false;
+        }
+        return Boolean(typeof isLikely4kContent === 'function' && isLikely4kContent(currentPlayingItem, currentPlaybackRawUrl || ''));
+    }
+    function isHeavyBackgroundWorkDeferredNow() {
+        var hasPlay = Boolean(currentPlayingItem && (activePlaybackBackend !== 'none' || avplayPrepareInFlight || avplayConnectStartedAt > 0));
+        var startedTs = playbackStartedAt > 0 ? playbackStartedAt : avplayConnectStartedAt;
+        var ageMs = (hasPlay && startedTs > 0) ? Math.max(0, Date.now() - startedTs) : 0;
+        return shouldDeferHeavyBackgroundWork({
+            uiVisible: Boolean(uiVisible),
+            hasActivePlayback: hasPlay,
+            isVodOrCatchup: Boolean(isPlayingVod || isPlayingCatchup),
+            isLikely4k: isActive4kLivePlayback(),
+            playbackAgeMs: ageMs,
+            avplayPrepareInFlight: Boolean(avplayPrepareInFlight),
+            liveCatalogLoading: Boolean(liveCatalogLoading)
+        });
+    }
+    var modeIdx = getModeIndexById('live');
+    var lastContentModeIdx = getModeIndexById('live');
     var catIdx = 0;
     var itemIdx = 0;
     var infoActionIdx = 0;
     var activeCol = 'cats';
+    var itemsHeaderBtnFocused = false;
+    var homeHubOpen = false;
+    var homeHubShelfIdx = 0;
+    var homeHubCardIdx = 0;
+    var homeHubShelves = [];
+    var homeHubPanelEl = document.getElementById('home-hub-panel');
     var liveGenres = [];
     var allChannels = [];
     var vodCats = [];
@@ -326,6 +406,7 @@
     var pendingNavRenderItems = false;
     var pendingNavRenderCats = false;
     var deferredImgFlushTimer = null;
+    var cachedLogoPriorityPref = '';
     function detectLegacyTizenOs4(uaOverride, coresOverride) {
         var ua = String(uaOverride !== undefined ? uaOverride : ((typeof navigator !== 'undefined' && navigator.userAgent) || ''));
         var tizenMatch = /Tizen\s+(\d+)(?:\.(\d+))?/i.exec(ua);
@@ -430,13 +511,109 @@
     var tracksOnlineSearchResults = [];
     var tracksModalItems = [];
     var tracksModalIdx = 0;
+    var SUBTITLE_COLOR_ORDER = ['white', 'warm', 'yellow', 'amber', 'cyan', 'sky', 'green', 'pink'];
+    var SUBTITLE_COLOR_META = {
+        white: { label: 'Pure White', hex: '#ffffff', rgb: '255, 255, 255' },
+        warm: { label: 'Warm Ivory', hex: '#fef3c7', rgb: '254, 243, 199' },
+        yellow: { label: 'Cinema Yellow', hex: '#fde047', rgb: '253, 224, 71' },
+        amber: { label: 'Golden Amber', hex: '#fbbf24', rgb: '251, 191, 36' },
+        cyan: { label: 'Crisp Cyan', hex: '#67e8f9', rgb: '103, 232, 249' },
+        sky: { label: 'Soft Sky', hex: '#7dd3fc', rgb: '125, 211, 252' },
+        green: { label: 'Mint Green', hex: '#4ade80', rgb: '74, 222, 128' },
+        pink: { label: 'Soft Rose', hex: '#f9a8d4', rgb: '249, 168, 212' }
+    };
+    var SUBTITLE_BG_COLOR_META = {
+        black: { label: 'Black', rgb: '0, 0, 0' },
+        slate: { label: 'Slate', rgb: '15, 23, 42' },
+        navy: { label: 'Navy', rgb: '10, 24, 58' },
+        charcoal: { label: 'Charcoal', rgb: '28, 25, 23' }
+    };
+    var SUBTITLE_FONT_META = {
+        sans: { label: 'Modern Sans', family: "'Inter', 'Segoe UI', Roboto, Arial, sans-serif", weight: '700' },
+        bold: { label: 'Bold TV', family: "'Inter', 'Segoe UI', Roboto, Arial, sans-serif", weight: '800' },
+        serif: { label: 'Cinema Serif', family: "Georgia, 'Times New Roman', serif", weight: '700' },
+        mono: { label: 'Clean Mono', family: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace", weight: '700' }
+    };
+    var SUBTITLE_EDGE_META = {
+        shadow: { label: 'Shadow', css: '0 2px 6px rgba(0,0,0,0.96), 0 0 12px rgba(0,0,0,0.85)' },
+        outline: { label: 'Outline', css: '-2px -2px 0 #000, 2px -2px 0 #000, -2px 2px 0 #000, 2px 2px 0 #000, 0 -2px 0 #000, 0 2px 0 #000, -2px 0 0 #000, 2px 0 0 #000, 0 4px 10px rgba(0,0,0,0.9)' },
+        glow: { label: 'Soft Glow', css: '0 0 14px rgba(0,0,0,0.98), 0 3px 16px rgba(0,0,0,0.92)' },
+        raised: { label: 'Raised', css: '0 -1px 0 rgba(255,255,255,0.35), 0 2px 0 rgba(0,0,0,0.95), 0 4px 8px rgba(0,0,0,0.9)' },
+        none: { label: 'None', css: 'none' }
+    };
+    var SUBTITLE_STYLE_PRESETS = {
+        studio: { color: 'white', size: 'normal', font: 'sans', textOpacity: 100, bgOpacity: 0, bgColor: 'black', edge: 'shadow', pos: 'standard' },
+        glass: { color: 'white', size: 'large', font: 'sans', textOpacity: 100, bgOpacity: 25, bgColor: 'slate', edge: 'outline', pos: 'standard' },
+        cinema: { color: 'yellow', size: 'large', font: 'bold', textOpacity: 100, bgOpacity: 0, bgColor: 'black', edge: 'outline', pos: 'standard' },
+        contrast: { color: 'warm', size: 'xl', font: 'bold', textOpacity: 100, bgOpacity: 100, bgColor: 'black', edge: 'none', pos: 'standard' }
+    };
     var subtitleColor = localStorage.getItem('cfg_sub_color') || 'white';
+    if (subtitleColor === 'magenta') { subtitleColor = 'pink'; }
+    if (!SUBTITLE_COLOR_META[subtitleColor]) { subtitleColor = 'white'; }
     var subtitleSize = localStorage.getItem('cfg_sub_size') || 'normal';
+    if (subtitleSize !== 'small' && subtitleSize !== 'normal' && subtitleSize !== 'large' && subtitleSize !== 'xl') { subtitleSize = 'normal'; }
     var subtitleBg = localStorage.getItem('cfg_sub_bg') || 'semi';
+    var savedSubBgOpRaw = localStorage.getItem('cfg_sub_bg_opacity');
+    var subtitleBgOpacity = (savedSubBgOpRaw !== null && savedSubBgOpRaw !== '') ?
+        Number(savedSubBgOpRaw) :
+        (subtitleBg === 'none' || subtitleBg === 'outline' ? 0 : (subtitleBg === 'solid' ? 100 : 75));
+    if (subtitleBgOpacity !== 0 && subtitleBgOpacity !== 25 && subtitleBgOpacity !== 50 && subtitleBgOpacity !== 75 && subtitleBgOpacity !== 100) {
+        subtitleBgOpacity = 75;
+    }
+    var subtitleBgColor = localStorage.getItem('cfg_sub_bg_color') || 'black';
+    if (!SUBTITLE_BG_COLOR_META[subtitleBgColor]) { subtitleBgColor = 'black'; }
+    var savedSubEdgeRaw = localStorage.getItem('cfg_sub_edge');
+    var subtitleEdge = savedSubEdgeRaw || (subtitleBg === 'outline' ? 'outline' : 'shadow');
+    if (!SUBTITLE_EDGE_META[subtitleEdge]) { subtitleEdge = 'shadow'; }
+    var subtitleFont = localStorage.getItem('cfg_sub_font') || 'sans';
+    if (!SUBTITLE_FONT_META[subtitleFont]) { subtitleFont = 'sans'; }
+    var subtitleTextOpacity = Number(localStorage.getItem('cfg_sub_text_opacity') || 100);
+    if (subtitleTextOpacity !== 100 && subtitleTextOpacity !== 90 && subtitleTextOpacity !== 75 && subtitleTextOpacity !== 50) {
+        subtitleTextOpacity = 100;
+    }
     var subtitlePos = localStorage.getItem('cfg_sub_pos') || 'standard';
+    if (subtitlePos !== 'low' && subtitlePos !== 'standard' && subtitlePos !== 'high' && subtitlePos !== 'top') { subtitlePos = 'standard'; }
+    var subtitleOffsetPx = Math.max(-60, Math.min(120, Math.round((Number(localStorage.getItem('cfg_sub_offset_px')) || 0) / 10) * 10));
+    var subtitleDualEnabled = localStorage.getItem('cfg_sub_dual_enabled') === 'on';
+    var subtitleSecondaryLang = localStorage.getItem('cfg_sub_secondary_lang') || 'eng';
     var subtitleDelayMs = Math.max(-5000, Math.min(5000, Math.round((Number(localStorage.getItem('cfg_sub_delay')) || 0) / 250) * 250));
     window._subtitleDelayMs = subtitleDelayMs;
     var subtitleDelayTimer = null;
+    var clockFormatPref = (localStorage.getItem('cfg_clock_format') === '12h') ? '12h' : '24h';
+    var hideEmptyCatsPref = localStorage.getItem('cfg_hide_empty_cats') === 'on';
+    var hideAdultCatsPref = localStorage.getItem('cfg_hide_adult_cats') === 'on';
+    var hideLockedPreviewsPref = localStorage.getItem('cfg_hide_locked_previews') !== 'off';
+    var autoPlayNextPref = localStorage.getItem('cfg_autoplay_next') !== 'off';
+    var nextEpCountdownSecPref = Number(localStorage.getItem('cfg_next_ep_countdown')) || 10;
+    if (nextEpCountdownSecPref !== 5 && nextEpCountdownSecPref !== 10 && nextEpCountdownSecPref !== 15 && nextEpCountdownSecPref !== 20 && nextEpCountdownSecPref !== 30) {
+        nextEpCountdownSecPref = 10;
+    }
+    var savedZapDelayRaw = localStorage.getItem('cfg_zap_delay_ms');
+    var zapDelayMsPref = (savedZapDelayRaw !== null && savedZapDelayRaw !== '') ? Number(savedZapDelayRaw) : 480;
+    if (zapDelayMsPref !== 0 && zapDelayMsPref !== 300 && zapDelayMsPref !== 480 && zapDelayMsPref !== 800 && zapDelayMsPref !== 1200) {
+        zapDelayMsPref = 480;
+    }
+    var defaultSleepTimerMinPref = Number(localStorage.getItem('cfg_default_sleep_timer')) || 0;
+    if ([0, 15, 30, 45, 60, 90, 120].indexOf(defaultSleepTimerMinPref) === -1) {
+        defaultSleepTimerMinPref = 0;
+    }
+    var audioNightModePref = localStorage.getItem('cfg_audio_night_mode') || 'off';
+    if (audioNightModePref !== 'off' && audioNightModePref !== 'gentle' && audioNightModePref !== 'night') {
+        audioNightModePref = 'off';
+    }
+    var savedEpgRefreshRaw = localStorage.getItem('cfg_epg_refresh_hours');
+    var epgRefreshIntervalHoursPref = (savedEpgRefreshRaw !== null && savedEpgRefreshRaw !== '') ? Number(savedEpgRefreshRaw) : 12;
+    if ([0, 6, 12, 24, 48].indexOf(epgRefreshIntervalHoursPref) === -1) {
+        epgRefreshIntervalHoursPref = 12;
+    }
+    var backupReminderDaysPref = Number(localStorage.getItem('cfg_backup_reminder_days')) || 0;
+    if ([0, 7, 14, 30].indexOf(backupReminderDaysPref) === -1) {
+        backupReminderDaysPref = 0;
+    }
+    var nightModeAudioCtx = null;
+    var nightModeSourceNode = null;
+    var nightModeCompressorNode = null;
+    var nightModeGainNode = null;
     var osdControlsFocused = false;
     var osdFocusRow = 0;
     var osdFocusCol = 3;
@@ -479,6 +656,7 @@
     if (prefSubLang === null) {
         prefSubLang = '';
     }
+    var autoOnlineSubPref = localStorage.getItem('cfg_auto_online_sub') || 'off';
 
     // Fullscreen Quick Channel Zapper Drawer State
     var miniZapOpen = false;
@@ -927,7 +1105,7 @@
     var previewDescHintEl = document.getElementById('preview-desc-hint');
     var previewUpNextCardEl = document.getElementById('preview-upnext-card');
     var helpContextActionsEl = document.getElementById('help-context-actions');
-    var vodViewMode = localStorage.getItem('cfg_vod_view') || 'list';
+    var vodViewMode = localStorage.getItem('cfg_vod_view') || 'grid';
     var lockedPreviewItem = null;
     var infoFocusZone = 'actions';
     var infoChipIdx = 0;
@@ -1070,6 +1248,22 @@
     var selOsdTimeoutEl = document.getElementById('sel-osd-timeout');
     var selPrefAudioLangEl = document.getElementById('sel-pref-audio-lang');
     var selPrefSubLangEl = document.getElementById('sel-pref-sub-lang');
+    var selAutoOnlineSubEl = document.getElementById('sel-auto-online-sub');
+    var selSubSizeEl = document.getElementById('sel-sub-size');
+    var selSubColorEl = document.getElementById('sel-sub-color');
+    var selSubFontEl = document.getElementById('sel-sub-font');
+    var selSubTextOpacityEl = document.getElementById('sel-sub-text-opacity');
+    var selSubBgOpacityEl = document.getElementById('sel-sub-bg-opacity');
+    var selSubBgColorEl = document.getElementById('sel-sub-bg-color');
+    var selSubEdgeEl = document.getElementById('sel-sub-edge');
+    var selSubPosEl = document.getElementById('sel-sub-pos');
+    var selSubDelayEl = document.getElementById('sel-sub-delay');
+    var btnSubResetDefaultsEl = document.getElementById('btn-sub-reset-defaults');
+    var btnSubPresetStudioEl = document.getElementById('btn-sub-preset-studio');
+    var btnSubPresetGlassEl = document.getElementById('btn-sub-preset-glass');
+    var btnSubPresetCinemaEl = document.getElementById('btn-sub-preset-cinema');
+    var btnSubPresetContrastEl = document.getElementById('btn-sub-preset-contrast');
+    var subSwatchBtnEls = Array.prototype.slice.call(document.querySelectorAll('#settings-sub-color-swatches .sub-swatch-btn'));
     var selPlaylistAutoUpdateEl = document.getElementById('sel-playlist-auto-update');
     var btnSaveEl = document.getElementById('btn-save');
     var btnProfileNewEl = document.getElementById('btn-profile-new');
@@ -1098,7 +1292,6 @@
     var btnNasTestEl = document.getElementById('btn-nas-test');
     var nasTestStatusEl = document.getElementById('nas-test-status');
     var selGuidePipEl = document.getElementById('sel-guide-pip');
-    var selVodMiniPipEl = document.getElementById('sel-vod-mini-pip');
     var selDedupChannelsEl = document.getElementById('sel-dedup-channels');
     var selEpgFuzzyEl = document.getElementById('sel-epg-fuzzy');
     var inpTmdbKeyEl = document.getElementById('inp-tmdb-key');
@@ -1116,6 +1309,26 @@
     var selVodBufferSizeEl = document.getElementById('sel-vod-buffer-size');
     var selStreamHealthHudEl = document.getElementById('sel-stream-health-hud');
     var btnOpenCatPrefixEl = document.getElementById('btn-open-cat-prefix');
+    var selClockFormatEl = document.getElementById('sel-clock-format');
+    var selDefaultVodLayoutEl = document.getElementById('sel-default-vod-layout');
+    var selHideEmptyCatsEl = document.getElementById('sel-hide-empty-cats');
+    var selHideAdultCatsEl = document.getElementById('sel-hide-adult-cats');
+    var selAudioNightModeEl = document.getElementById('sel-audio-night-mode');
+    var selDefaultAspectEl = document.getElementById('sel-default-aspect');
+    var selAutoplayNextEl = document.getElementById('sel-autoplay-next');
+    var selNextEpCountdownEl = document.getElementById('sel-next-ep-countdown');
+    var selZapDelayEl = document.getElementById('sel-zap-delay');
+    var selDefaultSleepTimerEl = document.getElementById('sel-default-sleep-timer');
+    var selSubDualEnabledEl = document.getElementById('sel-sub-dual-enabled');
+    var selSubSecondaryLangEl = document.getElementById('sel-sub-secondary-lang');
+    var selSubOffsetPxEl = document.getElementById('sel-sub-offset-px');
+    var selEpgRefreshIntervalEl = document.getElementById('sel-epg-refresh-interval');
+    var selHideLockedPreviewsEl = document.getElementById('sel-hide-locked-previews');
+    var btnClearEpgPosterCacheEl = document.getElementById('btn-clear-epg-poster-cache');
+    var selBackupReminderEl = document.getElementById('sel-backup-reminder');
+    var cacheStorageSummaryEl = document.getElementById('cache-storage-summary');
+    var backupReminderStatusEl = document.getElementById('backup-reminder-status');
+    var subtitleBoxSecondaryEl = document.getElementById('subtitle-box-secondary');
     var m3uRawMemoryCache = {};
     var m3uRawSourceUrlMap = {};
     var UA_PRESET_VALUES = {
@@ -1173,12 +1386,13 @@
     var lanSetupBannerEl = document.getElementById('lan-setup-banner');
     var appBrandEl = document.getElementById('app-brand');
 
-    var SETTINGS_CATEGORIES = ['general', 'appearance', 'language', 'playback', 'epg', 'parental', 'system', 'about'];
+    var SETTINGS_CATEGORIES = ['general', 'appearance', 'language', 'playback', 'subtitles', 'epg', 'parental', 'system', 'about'];
     var SETTINGS_CAT_SUBTITLES = {
         general: 'General \u2014 Profiles & Portal Credentials',
         appearance: 'Appearance \u2014 UI Size, Theme & Startup',
         language: 'Language \u2014 App Display Language',
-        playback: 'Playback \u2014 Buffer, Audio & Subtitles',
+        playback: 'Playback \u2014 Buffer, Audio & Live TV',
+        subtitles: 'Subtitles \u2014 Language, Styling & Sync',
         epg: 'EPG & Network \u2014 XMLTV Guide & Stream Headers',
         parental: 'Parental Controls \u2014 4-Digit PIN & Content Lock',
         system: 'System & Remote \u2014 Phone Setup & Backup',
@@ -1230,20 +1444,28 @@
         inpM3uUrlEl, btnM3uFileEl, btnM3uClearEl,
         inpEpgUrlEl, selUaPresetEl, inpProfileUaEl, inpProfileRefererEl,
         selEpgOffsetEl, selBufferModeEl,
-        selThemeEl, selUiFontSizeEl, selUiEffectsEl, inpPinEl, selStartupModeEl, selOsdTimeoutEl,
+        selThemeEl, selUiFontSizeEl, selUiEffectsEl, inpPinEl, selHideLockedPreviewsEl, selStartupModeEl, selOsdTimeoutEl,
         selEpgTransparencyEl, selEpgMiniPlayerEl, selGuideOverlayModeEl, selMergedPlaylistsEl,
-        selPrefAudioLangEl, selPrefSubLangEl, selPlaylistAutoUpdateEl, selStreamFormatEl, selVodBufferSizeEl,
+        selClockFormatEl, selDefaultVodLayoutEl, selHideEmptyCatsEl, selHideAdultCatsEl,
+        selPrefAudioLangEl, selPrefSubLangEl, selAutoOnlineSubEl, selSubDualEnabledEl, selSubSecondaryLangEl,
+        btnSubPresetStudioEl, btnSubPresetGlassEl, btnSubPresetCinemaEl, btnSubPresetContrastEl,
+        selSubColorEl, selSubSizeEl, selSubFontEl, selSubTextOpacityEl,
+        selSubBgOpacityEl, selSubBgColorEl, selSubEdgeEl, selSubPosEl, selSubOffsetPxEl,
+        selSubDelayEl, btnSubResetDefaultsEl,
+        selPlaylistAutoUpdateEl, selStreamFormatEl, selVodBufferSizeEl,
         btnRunSpeedDiagEl, btnApplyDiagBuffersEl,
-        selAudioDelayEl, selAudioPassthroughEl, selAfrModeEl, selTimeshiftEnabledEl,
-        selAutoReconnectEl, selAutoBootEl, selStreamHealthHudEl, inpEpgExtraUrlsEl, selLogoPriorityEl,
-        selGuidePipEl, selVodMiniPipEl, selDedupChannelsEl, btnOpenCatPrefixEl, selEpgFuzzyEl,
+        selAudioDelayEl, selAudioPassthroughEl, selAfrModeEl, selAudioNightModeEl, selDefaultAspectEl,
+        selAutoplayNextEl, selNextEpCountdownEl, selZapDelayEl, selDefaultSleepTimerEl,
+        selTimeshiftEnabledEl,
+        selAutoReconnectEl, selAutoBootEl, selStreamHealthHudEl, inpEpgExtraUrlsEl, selLogoPriorityEl, selEpgRefreshIntervalEl,
+        selGuidePipEl, selDedupChannelsEl, btnOpenCatPrefixEl, selEpgFuzzyEl,
         btnOpenKeymapEl, inpNasTargetEl, inpNasUserEl, inpNasPassEl, selNasAutoExportEl, btnNasTestEl,
         inpTmdbKeyEl, inpOpensubKeyEl, inpOpensubUserEl, inpOpensubPassEl, btnOpensubLoginEl, inpTraktClientIdEl, inpTraktUserEl, inpTraktTokenEl, btnTraktSyncEl,
         btnSyncExportEl, btnSyncImportEl,
         btnSaveEl, btnProfileNewEl, btnProfileDelEl,
-        btnTestConnEl, btnRestartEl, btnCancelEl, btnBackupExportEl, btnBackupImportEl,
+        btnTestConnEl, btnRestartEl, btnClearEpgPosterCacheEl, selBackupReminderEl, btnCancelEl, btnBackupExportEl, btnBackupImportEl,
         btnAboutReleaseCheckEl
-    ].filter(Boolean);
+    ].concat(subSwatchBtnEls || []).filter(Boolean);
 
     function syncLanguageActiveHeader() {
         if (typeof window === 'undefined' || !window.VortixI18n) {
@@ -1452,6 +1674,8 @@
         }
         if (validCat === 'language') {
             renderLanguagePickerGrid(languageOptionEls.length > 0);
+        } else if (validCat === 'system' && typeof refreshCacheAndBackupStatusUi === 'function') {
+            refreshCacheAndBackupStatusUi();
         }
         if (settingsHeaderSubtitleEl) {
             settingsHeaderSubtitleEl.textContent = getSettingsCategorySubtitle(validCat);
@@ -1489,14 +1713,14 @@
         var rows = [];
         if (activeSettingsCat === 'appearance') {
             rows.push([selThemeEl, selUiFontSizeEl].filter(Boolean));
-            if (typeof selUiEffectsEl !== 'undefined' && selUiEffectsEl) {
-                rows.push([selUiEffectsEl]);
-            }
+            rows.push([typeof selUiEffectsEl !== 'undefined' ? selUiEffectsEl : null, typeof selDefaultVodLayoutEl !== 'undefined' ? selDefaultVodLayoutEl : null].filter(Boolean));
             rows.push([selStartupModeEl, selOsdTimeoutEl].filter(Boolean));
             rows.push([typeof selEpgTransparencyEl !== 'undefined' ? selEpgTransparencyEl : null, typeof selEpgMiniPlayerEl !== 'undefined' ? selEpgMiniPlayerEl : null].filter(Boolean));
             rows.push([typeof selGuideOverlayModeEl !== 'undefined' ? selGuideOverlayModeEl : null, typeof selMergedPlaylistsEl !== 'undefined' ? selMergedPlaylistsEl : null].filter(Boolean));
-            rows.push([typeof selGuidePipEl !== 'undefined' ? selGuidePipEl : null, typeof selVodMiniPipEl !== 'undefined' ? selVodMiniPipEl : null].filter(Boolean));
-            rows.push([typeof selDedupChannelsEl !== 'undefined' ? selDedupChannelsEl : null, typeof btnOpenCatPrefixEl !== 'undefined' ? btnOpenCatPrefixEl : null].filter(Boolean));
+            rows.push([typeof selGuidePipEl !== 'undefined' ? selGuidePipEl : null, typeof selDedupChannelsEl !== 'undefined' ? selDedupChannelsEl : null].filter(Boolean));
+            rows.push([typeof btnOpenCatPrefixEl !== 'undefined' ? btnOpenCatPrefixEl : null].filter(Boolean));
+            rows.push([typeof selClockFormatEl !== 'undefined' ? selClockFormatEl : null].filter(Boolean));
+            rows.push([typeof selHideEmptyCatsEl !== 'undefined' ? selHideEmptyCatsEl : null, typeof selHideAdultCatsEl !== 'undefined' ? selHideAdultCatsEl : null].filter(Boolean));
         } else if (activeSettingsCat === 'language') {
             if (typeof languageOptionEls !== 'undefined' && languageOptionEls && languageOptionEls.length > 0) {
                 for (var li = 0; li < languageOptionEls.length; li += 3) {
@@ -1510,23 +1734,38 @@
             if (typeof btnRunSpeedDiagEl !== 'undefined' && btnRunSpeedDiagEl) { diagBtnRow.push(btnRunSpeedDiagEl); }
             if (typeof btnApplyDiagBuffersEl !== 'undefined' && btnApplyDiagBuffersEl && btnApplyDiagBuffersEl.style.display !== 'none') { diagBtnRow.push(btnApplyDiagBuffersEl); }
             if (diagBtnRow.length > 0) { rows.push(diagBtnRow); }
-            rows.push([selPrefAudioLangEl, selPrefSubLangEl].filter(Boolean));
-            rows.push([typeof selAudioDelayEl !== 'undefined' ? selAudioDelayEl : null, typeof selAudioPassthroughEl !== 'undefined' ? selAudioPassthroughEl : null].filter(Boolean));
-            rows.push([typeof selAfrModeEl !== 'undefined' ? selAfrModeEl : null, typeof selTimeshiftEnabledEl !== 'undefined' ? selTimeshiftEnabledEl : null].filter(Boolean));
-            rows.push([typeof selAutoReconnectEl !== 'undefined' ? selAutoReconnectEl : null, typeof selAutoBootEl !== 'undefined' ? selAutoBootEl : null].filter(Boolean));
-            if (typeof selStreamHealthHudEl !== 'undefined' && selStreamHealthHudEl) {
-                rows.push([selStreamHealthHudEl]);
+            rows.push([selPrefAudioLangEl, typeof selAudioPassthroughEl !== 'undefined' ? selAudioPassthroughEl : null].filter(Boolean));
+            rows.push([typeof selAudioDelayEl !== 'undefined' ? selAudioDelayEl : null, typeof selAfrModeEl !== 'undefined' ? selAfrModeEl : null].filter(Boolean));
+            rows.push([typeof selAudioNightModeEl !== 'undefined' ? selAudioNightModeEl : null, typeof selDefaultAspectEl !== 'undefined' ? selDefaultAspectEl : null].filter(Boolean));
+            rows.push([typeof selAutoplayNextEl !== 'undefined' ? selAutoplayNextEl : null, typeof selNextEpCountdownEl !== 'undefined' ? selNextEpCountdownEl : null].filter(Boolean));
+            rows.push([typeof selZapDelayEl !== 'undefined' ? selZapDelayEl : null, typeof selDefaultSleepTimerEl !== 'undefined' ? selDefaultSleepTimerEl : null].filter(Boolean));
+            rows.push([typeof selTimeshiftEnabledEl !== 'undefined' ? selTimeshiftEnabledEl : null, typeof selAutoReconnectEl !== 'undefined' ? selAutoReconnectEl : null].filter(Boolean));
+            rows.push([typeof selAutoBootEl !== 'undefined' ? selAutoBootEl : null, typeof selStreamHealthHudEl !== 'undefined' ? selStreamHealthHudEl : null].filter(Boolean));
+        } else if (activeSettingsCat === 'subtitles') {
+            var presetRow = [typeof btnSubPresetStudioEl !== 'undefined' ? btnSubPresetStudioEl : null, typeof btnSubPresetGlassEl !== 'undefined' ? btnSubPresetGlassEl : null, typeof btnSubPresetCinemaEl !== 'undefined' ? btnSubPresetCinemaEl : null, typeof btnSubPresetContrastEl !== 'undefined' ? btnSubPresetContrastEl : null].filter(Boolean);
+            if (presetRow.length > 0) { rows.push(presetRow); }
+            rows.push([selPrefSubLangEl, typeof selAutoOnlineSubEl !== 'undefined' ? selAutoOnlineSubEl : null].filter(Boolean));
+            rows.push([typeof selSubDualEnabledEl !== 'undefined' ? selSubDualEnabledEl : null, typeof selSubSecondaryLangEl !== 'undefined' ? selSubSecondaryLangEl : null].filter(Boolean));
+            if (typeof subSwatchBtnEls !== 'undefined' && subSwatchBtnEls && subSwatchBtnEls.length > 0) {
+                rows.push(subSwatchBtnEls.slice());
             }
+            rows.push([typeof selSubColorEl !== 'undefined' ? selSubColorEl : null, typeof selSubSizeEl !== 'undefined' ? selSubSizeEl : null].filter(Boolean));
+            rows.push([typeof selSubFontEl !== 'undefined' ? selSubFontEl : null, typeof selSubTextOpacityEl !== 'undefined' ? selSubTextOpacityEl : null].filter(Boolean));
+            rows.push([typeof selSubBgOpacityEl !== 'undefined' ? selSubBgOpacityEl : null, typeof selSubBgColorEl !== 'undefined' ? selSubBgColorEl : null].filter(Boolean));
+            rows.push([typeof selSubEdgeEl !== 'undefined' ? selSubEdgeEl : null, typeof selSubPosEl !== 'undefined' ? selSubPosEl : null].filter(Boolean));
+            rows.push([typeof selSubOffsetPxEl !== 'undefined' ? selSubOffsetPxEl : null].filter(Boolean));
+            rows.push([typeof selSubDelayEl !== 'undefined' ? selSubDelayEl : null, typeof btnSubResetDefaultsEl !== 'undefined' ? btnSubResetDefaultsEl : null].filter(Boolean));
         } else if (activeSettingsCat === 'epg') {
             rows.push([inpEpgUrlEl, selEpgOffsetEl].filter(Boolean));
             rows.push([typeof inpEpgExtraUrlsEl !== 'undefined' ? inpEpgExtraUrlsEl : null, typeof selLogoPriorityEl !== 'undefined' ? selLogoPriorityEl : null].filter(Boolean));
-            rows.push([typeof selEpgFuzzyEl !== 'undefined' ? selEpgFuzzyEl : null].filter(Boolean));
+            rows.push([typeof selEpgFuzzyEl !== 'undefined' ? selEpgFuzzyEl : null, typeof selEpgRefreshIntervalEl !== 'undefined' ? selEpgRefreshIntervalEl : null].filter(Boolean));
             rows.push([selUaPresetEl, inpProfileUaEl].filter(Boolean));
             rows.push([inpProfileRefererEl].filter(Boolean));
         } else if (activeSettingsCat === 'parental') {
-            rows.push([inpPinEl].filter(Boolean));
+            rows.push([inpPinEl, typeof selHideLockedPreviewsEl !== 'undefined' ? selHideLockedPreviewsEl : null].filter(Boolean));
         } else if (activeSettingsCat === 'system') {
-            rows.push([btnBackupExportEl, btnBackupImportEl, btnRestartEl].filter(Boolean));
+            rows.push([btnBackupExportEl, btnBackupImportEl, typeof btnClearEpgPosterCacheEl !== 'undefined' ? btnClearEpgPosterCacheEl : null, btnRestartEl].filter(Boolean));
+            rows.push([typeof selBackupReminderEl !== 'undefined' ? selBackupReminderEl : null].filter(Boolean));
             rows.push([typeof btnOpenKeymapEl !== 'undefined' ? btnOpenKeymapEl : null].filter(Boolean));
             rows.push([typeof inpNasTargetEl !== 'undefined' ? inpNasTargetEl : null, typeof selNasAutoExportEl !== 'undefined' ? selNasAutoExportEl : null].filter(Boolean));
             rows.push([typeof inpNasUserEl !== 'undefined' ? inpNasUserEl : null, typeof inpNasPassEl !== 'undefined' ? inpNasPassEl : null].filter(Boolean));
@@ -1679,11 +1918,11 @@
     function computeSubtitleBoxStyleClasses(opts) {
         var o = opts || {};
         var bg = String(o.bg || 'semi').toLowerCase();
-        if (bg !== 'none' && bg !== 'semi' && bg !== 'solid') {
+        if (bg !== 'none' && bg !== 'semi' && bg !== 'solid' && bg !== 'outline') {
             bg = 'semi';
         }
         var pos = String(o.pos || 'standard').toLowerCase();
-        if (pos !== 'low' && pos !== 'standard' && pos !== 'high') {
+        if (pos !== 'low' && pos !== 'standard' && pos !== 'high' && pos !== 'top') {
             pos = 'standard';
         }
         return {
@@ -1696,43 +1935,155 @@
         };
     }
 
+    function syncLegacySubtitleBgVar() {
+        if (subtitleBgOpacity <= 0) {
+            subtitleBg = (subtitleEdge === 'outline') ? 'outline' : 'none';
+        } else if (subtitleBgOpacity >= 100) {
+            subtitleBg = 'solid';
+        } else {
+            subtitleBg = 'semi';
+        }
+        safeSetStorage('cfg_sub_bg', subtitleBg);
+    }
+
+    function applySubtitlePreset(presetId) {
+        var preset = SUBTITLE_STYLE_PRESETS[presetId];
+        if (!preset) {
+            return;
+        }
+        subtitleColor = preset.color;
+        subtitleSize = preset.size;
+        subtitleFont = preset.font;
+        subtitleTextOpacity = preset.textOpacity;
+        subtitleBgOpacity = preset.bgOpacity;
+        subtitleBgColor = preset.bgColor;
+        subtitleEdge = preset.edge;
+        subtitlePos = preset.pos;
+        safeSetStorage('cfg_sub_color', subtitleColor);
+        safeSetStorage('cfg_sub_size', subtitleSize);
+        safeSetStorage('cfg_sub_font', subtitleFont);
+        safeSetStorage('cfg_sub_text_opacity', String(subtitleTextOpacity));
+        safeSetStorage('cfg_sub_bg_opacity', String(subtitleBgOpacity));
+        safeSetStorage('cfg_sub_bg_color', subtitleBgColor);
+        safeSetStorage('cfg_sub_edge', subtitleEdge);
+        safeSetStorage('cfg_sub_pos', subtitlePos);
+        syncLegacySubtitleBgVar();
+        applySubtitleAppearance();
+    }
+
+    function applyDynamicSubtitleInlineStyle(el, isPreview) {
+        if (!el || !el.style) {
+            return;
+        }
+        var colorMeta = SUBTITLE_COLOR_META[subtitleColor] || SUBTITLE_COLOR_META.white;
+        var bgMeta = SUBTITLE_BG_COLOR_META[subtitleBgColor] || SUBTITLE_BG_COLOR_META.black;
+        var fontMeta = SUBTITLE_FONT_META[subtitleFont] || SUBTITLE_FONT_META.sans;
+        var edgeMeta = SUBTITLE_EDGE_META[subtitleEdge] || SUBTITLE_EDGE_META.shadow;
+        var textAlpha = Math.max(0.5, Math.min(1, (Number(subtitleTextOpacity) || 100) / 100));
+        var bgAlpha = Math.max(0, Math.min(1, (Number(subtitleBgOpacity) || 0) / 100));
+        var previewSizes = { small: '16px', normal: '20px', large: '25px', xl: '30px' };
+        var liveSizes = { small: '28px', normal: '36px', large: '46px', xl: '56px' };
+        el.style.setProperty('color', 'rgba(' + colorMeta.rgb + ', ' + textAlpha + ')', 'important');
+        el.style.setProperty('font-family', fontMeta.family, 'important');
+        el.style.setProperty('font-weight', fontMeta.weight, 'important');
+        el.style.setProperty('font-size', (isPreview ? previewSizes[subtitleSize] : liveSizes[subtitleSize]) || (isPreview ? '20px' : '36px'), 'important');
+        el.style.setProperty('text-shadow', edgeMeta.css, 'important');
+        if (bgAlpha > 0) {
+            el.style.setProperty('background', 'rgba(' + bgMeta.rgb + ', ' + bgAlpha + ')', 'important');
+            el.style.setProperty('padding', isPreview ? '7px 16px' : '8px 22px', 'important');
+            el.style.setProperty('border-radius', '10px', 'important');
+            el.style.setProperty('border', bgAlpha >= 0.9 ? '1px solid rgba(255, 255, 255, 0.16)' : (bgAlpha >= 0.2 ? '1px solid rgba(255, 255, 255, 0.08)' : 'none'), 'important');
+        } else {
+            el.style.setProperty('background', 'transparent', 'important');
+            el.style.setProperty('padding', isPreview ? '4px 10px' : '2px 12px', 'important');
+            el.style.setProperty('border-radius', '0px', 'important');
+            el.style.setProperty('border', 'none', 'important');
+        }
+    }
+
     function applySubtitleAppearance() {
-        var boxStyle = computeSubtitleBoxStyleClasses({ bg: subtitleBg, pos: subtitlePos });
+        var boxStyle = computeSubtitleBoxStyleClasses({ bg: subtitleBg, pos: subtitlePos, bgOpacity: subtitleBgOpacity });
+        var colorMeta = SUBTITLE_COLOR_META[subtitleColor] || SUBTITLE_COLOR_META.white;
+        var bgMeta = SUBTITLE_BG_COLOR_META[subtitleBgColor] || SUBTITLE_BG_COLOR_META.black;
+        var edgeMeta = SUBTITLE_EDGE_META[subtitleEdge] || SUBTITLE_EDGE_META.shadow;
+        var fontMeta = SUBTITLE_FONT_META[subtitleFont] || SUBTITLE_FONT_META.sans;
+        var allColorClasses = ['sub-yellow', 'sub-cyan', 'sub-color-white', 'sub-color-warm', 'sub-color-yellow', 'sub-color-amber', 'sub-color-cyan', 'sub-color-sky', 'sub-color-green', 'sub-color-pink', 'sub-color-magenta'];
+        var allSizeClasses = ['sub-size-small', 'sub-size-normal', 'sub-size-lg', 'sub-size-large', 'sub-size-xl'];
+        var allBgClasses = ['sub-bg-none', 'sub-bg-semi', 'sub-bg-solid', 'sub-bg-outline'];
+        var allPosClasses = ['sub-pos-low', 'sub-pos-standard', 'sub-pos-high', 'sub-pos-top'];
+
         if (subtitleBoxEl) {
-            subtitleBoxEl.classList.remove('sub-yellow');
-            subtitleBoxEl.classList.remove('sub-cyan');
-            subtitleBoxEl.classList.remove('sub-size-lg');
-            subtitleBoxEl.classList.remove('sub-size-xl');
-            subtitleBoxEl.classList.remove('sub-bg-none');
-            subtitleBoxEl.classList.remove('sub-bg-semi');
-            subtitleBoxEl.classList.remove('sub-bg-solid');
-            subtitleBoxEl.classList.remove('sub-pos-low');
-            subtitleBoxEl.classList.remove('sub-pos-standard');
-            subtitleBoxEl.classList.remove('sub-pos-high');
-            if (subtitleColor === 'yellow') {
-                subtitleBoxEl.classList.add('sub-yellow');
-            } else if (subtitleColor === 'cyan') {
-                subtitleBoxEl.classList.add('sub-cyan');
-            }
-            if (subtitleSize === 'large') {
-                subtitleBoxEl.classList.add('sub-size-lg');
-            } else if (subtitleSize === 'xl') {
-                subtitleBoxEl.classList.add('sub-size-xl');
-            }
+            for (var ci = 0; ci < allColorClasses.length; ci++) { subtitleBoxEl.classList.remove(allColorClasses[ci]); }
+            for (var si = 0; si < allSizeClasses.length; si++) { subtitleBoxEl.classList.remove(allSizeClasses[si]); }
+            for (var bi = 0; bi < allBgClasses.length; bi++) { subtitleBoxEl.classList.remove(allBgClasses[bi]); }
+            for (var pi = 0; pi < allPosClasses.length; pi++) { subtitleBoxEl.classList.remove(allPosClasses[pi]); }
+            subtitleBoxEl.classList.add('sub-color-' + subtitleColor);
+            if (subtitleColor === 'yellow') { subtitleBoxEl.classList.add('sub-yellow'); }
+            if (subtitleColor === 'cyan') { subtitleBoxEl.classList.add('sub-cyan'); }
+            subtitleBoxEl.classList.add(subtitleSize === 'large' ? 'sub-size-lg' : ('sub-size-' + subtitleSize));
             subtitleBoxEl.classList.add(boxStyle.bgClass);
             subtitleBoxEl.classList.add(boxStyle.posClass);
+            applyDynamicSubtitleInlineStyle(subtitleBoxEl, false);
+            var cleanLiveOffsetPx = Math.max(-60, Math.min(120, Math.round((Number(subtitleOffsetPx) || 0) / 10) * 10));
+            var liveTranslateY = (subtitlePos === 'top') ? cleanLiveOffsetPx : (-cleanLiveOffsetPx);
+            var usesCenteredBox = Boolean(
+                boxStyle.bgClass === 'sub-bg-semi' ||
+                boxStyle.bgClass === 'sub-bg-solid' ||
+                (Number(subtitleBgOpacity) || 0) > 0
+            );
+            if (usesCenteredBox) {
+                subtitleBoxEl.style.setProperty('left', '50%', 'important');
+                subtitleBoxEl.style.setProperty('right', 'auto', 'important');
+                subtitleBoxEl.style.setProperty('margin-right', '-50%', 'important');
+                subtitleBoxEl.style.setProperty('max-width', '82%', 'important');
+                var centeredTf = liveTranslateY ? ('translateX(-50%) translateY(' + liveTranslateY + 'px)') : 'translateX(-50%)';
+                subtitleBoxEl.style.setProperty('-webkit-transform', centeredTf, 'important');
+                subtitleBoxEl.style.setProperty('transform', centeredTf, 'important');
+            } else {
+                subtitleBoxEl.style.setProperty('left', '10%', 'important');
+                subtitleBoxEl.style.setProperty('right', '10%', 'important');
+                subtitleBoxEl.style.setProperty('margin-right', '0px', 'important');
+                subtitleBoxEl.style.setProperty('max-width', 'none', 'important');
+                var spanTf = liveTranslateY ? ('translateY(' + liveTranslateY + 'px)') : 'none';
+                subtitleBoxEl.style.setProperty('-webkit-transform', spanTf, 'important');
+                subtitleBoxEl.style.setProperty('transform', spanTf, 'important');
+            }
+        }
+        if (subtitleBoxSecondaryEl) {
+            var secOffsetPx = Math.max(-60, Math.min(120, Math.round((Number(subtitleOffsetPx) || 0) / 10) * 10));
+            var secTranslateY = (subtitlePos === 'top') ? secOffsetPx : (-secOffsetPx);
+            var secTf = secTranslateY ? ('translateX(-50%) translateY(' + secTranslateY + 'px)') : 'translateX(-50%)';
+            subtitleBoxSecondaryEl.style.setProperty('-webkit-transform', secTf, 'important');
+            subtitleBoxSecondaryEl.style.setProperty('transform', secTf, 'important');
+            if (subtitlePos === 'top') {
+                subtitleBoxSecondaryEl.style.setProperty('top', '132px', 'important');
+                subtitleBoxSecondaryEl.style.setProperty('bottom', 'auto', 'important');
+            } else if (subtitlePos === 'high') {
+                subtitleBoxSecondaryEl.style.setProperty('bottom', '128px', 'important');
+                subtitleBoxSecondaryEl.style.setProperty('top', 'auto', 'important');
+            } else if (subtitlePos === 'low') {
+                subtitleBoxSecondaryEl.style.setProperty('bottom', '10px', 'important');
+                subtitleBoxSecondaryEl.style.setProperty('top', 'auto', 'important');
+            } else {
+                subtitleBoxSecondaryEl.style.setProperty('bottom', '52px', 'important');
+                subtitleBoxSecondaryEl.style.setProperty('top', 'auto', 'important');
+            }
+            if (!subtitleDualEnabled) {
+                subtitleBoxSecondaryEl.classList.remove('visible');
+                subtitleBoxSecondaryEl.textContent = '';
+            }
         }
         if (tracksStyleColorEl) {
-            tracksStyleColorEl.textContent = 'Color: ' + subtitleColor.toUpperCase();
+            tracksStyleColorEl.textContent = 'Color: ' + colorMeta.label.toUpperCase();
         }
         if (tracksStyleSizeEl) {
             tracksStyleSizeEl.textContent = 'Size: ' + subtitleSize.toUpperCase();
         }
         if (tracksStyleBgEl) {
-            tracksStyleBgEl.textContent = 'BG: ' + boxStyle.bgLabel;
+            tracksStyleBgEl.textContent = 'BG: ' + subtitleBgOpacity + '% ' + bgMeta.label.toUpperCase();
         }
         if (tracksStylePosEl) {
-            tracksStylePosEl.textContent = 'Pos: ' + boxStyle.posLabel;
+            tracksStylePosEl.textContent = 'Pos: ' + boxStyle.posLabel + (subtitleOffsetPx ? ((subtitleOffsetPx > 0 ? ' +' : ' ') + subtitleOffsetPx + 'px') : '');
         }
         if (tracksStyleDelayEl) {
             tracksStyleDelayEl.textContent = 'Sync: ' + formatSubtitleDelayLabel(subtitleDelayMs);
@@ -1742,15 +2093,104 @@
         }
         var previewTextEl = document.getElementById('tracks-sub-preview-text');
         if (previewTextEl) {
-            previewTextEl.classList.remove(
-                'sub-color-white', 'sub-color-yellow', 'sub-color-cyan',
-                'sub-size-normal', 'sub-size-lg', 'sub-size-xl',
-                'sub-bg-none', 'sub-bg-semi', 'sub-bg-solid'
-            );
+            for (var pci = 0; pci < allColorClasses.length; pci++) { previewTextEl.classList.remove(allColorClasses[pci]); }
+            for (var psi = 0; psi < allSizeClasses.length; psi++) { previewTextEl.classList.remove(allSizeClasses[psi]); }
+            for (var pbi = 0; pbi < allBgClasses.length; pbi++) { previewTextEl.classList.remove(allBgClasses[pbi]); }
             previewTextEl.classList.add('sub-color-' + subtitleColor);
-            previewTextEl.classList.add(subtitleSize === 'xl' ? 'sub-size-xl' : (subtitleSize === 'large' ? 'sub-size-lg' : 'sub-size-normal'));
+            previewTextEl.classList.add(subtitleSize === 'large' ? 'sub-size-lg' : ('sub-size-' + subtitleSize));
             previewTextEl.classList.add(boxStyle.bgClass);
-            previewTextEl.textContent = tr('tracks_sub_preview', null, 'Subtitle Preview').split(' — ')[0] + ' — ' + subtitleColor.toUpperCase() + ' • ' + subtitleSize.toUpperCase() + ' • ' + boxStyle.bgLabel;
+            applyDynamicSubtitleInlineStyle(previewTextEl, true);
+            previewTextEl.textContent = tr('tracks_sub_preview', null, 'Subtitle Preview').split(' — ')[0] + ' — ' + colorMeta.label.toUpperCase() + ' • ' + subtitleBgOpacity + '% BG • ' + edgeMeta.label.toUpperCase();
+        }
+        var settingsSubTextEl = document.getElementById('settings-sub-preview-text');
+        if (settingsSubTextEl) {
+            for (var sci = 0; sci < allColorClasses.length; sci++) { settingsSubTextEl.classList.remove(allColorClasses[sci]); }
+            for (var ssi = 0; ssi < allSizeClasses.length; ssi++) { settingsSubTextEl.classList.remove(allSizeClasses[ssi]); }
+            for (var sbi = 0; sbi < allBgClasses.length; sbi++) { settingsSubTextEl.classList.remove(allBgClasses[sbi]); }
+            settingsSubTextEl.classList.add('sub-color-' + subtitleColor);
+            settingsSubTextEl.classList.add(subtitleSize === 'large' ? 'sub-size-lg' : ('sub-size-' + subtitleSize));
+            settingsSubTextEl.classList.add(boxStyle.bgClass);
+            applyDynamicSubtitleInlineStyle(settingsSubTextEl, true);
+        }
+        var settingsSubStackEl = document.getElementById('settings-sub-preview-stack');
+        if (settingsSubStackEl && settingsSubStackEl.style) {
+            var previewOffScaled = Math.max(-24, Math.min(36, Math.round((Number(subtitleOffsetPx) || 0) * 0.3)));
+            var previewShiftY = (subtitlePos === 'top') ? previewOffScaled : (-previewOffScaled);
+            settingsSubStackEl.style.transform = previewShiftY ? ('translateY(' + previewShiftY + 'px)') : '';
+        }
+        var settingsSubSecEl = document.getElementById('settings-sub-preview-secondary');
+        if (settingsSubSecEl) {
+            if (subtitleDualEnabled) {
+                var secSamples = {
+                    eng: 'English secondary subtitle line (Dual Mode)',
+                    ara: 'سطر الترجمة الثانوي باللغة العربية (وضع مزدوج)',
+                    spa: 'Línea secundaria de subtítulos en español',
+                    fre: 'Ligne secondaire de sous-titres en français',
+                    ger: 'Zweite Untertitelzeile auf Deutsch',
+                    tur: 'İkinci altyazı satırı (Çift Dil Modu)',
+                    por: 'Linha secundária de legendas em português',
+                    ita: 'Riga secondaria dei sottotitoli in italiano',
+                    rus: 'Вторая строка субтитров на русском',
+                    hin: 'द्वितीयक उपशीर्षक पंक्ति (डुअल मोड)'
+                };
+                settingsSubSecEl.textContent = secSamples[subtitleSecondaryLang] || ('Secondary subtitle (' + String(subtitleSecondaryLang || 'EN').toUpperCase() + ')');
+                settingsSubSecEl.style.display = 'inline-block';
+            } else {
+                settingsSubSecEl.style.display = 'none';
+            }
+        }
+        var settingsSubStageEl = document.getElementById('settings-sub-preview-stage');
+        if (settingsSubStageEl) {
+            for (var spi = 0; spi < allPosClasses.length; spi++) { settingsSubStageEl.classList.remove(allPosClasses[spi]); }
+            settingsSubStageEl.classList.add(boxStyle.posClass);
+        }
+        var settingsSubMetaEl = document.getElementById('settings-sub-preview-meta');
+        if (settingsSubMetaEl) {
+            var bgDesc = subtitleBgOpacity > 0 ? (subtitleBgOpacity + '% ' + bgMeta.label.toUpperCase()) : '0% CLEAR';
+            var offSuffix = subtitleOffsetPx ? (' • ' + (subtitleOffsetPx > 0 ? '+' : '') + subtitleOffsetPx + 'PX') : '';
+            var dualSuffix = subtitleDualEnabled ? (' • DUAL ' + String(subtitleSecondaryLang || 'ENG').toUpperCase()) : '';
+            settingsSubMetaEl.textContent = colorMeta.label.toUpperCase() + ' • ' + fontMeta.label.toUpperCase() + ' • ' + subtitleSize.toUpperCase() + ' • ' + bgDesc + ' • ' + edgeMeta.label.toUpperCase() + ' • ' + boxStyle.posLabel + offSuffix + dualSuffix + ' • ' + formatSubtitleDelayLabel(subtitleDelayMs);
+        }
+        if (subSwatchBtnEls && subSwatchBtnEls.length > 0) {
+            for (var sw = 0; sw < subSwatchBtnEls.length; sw++) {
+                var swBtn = subSwatchBtnEls[sw];
+                var swColor = swBtn.getAttribute('data-sub-color') || '';
+                swBtn.classList.toggle('active', swColor === subtitleColor);
+                swBtn.setAttribute('aria-checked', swColor === subtitleColor ? 'true' : 'false');
+            }
+        }
+        var presetButtons = [btnSubPresetStudioEl, btnSubPresetGlassEl, btnSubPresetCinemaEl, btnSubPresetContrastEl];
+        for (var pb = 0; pb < presetButtons.length; pb++) {
+            var pBtn = presetButtons[pb];
+            if (!pBtn) continue;
+            var pId = pBtn.getAttribute('data-sub-preset') || '';
+            var pDef = SUBTITLE_STYLE_PRESETS[pId];
+            var isMatch = Boolean(pDef &&
+                subtitleColor === pDef.color &&
+                subtitleSize === pDef.size &&
+                subtitleFont === pDef.font &&
+                subtitleTextOpacity === pDef.textOpacity &&
+                subtitleBgOpacity === pDef.bgOpacity &&
+                subtitleBgColor === pDef.bgColor &&
+                subtitleEdge === pDef.edge);
+            pBtn.classList.toggle('active', isMatch);
+        }
+        if (selSubColorEl && selSubColorEl.value !== subtitleColor) { selSubColorEl.value = subtitleColor; }
+        if (selSubSizeEl && selSubSizeEl.value !== subtitleSize) { selSubSizeEl.value = subtitleSize; }
+        if (selSubFontEl && selSubFontEl.value !== subtitleFont) { selSubFontEl.value = subtitleFont; }
+        if (selSubTextOpacityEl && selSubTextOpacityEl.value !== String(subtitleTextOpacity)) { selSubTextOpacityEl.value = String(subtitleTextOpacity); }
+        if (selSubBgOpacityEl && selSubBgOpacityEl.value !== String(subtitleBgOpacity)) { selSubBgOpacityEl.value = String(subtitleBgOpacity); }
+        if (selSubBgColorEl && selSubBgColorEl.value !== subtitleBgColor) { selSubBgColorEl.value = subtitleBgColor; }
+        if (selSubEdgeEl && selSubEdgeEl.value !== subtitleEdge) { selSubEdgeEl.value = subtitleEdge; }
+        if (selSubPosEl && selSubPosEl.value !== subtitlePos) { selSubPosEl.value = subtitlePos; }
+        if (selSubOffsetPxEl && selSubOffsetPxEl.value !== String(subtitleOffsetPx)) { selSubOffsetPxEl.value = String(subtitleOffsetPx); }
+        if (selSubDualEnabledEl && selSubDualEnabledEl.value !== (subtitleDualEnabled ? 'on' : 'off')) { selSubDualEnabledEl.value = subtitleDualEnabled ? 'on' : 'off'; }
+        if (selSubSecondaryLangEl && selSubSecondaryLangEl.value !== subtitleSecondaryLang) { selSubSecondaryLangEl.value = subtitleSecondaryLang; }
+        if (selSubDelayEl) {
+            var delayStr = String(subtitleDelayMs);
+            if (selSubDelayEl.querySelector && selSubDelayEl.querySelector('option[value="' + delayStr + '"]')) {
+                selSubDelayEl.value = delayStr;
+            }
         }
     }
 
@@ -1791,22 +2231,71 @@
         showToast('⏱ Subtitle Sync: ' + formatSubtitleDelayLabel(subtitleDelayMs));
     }
 
-    function cycleSubtitleBg() {
-        var bgs = ['none', 'semi', 'solid'];
-        var idx = bgs.indexOf(subtitleBg);
-        subtitleBg = bgs[(idx + 1) % bgs.length];
-        safeSetStorage('cfg_sub_bg', subtitleBg);
+    function cycleSubtitleBg(dirStep) {
+        var ops = [0, 25, 50, 75, 100];
+        var idx = ops.indexOf(subtitleBgOpacity);
+        var step = (typeof dirStep === 'number' && dirStep < 0) ? -1 : 1;
+        subtitleBgOpacity = ops[((idx < 0 ? 3 : idx) + step + ops.length) % ops.length];
+        safeSetStorage('cfg_sub_bg_opacity', String(subtitleBgOpacity));
+        syncLegacySubtitleBgVar();
         applySubtitleAppearance();
-        showToast('💬 Subtitle Box: ' + subtitleBg.toUpperCase());
+        showToast('💬 Subtitle Box Opacity: ' + subtitleBgOpacity + '%');
     }
 
-    function cycleSubtitlePos() {
-        var positions = ['low', 'standard', 'high'];
+    function cycleSubtitleEdge(dirStep) {
+        var edges = ['shadow', 'outline', 'glow', 'raised', 'none'];
+        var idx = edges.indexOf(subtitleEdge);
+        var step = (typeof dirStep === 'number' && dirStep < 0) ? -1 : 1;
+        subtitleEdge = edges[((idx < 0 ? 0 : idx) + step + edges.length) % edges.length];
+        safeSetStorage('cfg_sub_edge', subtitleEdge);
+        syncLegacySubtitleBgVar();
+        applySubtitleAppearance();
+        showToast('✨ Subtitle Edge: ' + (SUBTITLE_EDGE_META[subtitleEdge] ? SUBTITLE_EDGE_META[subtitleEdge].label : subtitleEdge));
+    }
+
+    function cycleSubtitleFont(dirStep) {
+        var fonts = ['sans', 'bold', 'serif', 'mono'];
+        var idx = fonts.indexOf(subtitleFont);
+        var step = (typeof dirStep === 'number' && dirStep < 0) ? -1 : 1;
+        subtitleFont = fonts[((idx < 0 ? 0 : idx) + step + fonts.length) % fonts.length];
+        safeSetStorage('cfg_sub_font', subtitleFont);
+        applySubtitleAppearance();
+        showToast('🔤 Subtitle Font: ' + (SUBTITLE_FONT_META[subtitleFont] ? SUBTITLE_FONT_META[subtitleFont].label : subtitleFont));
+    }
+
+    function cycleSubtitlePos(dirStep) {
+        var positions = ['low', 'standard', 'high', 'top'];
         var idx = positions.indexOf(subtitlePos);
-        subtitlePos = positions[(idx + 1) % positions.length];
+        var step = (typeof dirStep === 'number' && dirStep < 0) ? -1 : 1;
+        subtitlePos = positions[((idx < 0 ? 1 : idx) + step + positions.length) % positions.length];
         safeSetStorage('cfg_sub_pos', subtitlePos);
         applySubtitleAppearance();
         showToast('↕ Subtitle Position: ' + subtitlePos.toUpperCase());
+    }
+
+    function clearSecondarySubtitleBox() {
+        if (subtitleBoxSecondaryEl) {
+            subtitleBoxSecondaryEl.textContent = '';
+            subtitleBoxSecondaryEl.classList.remove('visible');
+        }
+    }
+
+    function renderSecondarySubtitleCue(rawText) {
+        if (!subtitleBoxSecondaryEl || !subtitlesEnabled || !subtitleDualEnabled) {
+            clearSecondarySubtitleBox();
+            return;
+        }
+        var cleaned = String(rawText || '')
+            .replace(/<br\s*\/?>/gi, '\n')
+            .replace(/\{[^}]*\}/g, '')
+            .replace(/<[^>]+>/g, '')
+            .trim();
+        if (!cleaned) {
+            clearSecondarySubtitleBox();
+            return;
+        }
+        subtitleBoxSecondaryEl.textContent = cleaned;
+        subtitleBoxSecondaryEl.classList.add('visible');
     }
 
     function clearSubtitleBox() {
@@ -1821,6 +2310,289 @@
         if (subtitleBoxEl) {
             subtitleBoxEl.textContent = '';
             subtitleBoxEl.classList.remove('visible');
+        }
+        clearSecondarySubtitleBox();
+    }
+
+    function formatDisplayClockHM(dateOrMs, formatOverride) {
+        var d = (dateOrMs instanceof Date) ? dateOrMs : new Date(Number(dateOrMs) || Date.now());
+        if (isNaN(d.getTime())) {
+            return '--:--';
+        }
+        var fmt = formatOverride || clockFormatPref || (typeof localStorage !== 'undefined' && localStorage.getItem('cfg_clock_format')) || '24h';
+        var h = d.getHours();
+        var m = d.getMinutes();
+        var mm = (m < 10 ? '0' : '') + m;
+        if (fmt === '12h') {
+            var suffix = h >= 12 ? ' PM' : ' AM';
+            var h12 = h % 12;
+            if (h12 === 0) { h12 = 12; }
+            return h12 + ':' + mm + suffix;
+        }
+        var hh = (h < 10 ? '0' : '') + h;
+        return hh + ':' + mm;
+    }
+
+    function getEffectiveXmltvRefreshMs() {
+        var raw = (typeof epgRefreshIntervalHoursPref === 'number') ? epgRefreshIntervalHoursPref : 12;
+        if (raw <= 0) {
+            return 0;
+        }
+        return raw * 3600000;
+    }
+
+    function isAutoPlayNextEpisodeEnabled() {
+        return autoPlayNextPref !== false;
+    }
+
+    function getNextEpisodeCountdownSec() {
+        var n = Number(nextEpCountdownSecPref) || 10;
+        if (n !== 5 && n !== 10 && n !== 15 && n !== 20 && n !== 30) {
+            return 10;
+        }
+        return n;
+    }
+
+    function getAudioNightModeCompressorConfig(mode) {
+        var m = String(mode || audioNightModePref || 'off');
+        if (m === 'night') {
+            return { enabled: true, threshold: -34, knee: 24, ratio: 10, attack: 0.004, release: 0.22, gain: 1.25 };
+        }
+        if (m === 'gentle') {
+            return { enabled: true, threshold: -24, knee: 18, ratio: 4.5, attack: 0.008, release: 0.25, gain: 1.1 };
+        }
+        return { enabled: false, threshold: 0, knee: 0, ratio: 1, attack: 0.003, release: 0.25, gain: 1.0 };
+    }
+
+    function canSafelyAttachWebAudioCompressor(videoEl) {
+        if (!videoEl) {
+            return false;
+        }
+        var src = String(videoEl.currentSrc || videoEl.src || '');
+        if (!src) {
+            return false;
+        }
+        if (src.indexOf('blob:') === 0) {
+            return true;
+        }
+        if (typeof window !== 'undefined' && window.location && window.location.origin && src.indexOf(window.location.origin) === 0) {
+            return true;
+        }
+        var corsAttr = String(videoEl.crossOrigin || '').toLowerCase();
+        return corsAttr === 'anonymous' || corsAttr === 'use-credentials';
+    }
+
+    function applyAudioNightModeToVideo(videoEl, modeOverride) {
+        var cfg = getAudioNightModeCompressorConfig(modeOverride);
+        try {
+            if (!videoEl || typeof window === 'undefined') {
+                return false;
+            }
+            var AudioCtxCtor = window.AudioContext || window.webkitAudioContext;
+            if (!AudioCtxCtor) {
+                return false;
+            }
+            if (!cfg.enabled && !nightModeAudioCtx) {
+                return true;
+            }
+            if (!nightModeAudioCtx) {
+                if (!canSafelyAttachWebAudioCompressor(videoEl)) {
+                    return false;
+                }
+                nightModeAudioCtx = new AudioCtxCtor();
+                nightModeSourceNode = nightModeAudioCtx.createMediaElementSource(videoEl);
+                nightModeCompressorNode = nightModeAudioCtx.createDynamicsCompressor();
+                nightModeGainNode = nightModeAudioCtx.createGain();
+                nightModeSourceNode.connect(nightModeCompressorNode);
+                nightModeCompressorNode.connect(nightModeGainNode);
+                nightModeGainNode.connect(nightModeAudioCtx.destination);
+            }
+            if (nightModeAudioCtx.state === 'suspended' && typeof nightModeAudioCtx.resume === 'function') {
+                nightModeAudioCtx.resume().catch(function() {});
+            }
+            var nowT = nightModeAudioCtx.currentTime || 0;
+            nightModeCompressorNode.threshold.setValueAtTime(cfg.threshold, nowT);
+            nightModeCompressorNode.knee.setValueAtTime(cfg.knee, nowT);
+            nightModeCompressorNode.ratio.setValueAtTime(cfg.ratio, nowT);
+            nightModeCompressorNode.attack.setValueAtTime(cfg.attack, nowT);
+            nightModeCompressorNode.release.setValueAtTime(cfg.release, nowT);
+            nightModeGainNode.gain.setValueAtTime(cfg.gain, nowT);
+            return true;
+        } catch (eNightAudio) {
+            return false;
+        }
+    }
+
+    function formatStorageBytesLabel(bytes) {
+        var b = Math.max(0, Number(bytes) || 0);
+        if (b >= 1048576) {
+            return (b / 1048576).toFixed(2) + ' MB';
+        }
+        if (b >= 1024) {
+            return Math.round(b / 1024) + ' KB';
+        }
+        return b + ' B';
+    }
+
+    function isEpgOrPosterCacheStorageKey(key) {
+        var k = String(key || '');
+        return k.indexOf('epg_') === 0 ||
+            k.indexOf('xmltv_') === 0 ||
+            k.indexOf('poster_') === 0 ||
+            k.indexOf('tmdb_cache_') === 0 ||
+            k.indexOf('vod_meta_') === 0 ||
+            k.indexOf('short_epg_') === 0;
+    }
+
+    function computeAppCacheStorageStats() {
+        var cacheBytes = 0;
+        var totalBytes = 0;
+        var cacheKeys = 0;
+        try {
+            for (var i = 0; i < localStorage.length; i++) {
+                var k = localStorage.key(i);
+                if (!k) { continue; }
+                var v = localStorage.getItem(k) || '';
+                var entryBytes = (k.length + v.length) * 2;
+                totalBytes += entryBytes;
+                if (isEpgOrPosterCacheStorageKey(k)) {
+                    cacheBytes += entryBytes;
+                    cacheKeys++;
+                }
+            }
+        } catch (eStat) {}
+        var memEpgCount = 0;
+        try {
+            if (typeof shortEpgCache === 'object' && shortEpgCache) {
+                memEpgCount += Object.keys(shortEpgCache).length;
+            }
+            if (typeof vodExtendedMetaCache === 'object' && vodExtendedMetaCache) {
+                memEpgCount += Object.keys(vodExtendedMetaCache).length;
+            }
+            if (typeof xmltvCache === 'object' && xmltvCache) {
+                memEpgCount += Object.keys(xmltvCache).length * 25;
+            }
+        } catch (eMem) {}
+        cacheBytes += memEpgCount * 512;
+        return {
+            cacheBytes: cacheBytes,
+            totalBytes: totalBytes + (memEpgCount * 512),
+            cacheKeys: cacheKeys,
+            memEntries: memEpgCount,
+            cacheLabel: formatStorageBytesLabel(cacheBytes),
+            totalLabel: formatStorageBytesLabel(totalBytes + (memEpgCount * 512))
+        };
+    }
+
+    function isBackupReminderOverdue(nowMs) {
+        var days = Number(backupReminderDaysPref) || 0;
+        if (days <= 0) {
+            return false;
+        }
+        var now = Number(nowMs) || Date.now();
+        var lastBackup = Number(localStorage.getItem('cfg_last_backup_at') || 0);
+        if (!lastBackup) {
+            return true;
+        }
+        return (now - lastBackup) >= (days * 86400000);
+    }
+
+    function formatBackupReminderStatusText(nowMs) {
+        var days = Number(backupReminderDaysPref) || 0;
+        if (days <= 0) {
+            return 'Backup Reminder: Off';
+        }
+        var now = Number(nowMs) || Date.now();
+        var lastBackup = Number(localStorage.getItem('cfg_last_backup_at') || 0);
+        if (!lastBackup) {
+            return 'Backup Reminder: Every ' + days + 'd • No backup yet';
+        }
+        var ageDays = Math.max(0, Math.floor((now - lastBackup) / 86400000));
+        if (ageDays >= days) {
+            return 'Backup Reminder: Due Now (Last: ' + ageDays + 'd ago)';
+        }
+        return 'Backup Reminder: Every ' + days + 'd • Last ' + (ageDays === 0 ? 'today' : (ageDays + 'd ago'));
+    }
+
+    function refreshCacheAndBackupStatusUi() {
+        var stats = computeAppCacheStorageStats();
+        if (cacheStorageSummaryEl) {
+            cacheStorageSummaryEl.textContent = 'EPG & Poster Cache: ' + stats.cacheLabel + ' • Total Storage: ' + stats.totalLabel;
+        }
+        if (backupReminderStatusEl) {
+            backupReminderStatusEl.textContent = formatBackupReminderStatusText(Date.now());
+        }
+        return stats;
+    }
+
+    function clearEpgAndPosterCache(showFeedback) {
+        var removedKeys = 0;
+        try {
+            var toRemove = [];
+            for (var i = 0; i < localStorage.length; i++) {
+                var k = localStorage.key(i);
+                if (k && isEpgOrPosterCacheStorageKey(k)) {
+                    toRemove.push(k);
+                }
+            }
+            for (var r = 0; r < toRemove.length; r++) {
+                localStorage.removeItem(toRemove[r]);
+                removedKeys++;
+            }
+        } catch (eClr) {}
+        if (typeof shortEpgCache === 'object' && shortEpgCache) {
+            shortEpgCache = {};
+        }
+        if (typeof xmltvCache === 'object' && xmltvCache) {
+            xmltvCache = {};
+        }
+        if (typeof vodExtendedMetaCache === 'object' && vodExtendedMetaCache) {
+            vodExtendedMetaCache = {};
+        }
+        if (typeof api !== 'undefined' && api && api.xmltvCatalog) {
+            api.xmltvCatalog = null;
+        }
+        try {
+            if (typeof clearAllVortixCatalogDb === 'function') {
+                clearAllVortixCatalogDb();
+            }
+        } catch (eIdb) {}
+        var statsAfter = refreshCacheAndBackupStatusUi();
+        if (showFeedback !== false && typeof showToast === 'function') {
+            showToast('🧹 Cleared EPG & Poster Cache (' + statsAfter.cacheLabel + ' remaining)');
+        }
+        return { removedKeys: removedKeys, statsAfter: statsAfter };
+    }
+
+    function checkBackupReminderOnStartup() {
+        try {
+            if (!isBackupReminderOverdue(Date.now())) {
+                return false;
+            }
+            var hasConfigured = false;
+            if (Array.isArray(profiles)) {
+                for (var pi = 0; pi < profiles.length; pi++) {
+                    var pr = profiles[pi];
+                    if (pr && (pr.portalUrl || pr.xtreamUrl || pr.m3uUrl || pr.m3uRaw)) {
+                        hasConfigured = true;
+                        break;
+                    }
+                }
+            }
+            if (!hasConfigured) {
+                return false;
+            }
+            var lastPromptAt = Number(localStorage.getItem('cfg_backup_reminder_last_prompt_at') || 0);
+            if (lastPromptAt && (Date.now() - lastPromptAt) < 43200000) {
+                return false;
+            }
+            safeSetStorage('cfg_backup_reminder_last_prompt_at', String(Date.now()));
+            if (typeof showToast === 'function') {
+                showToast('💾 Backup Reminder: Visit Settings → System to export your profiles & favorites');
+            }
+            return true;
+        } catch (eRem) {
+            return false;
         }
     }
 
@@ -1838,6 +2610,7 @@
             return;
         }
         applySubtitleAppearance();
+        subtitleBoxEl.setAttribute('dir', 'auto');
         subtitleBoxEl.textContent = cleaned;
         subtitleBoxEl.classList.add('visible');
         var dur = Number(durationMs) || 0;
@@ -2254,6 +3027,282 @@
         genreChannelsMap = byGenre;
         channelByIdMap = byId;
         channelByNumMap = byNum;
+        if (typeof syncFavoriteLiveMetaFromCatalog === 'function') {
+            syncFavoriteLiveMetaFromCatalog();
+        }
+    }
+
+    function buildPlayableFavoriteLiveSnapshot(item) {
+        if (!item || item.id === undefined || item.id === null) {
+            return null;
+        }
+        var snap = {
+            id: item.id,
+            name: String(item.name || ''),
+            origName: String(item.origName || item.name || ''),
+            logo: String(item.logo || ''),
+            poster: String(item.poster || ''),
+            num: item.num || '',
+            genreId: String(item.genreId || item.genre_id || item.tv_genre_id || '*'),
+            genre_id: String(item.genreId || item.genre_id || item.tv_genre_id || '*'),
+            cmd: String(item.cmd || ''),
+            directUrl: Boolean(item.directUrl),
+            useTmpLink: Number(item.useTmpLink) ? 1 : 0,
+            xtreamStreamId: String(item.xtreamStreamId || ''),
+            epgChannelId: String(item.epgChannelId || ''),
+            tvgId: String(item.tvgId || ''),
+            tvgName: String(item.tvgName || ''),
+            archive: item.archive ? 1 : 0,
+            archiveDuration: Number(item.archiveDuration || 0) || 0,
+            censored: item.censored ? 1 : 0,
+            isVod: false,
+            isSeries: false
+        };
+        if (Array.isArray(item.cmds) && item.cmds.length > 0) {
+            snap.cmds = item.cmds.slice(0, 6);
+        }
+        if (item.drm && typeof item.drm === 'object') {
+            snap.drm = item.drm;
+        }
+        if (item.headers && typeof item.headers === 'object') {
+            snap.headers = item.headers;
+        }
+        return snap;
+    }
+
+    function saveFavoriteLiveMetaEntry(item) {
+        var snap = buildPlayableFavoriteLiveSnapshot(item);
+        if (!snap) {
+            return;
+        }
+        try {
+            var metaKey = getProfileScopedKey('fav_live_meta');
+            var metaMap = safeGetJson(metaKey, {}) || {};
+            metaMap[String(snap.id)] = snap;
+            safeSetStorage(metaKey, JSON.stringify(metaMap));
+        } catch (eSaveFavMeta) {}
+    }
+
+    function removeFavoriteLiveMetaEntry(itemId) {
+        if (itemId === undefined || itemId === null) {
+            return;
+        }
+        try {
+            var metaKey = getProfileScopedKey('fav_live_meta');
+            var metaMap = safeGetJson(metaKey, {}) || {};
+            if (metaMap[String(itemId)]) {
+                delete metaMap[String(itemId)];
+                safeSetStorage(metaKey, JSON.stringify(metaMap));
+            }
+        } catch (eRmFavMeta) {}
+    }
+
+    function syncFavoriteLiveMetaFromCatalog() {
+        try {
+            if (typeof getFavList !== 'function' || !channelByIdMap) {
+                return;
+            }
+            var favIds = getFavList('live');
+            if (!Array.isArray(favIds) || favIds.length === 0) {
+                return;
+            }
+            var metaKey = getProfileScopedKey('fav_live_meta');
+            var metaMap = safeGetJson(metaKey, {}) || {};
+            var changed = false;
+            for (var i = 0; i < favIds.length; i++) {
+                var entry = favIds[i];
+                var fid = (entry && typeof entry === 'object' && entry.id !== undefined) ? String(entry.id) : String(entry);
+                var catCh = channelByIdMap[fid];
+                if (!catCh || !catCh.name) {
+                    continue;
+                }
+                var existing = metaMap[fid];
+                var needsUpdate = !existing ||
+                    !existing.cmd ||
+                    existing.name !== catCh.name ||
+                    existing.logo !== String(catCh.logo || '') ||
+                    String(existing.genreId || '') !== String(catCh.genreId || '*');
+                if (needsUpdate) {
+                    var snap = buildPlayableFavoriteLiveSnapshot(catCh);
+                    if (snap) {
+                        metaMap[fid] = snap;
+                        changed = true;
+                    }
+                }
+            }
+            if (changed) {
+                safeSetStorage(metaKey, JSON.stringify(metaMap));
+            }
+        } catch (eSyncFav) {}
+    }
+
+    function resolveFavoriteLiveChannels(metaOut) {
+        var resolved = [];
+        var seen = {};
+        var missingIds = [];
+        var missingGenreIds = {};
+        var favRaw = (typeof getFavList === 'function') ? getFavList('live') : [];
+        if (!Array.isArray(favRaw) || favRaw.length === 0) {
+            if (metaOut && typeof metaOut === 'object') {
+                metaOut.missingIds = [];
+                metaOut.missingGenreIds = [];
+            }
+            return resolved;
+        }
+        var favMetaMap = {};
+        try {
+            favMetaMap = safeGetJson(getProfileScopedKey('fav_live_meta'), {}) || {};
+        } catch (eReadFavMeta) {}
+        var recentById = {};
+        try {
+            var recList = (typeof getRecentItems === 'function') ? getRecentItems(false) : [];
+            for (var r = 0; r < recList.length; r++) {
+                if (recList[r] && recList[r].id !== undefined) {
+                    recentById[String(recList[r].id)] = recList[r];
+                }
+            }
+        } catch (eRecFav) {}
+        var activeProf = (typeof getActiveProfile === 'function') ? getActiveProfile() : null;
+        var isXtreamProf = Boolean(activeProf && String(activeProf.type || '').toLowerCase() === 'xtream' && activeProf.xtreamUrl);
+        var xAuthLive = isXtreamProf ? {
+            base: normalizeXtreamServerUrl(activeProf.xtreamUrl || ''),
+            user: encodeURIComponent(String(activeProf.xtreamUser || '').trim()),
+            pass: encodeURIComponent(String(activeProf.xtreamPass || '').trim())
+        } : null;
+
+        for (var i = 0; i < favRaw.length; i++) {
+            var entry = favRaw[i];
+            if (entry === undefined || entry === null) {
+                continue;
+            }
+            var fid = (typeof entry === 'object' && entry.id !== undefined) ? String(entry.id) : String(entry);
+            if (!fid || seen[fid]) {
+                continue;
+            }
+            seen[fid] = true;
+            var chObj = (channelByIdMap && channelByIdMap[fid]) ? channelByIdMap[fid] : null;
+            if (!chObj && favMetaMap[fid] && favMetaMap[fid].name) {
+                chObj = favMetaMap[fid];
+                if (isXtreamProf && xAuthLive && chObj.xtreamStreamId && typeof buildXtreamDirectStreamUrl === 'function') {
+                    chObj.cmd = buildXtreamDirectStreamUrl(xAuthLive, 'live', chObj.xtreamStreamId, null);
+                    chObj.directUrl = true;
+                }
+                if (!chObj.cmd) {
+                    missingIds.push(fid);
+                    if (chObj.genreId && chObj.genreId !== '*') {
+                        missingGenreIds[String(chObj.genreId)] = true;
+                    }
+                }
+            }
+            if (!chObj && recentById[fid] && recentById[fid].name) {
+                chObj = recentById[fid];
+                saveFavoriteLiveMetaEntry(chObj);
+            }
+            if (!chObj && typeof entry === 'object' && entry.name) {
+                chObj = entry;
+            }
+            if (chObj && chObj.name) {
+                resolved.push(chObj);
+            } else {
+                missingIds.push(fid);
+                var partialMeta = favMetaMap[fid];
+                if (partialMeta && (partialMeta.genreId || partialMeta.genre_id)) {
+                    var pgid = String(partialMeta.genreId || partialMeta.genre_id);
+                    if (pgid && pgid !== '*') {
+                        missingGenreIds[pgid] = true;
+                    }
+                }
+            }
+        }
+        if (metaOut && typeof metaOut === 'object') {
+            metaOut.missingIds = missingIds;
+            metaOut.missingGenreIds = Object.keys(missingGenreIds);
+        }
+        return resolved;
+    }
+
+    function resolveFavoriteMediaItems(modeId, metaOut) {
+        var isSer = (modeId === 'series');
+        var rawList = (typeof getFavList === 'function') ? getFavList(modeId) : [];
+        var resolved = [];
+        var seen = {};
+        var missingIds = [];
+        if (!Array.isArray(rawList) || rawList.length === 0) {
+            if (metaOut && typeof metaOut === 'object') {
+                metaOut.missingIds = [];
+            }
+            return resolved;
+        }
+        var cacheById = {};
+        try {
+            var recVod = (typeof getRecentItems === 'function') ? getRecentItems(true) : [];
+            for (var r = 0; r < recVod.length; r++) {
+                if (recVod[r] && recVod[r].id !== undefined && Boolean(recVod[r].isSeries) === isSer) {
+                    cacheById[String(recVod[r].id)] = recVod[r];
+                }
+            }
+        } catch (eRecM) {}
+        try {
+            if (typeof vodResumeMap === 'object' && vodResumeMap) {
+                var rKeys = Object.keys(vodResumeMap);
+                for (var rk = 0; rk < rKeys.length; rk++) {
+                    var rEnt = vodResumeMap[rKeys[rk]];
+                    if (rEnt && rEnt.item && rEnt.item.id !== undefined && Boolean(rEnt.item.isSeries) === isSer) {
+                        cacheById[String(rEnt.item.id)] = rEnt.item;
+                    }
+                }
+            }
+        } catch (eResM) {}
+        try {
+            var catArr = isSer ?
+                (api && api.xtreamSeriesCache && api.xtreamSeriesCache.profileId === activeProfileId ? api.xtreamSeriesCache.items : null) :
+                (api && api.xtreamVodStreamsCache && api.xtreamVodStreamsCache.profileId === activeProfileId ? api.xtreamVodStreamsCache.items : null);
+            if (Array.isArray(catArr)) {
+                for (var c = 0; c < catArr.length; c++) {
+                    if (catArr[c] && catArr[c].id !== undefined) {
+                        cacheById[String(catArr[c].id)] = catArr[c];
+                    }
+                }
+            }
+        } catch (eCatM) {}
+        var activeProf = (typeof getActiveProfile === 'function') ? getActiveProfile() : null;
+        var isXtreamProf = Boolean(activeProf && String(activeProf.type || '').toLowerCase() === 'xtream' && activeProf.xtreamUrl);
+        var xAuthVod = isXtreamProf ? {
+            base: normalizeXtreamServerUrl(activeProf.xtreamUrl || ''),
+            user: encodeURIComponent(String(activeProf.xtreamUser || '').trim()),
+            pass: encodeURIComponent(String(activeProf.xtreamPass || '').trim())
+        } : null;
+
+        for (var i = 0; i < rawList.length; i++) {
+            var entry = rawList[i];
+            if (entry === undefined || entry === null) {
+                continue;
+            }
+            var fid = (typeof entry === 'object' && entry.id !== undefined) ? String(entry.id) : String(entry);
+            if (!fid || seen[fid]) {
+                continue;
+            }
+            seen[fid] = true;
+            var obj = (typeof entry === 'object' && entry.name) ? entry : (cacheById[fid] || null);
+            if (obj && obj.name) {
+                var copy = extendObj(obj, {
+                    isVod: true,
+                    isSeries: isSer
+                });
+                if (!isSer && isXtreamProf && xAuthVod && copy.xtreamStreamId && typeof buildXtreamDirectStreamUrl === 'function') {
+                    var extMatch = copy.cmd ? String(copy.cmd).match(/\.([a-zA-Z0-9]{2,5})(?:$|[?#])/) : null;
+                    copy.cmd = buildXtreamDirectStreamUrl(xAuthVod, 'movie', copy.xtreamStreamId, extMatch ? extMatch[1] : 'mp4');
+                    copy.directUrl = true;
+                }
+                resolved.push(copy);
+            } else {
+                missingIds.push(fid);
+            }
+        }
+        if (metaOut && typeof metaOut === 'object') {
+            metaOut.missingIds = missingIds;
+        }
+        return resolved;
     }
 
     function safeGetJson(key, fallback) {
@@ -2697,6 +3746,20 @@
             shakaBufferBehind: 10,
             label: '10s Balanced'
         };
+    }
+
+    function restoreAvPlaySteadyVodBuffer(isVodOrCatchupFlag) {
+        if (!isVodOrCatchupFlag || typeof webapis === 'undefined' || !webapis.avplay ||
+            typeof webapis.avplay.setBufferingParam !== 'function') {
+            return false;
+        }
+        try {
+            var cfg = getVodBufferConfig(getPreferredVodBufferSize());
+            webapis.avplay.setBufferingParam('PLAYER_BUFFER_FOR_RESUME', 'PLAYER_BUFFER_SIZE_IN_SECOND', cfg.avplayResumeSec);
+            return true;
+        } catch (eRestBuf) {
+            return false;
+        }
     }
 
     function applyLiveStreamFormatPreference(rawUrl, item, prefOverride) {

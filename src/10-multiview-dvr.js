@@ -2739,7 +2739,7 @@
         } else {
             liveGenres = [];
             allChannels = [];
-            switchMode(0);
+            switchMode(getModeIndexById('live'));
             showToast('Switched back to Single Active Profile');
         }
     }

@@ -115,11 +115,17 @@
         }
         if (foundIdx !== -1) {
             list.splice(foundIdx, 1);
+            if (modeId === 'live' && typeof removeFavoriteLiveMetaEntry === 'function') {
+                removeFavoriteLiveMetaEntry(item.id);
+            }
             showOSD(item.name, 'Removed ★');
             showToast('★ Removed from Favorites: ' + item.name);
         } else {
             if (modeId === 'live') {
                 list.push(String(item.id));
+                if (typeof saveFavoriteLiveMetaEntry === 'function') {
+                    saveFavoriteLiveMetaEntry(item);
+                }
             } else {
                 list.push(item);
             }
@@ -130,17 +136,9 @@
         invalidateFavCaches();
         if (seriesStack.length === 0 && currentCats[catIdx] && currentCats[catIdx].id === 'fav' && getActiveContentModeId() === modeId) {
             if (modeId === 'live') {
-                var favLiveIds = getFavList('live');
-                var updatedFavCh = [];
-                for (var f = 0; f < favLiveIds.length; f++) {
-                    var chFav = channelByIdMap[String(favLiveIds[f])];
-                    if (chFav) {
-                        updatedFavCh.push(chFav);
-                    }
-                }
-                rawItems = updatedFavCh;
+                rawItems = (typeof resolveFavoriteLiveChannels === 'function') ? resolveFavoriteLiveChannels() : [];
             } else {
-                rawItems = getFavList(modeId);
+                rawItems = (typeof resolveFavoriteMediaItems === 'function') ? resolveFavoriteMediaItems(modeId) : getFavList(modeId);
             }
             applyColumnFilters();
         }
@@ -167,7 +165,7 @@
         return (curM && isContentModeId(curM.id)) ? curM.id : 'live';
     }
     function syncModeCursorToActiveContent() {
-        var targetIdx = (modes[lastContentModeIdx] && isContentModeId(modes[lastContentModeIdx].id)) ? lastContentModeIdx : 0;
+        var targetIdx = (modes[lastContentModeIdx] && isContentModeId(modes[lastContentModeIdx].id)) ? lastContentModeIdx : getModeIndexById('live');
         if (modeIdx !== targetIdx) {
             modeIdx = targetIdx;
             renderModes();
@@ -1779,10 +1777,8 @@
         }
         return count;
     }
-    function cycleSleepTimer() {
-        var options = [0, 30, 60, 90, 120];
-        var curIdx = options.indexOf(sleepTimerMinutes);
-        sleepTimerMinutes = options[(curIdx + 1) % options.length];
+    function setSleepTimerMinutes(minutes, silent) {
+        sleepTimerMinutes = Math.max(0, Number(minutes) || 0);
         if (sleepTimerInterval) {
             clearInterval(sleepTimerInterval);
             sleepTimerInterval = null;
@@ -1793,7 +1789,8 @@
                 sleepTimerBadgeEl.textContent = '';
                 sleepTimerBadgeEl.classList.remove('visible');
             }
-            showToast('⏱ Sleep Timer: Off');
+            if (typeof syncOsdQuickActionsVisibility === 'function') { syncOsdQuickActionsVisibility(); }
+            if (!silent) { showToast('⏱ Sleep Timer: Off'); }
             return;
         }
         sleepTimerDeadline = Date.now() + (sleepTimerMinutes * 60000);
@@ -1818,7 +1815,13 @@
         }
         updateSleepBadge();
         sleepTimerInterval = setInterval(updateSleepBadge, 15000);
-        showToast('🌙 Sleep Timer set for ' + sleepTimerMinutes + ' minutes');
+        if (typeof syncOsdQuickActionsVisibility === 'function') { syncOsdQuickActionsVisibility(); }
+        if (!silent) { showToast('🌙 Sleep Timer set for ' + sleepTimerMinutes + ' minutes'); }
+    }
+    function cycleSleepTimer() {
+        var options = [0, 15, 30, 45, 60, 90, 120];
+        var curIdx = options.indexOf(sleepTimerMinutes);
+        setSleepTimerMinutes(options[(curIdx + 1) % options.length], false);
     }
     function getVodResumeMap() {
         if (!vodResumeCache) {
@@ -2944,6 +2947,7 @@
             return null;
         }
         var now = Number(nowSec) || Math.floor(Date.now() / 1000);
+        var fmtHM = (typeof formatDisplayClockHM === 'function') ? formatDisplayClockHM : function(ms) { var d = new Date(ms); return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); };
         if (Array.isArray(epgList) && epgList.length > 0) {
             for (var i = 0; i < epgList.length; i++) {
                 var p = epgList[i];
@@ -2951,33 +2955,23 @@
                 var st = Number(p.start_timestamp || p.startTs || 0);
                 var en = Number(p.stop_timestamp || p.endTs || 0);
                 if (st > 0 && st <= now && (en <= 0 || en > now)) {
-                    var startD = new Date(st * 1000);
-                    var hh = String(startD.getHours());
-                    var mm = String(startD.getMinutes());
-                    if (hh.length < 2) { hh = '0' + hh; }
-                    if (mm.length < 2) { mm = '0' + mm; }
                     return {
                         name: p.name || p.title || (channel.name + ' (Current Program)'),
                         descr: p.descr || p.description || '',
                         start_timestamp: st,
                         stop_timestamp: en > st ? en : (st + 3600),
-                        timeLabel: p.timeLabel || (hh + ':' + mm)
+                        timeLabel: p.timeLabel || fmtHM(st * 1000)
                     };
                 }
             }
         }
         var fallbackStart = now - 1800;
-        var fd = new Date(fallbackStart * 1000);
-        var fh = String(fd.getHours());
-        var fm = String(fd.getMinutes());
-        if (fh.length < 2) { fh = '0' + fh; }
-        if (fm.length < 2) { fm = '0' + fm; }
         return {
             name: (channel.name || 'Live Channel') + ' (Last 30m)',
             descr: 'Catch-up instant restart',
             start_timestamp: fallbackStart,
             stop_timestamp: now + 1800,
-            timeLabel: fh + ':' + fm
+            timeLabel: fmtHM(fallbackStart * 1000)
         };
     }
     function restartCurrentLiveProgram() {
@@ -3044,8 +3038,8 @@
             btnOsdSpeedEl.textContent = '⏩ ' + ((typeof tr === 'function') ? tr('osd_qa_speed', null, 'Speed') : 'Speed') + ' ' + currentPlaybackSpeed + 'x';
         }
         if (btnOsdAspectEl) {
-            var aspKey = currentAspect === 'PLAYER_DISPLAY_MODE_FULL_SCREEN' ? 'osd_aspect_fill' : (currentAspect === 'PLAYER_DISPLAY_MODE_AUTO_ASPECT_RATIO' ? 'osd_aspect_orig' : 'osd_aspect_fit');
-            var aspFb = currentAspect === 'PLAYER_DISPLAY_MODE_FULL_SCREEN' ? 'Fill' : (currentAspect === 'PLAYER_DISPLAY_MODE_AUTO_ASPECT_RATIO' ? 'Orig' : 'Fit');
+            var aspKey = currentAspect === 'PLAYER_DISPLAY_MODE_FULL_SCREEN' ? 'osd_aspect_fill' : (currentAspect === 'PLAYER_DISPLAY_MODE_ZOOM' ? 'osd_aspect_zoom' : 'osd_aspect_fit');
+            var aspFb = currentAspect === 'PLAYER_DISPLAY_MODE_FULL_SCREEN' ? 'Fill' : (currentAspect === 'PLAYER_DISPLAY_MODE_ZOOM' ? 'Zoom' : 'Fit');
             var aspShort = (typeof tr === 'function') ? tr(aspKey, null, aspFb) : aspFb;
             btnOsdAspectEl.textContent = '📐 ' + aspShort;
         }
@@ -3490,7 +3484,7 @@
         if (searchOpen) {
             closeSearch();
         }
-        var refreshModeIdx = (modes[lastContentModeIdx] && isContentModeId(modes[lastContentModeIdx].id)) ? lastContentModeIdx : 0;
+        var refreshModeIdx = (modes[lastContentModeIdx] && isContentModeId(modes[lastContentModeIdx].id)) ? lastContentModeIdx : getModeIndexById('live');
         switchMode(refreshModeIdx);
     }
 
@@ -3544,6 +3538,8 @@
     function exportBackupJson() {
         var payload = buildBackupPayload();
         var jsonStr = JSON.stringify(payload, null, 2);
+        safeSetStorage('cfg_last_backup_at', String(Date.now()));
+        if (typeof refreshCacheAndBackupStatusUi === 'function') { refreshCacheAndBackupStatusUi(); }
         if (jsonStr.length <= 500000) {
             safeSetStorage('vortixtv_local_backup', jsonStr);
         }

@@ -1251,8 +1251,14 @@
         var cacheKey = 'stalker_live';
         var reqProfId = activeProf.id;
         function triggerBackgroundRefresh() {
-            setTimeout(function() {
+            var deferCount = 0;
+            function attemptBackgroundRefresh() {
                 if (activeProfileId !== reqProfId) {
+                    return;
+                }
+                if (typeof isHeavyBackgroundWorkDeferredNow === 'function' && isHeavyBackgroundWorkDeferredNow() && deferCount < 4) {
+                    deferCount++;
+                    setTimeout(attemptBackgroundRefresh, 10000);
                     return;
                 }
                 self.refreshLiveInBackground().then(function(fresh) {
@@ -1292,12 +1298,18 @@
                             }
                             itemsFilterMemo = null;
                             applyColumnFilters();
-                            renderCats();
-                            renderItems();
+                            if (uiVisible) {
+                                renderCats();
+                                renderItems();
+                            } else {
+                                if (catsListEl) { catsListEl._forceRebuild = true; }
+                                if (itemsListEl) { itemsListEl._forceRebuild = true; }
+                            }
                         }
                     }
                 }).catch(function() {});
-            }, 1500);
+            }
+            setTimeout(attemptBackgroundRefresh, 1500);
         }
         if (!forceRefresh) {
             var expectedConnSig = buildProfileConnectionSignature(activeProf);
@@ -1490,8 +1502,14 @@
                         var orderedGenres = self.getOrderedGenres(slimGenres);
                         function scheduleXtreamLiveCacheWrite(finalChannels, isDeduped) {
                             if (slimGenres.length > 0 && Array.isArray(finalChannels) && finalChannels.length > 0) {
-                                setTimeout(function() {
+                                var cacheDeferCount = 0;
+                                function writeCacheWhenSafe() {
                                     if (activeProfileId !== refreshProfId || self.sessionEpoch !== refreshEpoch) {
+                                        return;
+                                    }
+                                    if (typeof isHeavyBackgroundWorkDeferredNow === 'function' && isHeavyBackgroundWorkDeferredNow() && cacheDeferCount < 4) {
+                                        cacheDeferCount++;
+                                        setTimeout(writeCacheWhenSafe, 10000);
                                         return;
                                     }
                                     try {
@@ -1519,7 +1537,8 @@
                                             }).catch(function() {});
                                         }
                                     } catch (eCache) {}
-                                }, 1500);
+                                }
+                                setTimeout(writeCacheWhenSafe, 1500);
                             }
                         }
                         var dedupOn = (typeof isChannelDedupEnabled === 'function' && isChannelDedupEnabled());
@@ -1629,8 +1648,14 @@
                             throw createSessionSwitchedError();
                         }
                         if (slimGenres.length > 0 && slimChannels.length > 0) {
-                            setTimeout(function() {
+                            var stalkerCacheDefer = 0;
+                            function writeStalkerCacheWhenSafe() {
                                 if (activeProfileId !== refreshProfId) {
+                                    return;
+                                }
+                                if (typeof isHeavyBackgroundWorkDeferredNow === 'function' && isHeavyBackgroundWorkDeferredNow() && stalkerCacheDefer < 4) {
+                                    stalkerCacheDefer++;
+                                    setTimeout(writeStalkerCacheWhenSafe, 10000);
                                     return;
                                 }
                                 try {
@@ -1657,7 +1682,8 @@
                                         }).catch(function() {});
                                     }
                                 } catch (eCache) {}
-                            }, 2500);
+                            }
+                            setTimeout(writeStalkerCacheWhenSafe, 2500);
                         }
                         return {
                             genres: self.getOrderedGenres(slimGenres),
@@ -3151,9 +3177,14 @@
         if (urls.length === 0) {
             return Promise.resolve(null);
         }
+        var refreshMs = (typeof getEffectiveXmltvRefreshMs === 'function') ? getEffectiveXmltvRefreshMs() : XMLTV_BACKGROUND_REFRESH_MS;
+        if (!force && refreshMs <= 0) {
+            var manualKey = urls.join('||');
+            return Promise.resolve(xmltvCache[manualKey] ? xmltvCache[manualKey].catalog : null);
+        }
         var cacheKey = urls.join('||');
         var cached = xmltvCache[cacheKey];
-        var isStale = Boolean(force) || !cached || !cached.catalog || (Date.now() - cached.ts) >= XMLTV_BACKGROUND_REFRESH_MS;
+        var isStale = Boolean(force) || !cached || !cached.catalog || (Date.now() - cached.ts) >= (refreshMs || XMLTV_BACKGROUND_REFRESH_MS);
         if (!isStale) {
             return Promise.resolve(cached.catalog);
         }
@@ -3209,6 +3240,10 @@
                     storeShortEpgEntry(key, []);
                     return [];
                 }
+                if (typeof isHeavyBackgroundWorkDeferredNow === 'function' && isHeavyBackgroundWorkDeferredNow()) {
+                    var syncXml1 = self.getLoadedXmltvCatalogSync();
+                    return syncXml1 ? lookupXmltvChannelPrograms(syncXml1, chObj) : [];
+                }
                 return self.ensureXmltvLoaded().then(function(xmlCat) {
                     var xmlList = xmlCat ? lookupXmltvChannelPrograms(xmlCat, chObj) : [];
                     if (xmlCat !== null) {
@@ -3221,6 +3256,10 @@
                     return [];
                 }
                 if (self.getEffectiveXmltvUrls().length > 0) {
+                    if (typeof isHeavyBackgroundWorkDeferredNow === 'function' && isHeavyBackgroundWorkDeferredNow()) {
+                        var syncXml2 = self.getLoadedXmltvCatalogSync();
+                        return syncXml2 ? lookupXmltvChannelPrograms(syncXml2, chObj) : [];
+                    }
                     return self.ensureXmltvLoaded().then(function(xmlCat) {
                         var xmlList = xmlCat ? lookupXmltvChannelPrograms(xmlCat, chObj) : [];
                         if (xmlCat !== null) {
@@ -3254,6 +3293,10 @@
                 storeShortEpgEntry(key, []);
                 return [];
             }
+            if (typeof isHeavyBackgroundWorkDeferredNow === 'function' && isHeavyBackgroundWorkDeferredNow()) {
+                var syncXmlSt1 = self.getLoadedXmltvCatalogSync();
+                return syncXmlSt1 ? lookupXmltvChannelPrograms(syncXmlSt1, chObj) : [];
+            }
             return self.ensureXmltvLoaded().then(function(xmlCat) {
                 var xmlList = xmlCat ? lookupXmltvChannelPrograms(xmlCat, chObj) : [];
                 if (xmlCat !== null) {
@@ -3266,6 +3309,10 @@
                 return [];
             }
             if (self.getEffectiveXmltvUrls().length > 0) {
+                if (typeof isHeavyBackgroundWorkDeferredNow === 'function' && isHeavyBackgroundWorkDeferredNow()) {
+                    var syncXmlSt2 = self.getLoadedXmltvCatalogSync();
+                    return syncXmlSt2 ? lookupXmltvChannelPrograms(syncXmlSt2, chObj) : [];
+                }
                 return self.ensureXmltvLoaded().then(function(xmlCat) {
                     var xmlList = xmlCat ? lookupXmltvChannelPrograms(xmlCat, chObj) : [];
                     if (xmlCat !== null) {

@@ -708,6 +708,9 @@
         playItem(nextEp);
     }
     function shouldAutoPlayNextEpisode(item, nextEp, dismissedId) {
+        if (typeof isAutoPlayNextEpisodeEnabled === 'function' && !isAutoPlayNextEpisodeEnabled()) {
+            return false;
+        }
         if (!item || !item.isEpisode || !nextEp || !nextEp.isEpisode) {
             return false;
         }
@@ -742,10 +745,10 @@
         }
     }
     function triggerNextEpisodePrompt(nextEp) {
-        if (!nextEp || nextEpCandidate) {
+        if (!nextEp || nextEpCandidate || (typeof isAutoPlayNextEpisodeEnabled === 'function' && !isAutoPlayNextEpisodeEnabled())) {
             return;
         }
-        var totalCountdownSec = 10;
+        var totalCountdownSec = (typeof getNextEpisodeCountdownSec === 'function') ? getNextEpisodeCountdownSec() : 10;
         nextEpCandidate = nextEp;
         nextEpCountdown = totalCountdownSec;
         var localizedSub = (typeof tr === 'function')
@@ -851,10 +854,10 @@
     }
 
     function formatClockHHMM(epochMs) {
-        var d = new Date(Number(epochMs) || Date.now());
-        var hh = d.getHours();
-        var mm = d.getMinutes();
-        return (hh < 10 ? '0' : '') + hh + ':' + (mm < 10 ? '0' : '') + mm;
+        if (typeof formatDisplayClockHM === 'function') { return formatDisplayClockHM(epochMs); }
+        var d = new Date(epochMs);
+        if (isNaN(d.getTime())) { return ''; }
+        return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
     }
 
     function computeVodSeekPreviewState(currentMs, targetMs, durationMs, stepMs, nowEpochMs) {
@@ -1160,12 +1163,13 @@
                     clearTimeout(vodSeekLoadingVisualTimer);
                     vodSeekLoadingVisualTimer = null;
                 }
-                // Tighten post-seek resume buffer so +5m jumps start rendering in ~4-5s instead of filling 20s
+                // Keep post-seek resume buffer healthy (7-8s) to prevent TCP slow-start rebuffer loops, then restore full buffer
                 try {
                     var seekLikely4k = (typeof isLikely4kContent === 'function') && currentPlayingItem
                         ? Boolean(isLikely4kContent(currentPlayingItem, currentPlaybackRawUrl || ''))
                         : false;
-                    var targetSeekResumeBuf = seekLikely4k ? 4 : 5;
+                    var seekVodCfg = getVodBufferConfig(getPreferredVodBufferSize());
+                    var targetSeekResumeBuf = Math.min(seekVodCfg.avplayResumeSec, seekLikely4k ? 7 : 8);
                     if (typeof webapis.avplay.setBufferingParam === 'function') {
                         webapis.avplay.setBufferingParam('PLAYER_BUFFER_FOR_RESUME', 'PLAYER_BUFFER_SIZE_IN_SECOND', targetSeekResumeBuf);
                     }
@@ -1203,10 +1207,11 @@
                     if (pausedBeforeSeek && !isPaused) {
                         try {
                             var avStateAfter = typeof webapis.avplay.getState === 'function' ? webapis.avplay.getState() : '';
-                            if (avStateAfter === 'PAUSED' || avStateAfter === 'READY') {
-                                webapis.avplay.play();
-                            }
+                            if (avStateAfter === 'PAUSED' || avStateAfter === 'READY') { webapis.avplay.play(); }
                         } catch (ePostSeekPlay) {}
+                    }
+                    if (ok && typeof restoreAvPlaySteadyVodBuffer === 'function') {
+                        restoreAvPlaySteadyVodBuffer(isPlayingVod || isPlayingCatchup);
                     }
                     if (ok) {
                         vodCurrentMs = clampedMs;
@@ -1527,15 +1532,12 @@
             (typeof isPlayingCatchup !== 'undefined' && isPlayingCatchup) ||
             (currentPlayingItem && (currentPlayingItem.isVod || currentPlayingItem.isEpisode || currentPlayingItem.isCatchup || currentPlayingItem.type === 'vod' || currentPlayingItem.type === 'series'))
         );
-        var vodPipOnForRect = (typeof isVodMiniPipEnabled === 'function')
-            ? isVodMiniPipEnabled()
-            : Boolean(typeof localStorage !== 'undefined' && (localStorage.getItem('cfg_vod_mini_pip') || 'off') === 'on');
         var guidePipPermittedForRect = (typeof isGuideMiniPipAllowedForCurrentPlayback === 'function')
             ? isGuideMiniPipAllowedForCurrentPlayback(currentPlayingItem, isCurrentVodForRect)
             : Boolean(
                 typeof isGuideMiniPipEnabled === 'function' &&
                 isGuideMiniPipEnabled() &&
-                (!isCurrentVodForRect || vodPipOnForRect)
+                !isCurrentVodForRect
             );
         var guidePipOn = Boolean(
             guidePipPermittedForRect &&
@@ -1726,15 +1728,17 @@
         var effectiveInitSec = baseInit;
         var effectiveResumeSec = baseResume;
         if (isResuming && !isFastRectReopen) {
-            // Avoid 20-30s 4K VOD resume stall: probe fast (2s) and refill a lean 4s post-seek resume buffer
+            // Probe fast at 00:00:00 (2-3s) before READY seekTo, but keep a stable 8-10s post-seek cushion
+            // so cold Range TCP slow-start never triggers 3-4 consecutive rebuffer stalls (steady-state restores baseResume).
             effectiveInitSec = Math.min(baseInit, isLikely4k ? 2 : 3);
-            effectiveResumeSec = Math.min(baseResume, isLikely4k ? 4 : 6);
+            effectiveResumeSec = Math.min(baseResume, isLikely4k ? 8 : 10);
         }
         return {
             resumeTargetMs: resumeTargetMs,
             isResuming: isResuming,
             initBufSec: effectiveInitSec,
-            resumeBufSec: effectiveResumeSec
+            resumeBufSec: effectiveResumeSec,
+            steadyResumeBufSec: baseResume
         };
     }
 
@@ -1786,7 +1790,7 @@
         }
         vodSeekWatchdogTimer = setTimeout(function() {
             finishResumeSeek(false);
-        }, 6500);
+        }, 15000);
         try {
             // Always pass success & error callbacks so Samsung Tizen AVPlay runs seekTo asynchronously off the UI thread
             webapis.avplay.seekTo(clampedMs, function() {
@@ -2485,6 +2489,7 @@
         if (effHdrs.httpReferer && !merged.Referer && !merged.referer) {
             merged.Referer = effHdrs.httpReferer;
         }
+        if (effHdrs.origin && !merged.Origin && !merged.origin) { merged.Origin = effHdrs.origin; }
         if (Object.keys(merged).length > 0) {
             try {
                 proxied += '&hdrs=' + encodeURIComponent(JSON.stringify(merged));
@@ -3113,7 +3118,8 @@
         var effectiveStreamHeaders = mergeHeadersCI(
             {
                 'User-Agent': effInitShakaHdrs.userAgent || '',
-                Referer: effInitShakaHdrs.httpReferer || ''
+                Referer: effInitShakaHdrs.httpReferer || '',
+                Origin: effInitShakaHdrs.origin || ''
             },
             item && item.streamHeaders ? item.streamHeaders : null
         );
@@ -3403,7 +3409,7 @@
                     var isShakaVodTarget = Boolean(isPlayingVod || isPlayingCatchup || (item && (item.isVod || item.isEpisode || item.isCatchup || item.type === 'vod' || item.type === 'series')));
                     var isShakaPipPermitted = (typeof isGuideMiniPipAllowedForCurrentPlayback === 'function')
                         ? isGuideMiniPipAllowedForCurrentPlayback(item, isShakaVodTarget)
-                        : Boolean(isGuideMiniPipEnabled() && (!isShakaVodTarget || (typeof isVodMiniPipEnabled === 'function' && isVodMiniPipEnabled())));
+                        : Boolean(isGuideMiniPipEnabled() && !isShakaVodTarget);
                     var isShakaOpeningInMiniPip = Boolean(isShakaPipPermitted && uiVisible && !settingsOpen && !epgModalOpen && !multiViewOpen);
                     var activeInitialMaxHeight = computeShakaMiniPipEffectiveMaxHeight(effectiveMaxHeight, isShakaOpeningInMiniPip);
                     shakaMiniPipAbrCapped = isShakaOpeningInMiniPip;
@@ -3477,7 +3483,7 @@
                     localPlayer.configure(playerCfg);
 
                     function canFallbackShakaToAvPlay(code) {
-                        if (typeof webapis === 'undefined' || !webapis.avplay || !item || item._preferAvPlayLegacyDrm) {
+                        if (typeof webapis === 'undefined' || !webapis.avplay || !item || item._preferAvPlayLegacyDrm || item._triedAvPlayHls) {
                             return false;
                         }
                         if ((drmTypeLow === 'playready' || drmTypeLow === 'widevine' || drmTypeLow === 'widevine_cdm') &&
@@ -3498,7 +3504,8 @@
                             shakaDecodeRecoveryTimer = null;
                         }
                         if (item) {
-                            item._preferAvPlayLegacyDrm = true;
+                            item._preferAvPlayLegacyDrm = true; item._preferShakaHls = false; item._triedAvPlayHls = true; item._triedShakaHls = true;
+                            if (isHlsStream && !item.drmType && typeof setHlsEnginePref === 'function') { setHlsEnginePref(streamUrl, 'avplay'); }
                         }
                         teardownShakaPlayerInstance(true).then(function() {
                             if (activeSession !== playSessionId) {
@@ -3527,7 +3534,7 @@
                         }
                         var itemRecoveries = (item && Number(item._shakaDecodeRecoveries)) || 0;
                         if (uiVisible || shakaDecodeRecoveryCount >= 1 || itemRecoveries >= 1) {
-                            if (!uiVisible && typeof webapis !== 'undefined' && webapis.avplay && item && !item._preferAvPlayLegacyDrm &&
+                            if (!uiVisible && typeof webapis !== 'undefined' && webapis.avplay && item && !item._preferAvPlayLegacyDrm && !item._triedAvPlayHls &&
                                 ((isHlsStream && !item.drmType) || drmTypeLow === 'playready' || drmTypeLow === 'widevine' || drmTypeLow === 'widevine_cdm')) {
                                 fallbackToAvPlayCleanly();
                                 return;
@@ -3725,22 +3732,16 @@
                             var rMs = shakaPendingResumeMs;
                             shakaPendingResumeMs = 0;
                             try {
-                                shakaVideoEl.currentTime = rMs / 1000;
+                                if (Math.abs((Number(shakaVideoEl.currentTime) || 0) - (rMs / 1000)) > 5) {
+                                    shakaVideoEl.currentTime = rMs / 1000;
+                                }
                                 vodCurrentMs = rMs;
-                                if (typeof vodSessionResumedFromMs !== 'undefined') {
-                                    vodSessionResumedFromMs = Math.max(vodSessionResumedFromMs || 0, rMs);
+                                if (typeof vodSessionResumedFromMs !== 'undefined') { vodSessionResumedFromMs = Math.max(vodSessionResumedFromMs || 0, rMs); }
+                                if (rMs >= 120000 && item && item.id) {
+                                    skipIntroUsedForId = String(item.id);
+                                    if (typeof hideSkipIntroButton === 'function') { hideSkipIntroButton(); }
                                 }
-                                if (rMs >= 120000) {
-                                    if (item && item.id) {
-                                        skipIntroUsedForId = String(item.id);
-                                    }
-                                    if (typeof hideSkipIntroButton === 'function') {
-                                        hideSkipIntroButton();
-                                    }
-                                }
-                                if (isPlayingVod) {
-                                    showOSD(formatOsdTitle(item), 'Resumed at ' + formatTimeHMS(Math.floor(rMs / 1000)));
-                                }
+                                if (isPlayingVod) { showOSD(formatOsdTitle(item), 'Resumed at ' + formatTimeHMS(Math.floor(rMs / 1000))); }
                             } catch (eSeekRes) {}
                         }
                     };
@@ -3897,6 +3898,10 @@
                             } else if (shakaPendingResumeMs > 15000) {
                                 shakaInitialStartSec = Math.floor(shakaPendingResumeMs / 1000);
                             }
+                            if (shakaInitialStartSec !== undefined) {
+                                shakaPendingResumeMs = 0;
+                                if (typeof vodSessionResumedFromMs !== 'undefined') { vodSessionResumedFromMs = Math.max(vodSessionResumedFromMs || 0, shakaInitialStartSec * 1000); }
+                            }
                         }
                         var loadPromise = mimeHint ?
                             localPlayer.load(targetManifestUrl, shakaInitialStartSec, mimeHint) :
@@ -3943,7 +3948,7 @@
                         if (isPlayingVod) {
                             if (item && item._forceStartFromZero) {
                                 shakaPendingResumeMs = 0;
-                            } else {
+                            } else if (shakaInitialStartSec === undefined) {
                                 var resume = getResumeInfo(item.id);
                                 if (resume && resume.pos > 15 && shakaPendingResumeMs <= 0) {
                                     shakaPendingResumeMs = Math.floor(resume.pos * 1000);
@@ -4180,19 +4185,26 @@
             }
             if (shakaPendingResumeMs > 0 && isPlayingVod) {
                 var targetSec = shakaPendingResumeMs / 1000;
-                if (vodDurationMs > 15000 && targetSec > (vodDurationMs / 1000) - 5) {
-                    targetSec = Math.max(0, (vodDurationMs / 1000) - 5);
-                }
+                if (vodDurationMs > 15000 && targetSec > (vodDurationMs / 1000) - 5) { targetSec = Math.max(0, (vodDurationMs / 1000) - 5); }
                 shakaPendingResumeMs = 0;
                 try {
                     shakaVideoEl.currentTime = targetSec;
                     vodCurrentMs = Math.floor(targetSec * 1000);
-                    if (typeof vodSessionResumedFromMs !== 'undefined') {
-                        vodSessionResumedFromMs = Math.max(vodSessionResumedFromMs || 0, vodCurrentMs);
-                    }
+                    if (typeof vodSessionResumedFromMs !== 'undefined') { vodSessionResumedFromMs = Math.max(vodSessionResumedFromMs || 0, vodCurrentMs); }
                     if (vodCurrentMs >= 120000 && item && item.id) {
                         skipIntroUsedForId = String(item.id);
                         if (typeof hideSkipIntroButton === 'function') { hideSkipIntroButton(); }
+                    }
+                    if (shakaVideoEl.paused && !shakaUserPaused) {
+                        var resumePlayP = shakaVideoEl.play();
+                        if (resumePlayP && typeof resumePlayP.catch === 'function') {
+                            resumePlayP.catch(function(rErr) {
+                                if (activeSession === playSessionId && shakaVideoEl && rErr && rErr.name === 'NotAllowedError' && !shakaVideoEl.muted) {
+                                    shakaVideoEl.muted = true;
+                                    try { var rM = shakaVideoEl.play(); if (rM && typeof rM.catch === 'function') { rM.catch(function() {}); } } catch (eRm) {}
+                                }
+                            });
+                        }
                     }
                 } catch (eMetaSeek) {}
             }
@@ -4312,24 +4324,25 @@
             handlePlaybackErrorOrRetry(item, targetVideoUrl, 'HTML5_VIDEO_ERR_' + (vErr.code || 'UNKNOWN'), activeSession);
         };
         startBufferingWatchdog(item, targetVideoUrl, activeSession);
+        shakaVideoEl.preload = (shakaPendingResumeMs > 0 && isPlayingVod) ? 'metadata' : 'auto';
         shakaVideoEl.src = targetVideoUrl;
-        try {
-            var playPromise = shakaVideoEl.play();
-            if (playPromise && typeof playPromise.catch === 'function') {
-                playPromise.catch(function(playErr) {
-                    if (activeSession !== playSessionId || !shakaVideoEl) { return; }
-                    if (playErr && playErr.name === 'NotAllowedError' && !shakaVideoEl.muted) {
-                        shakaVideoEl.muted = true;
-                        try {
-                            var mutedRetry = shakaVideoEl.play();
-                            if (mutedRetry && typeof mutedRetry.catch === 'function') {
-                                mutedRetry.catch(function() {});
-                            }
-                        } catch (eMutedRetry) {}
-                    }
-                });
-            }
-        } catch (eHtmlPlay) {}
+        if (!(shakaPendingResumeMs > 0 && isPlayingVod)) {
+            try {
+                var playPromise = shakaVideoEl.play();
+                if (playPromise && typeof playPromise.catch === 'function') {
+                    playPromise.catch(function(playErr) {
+                        if (activeSession !== playSessionId || !shakaVideoEl) { return; }
+                        if (playErr && playErr.name === 'NotAllowedError' && !shakaVideoEl.muted) {
+                            shakaVideoEl.muted = true;
+                            try {
+                                var mutedRetry = shakaVideoEl.play();
+                                if (mutedRetry && typeof mutedRetry.catch === 'function') { mutedRetry.catch(function() {}); }
+                            } catch (eMutedRetry) {}
+                        }
+                    });
+                }
+            } catch (eHtmlPlay) {}
+        }
         return true;
     }
 
@@ -4373,6 +4386,7 @@
 
         // Route MPEG-DASH (.mpd) and ClearKey / PlayReady / Widevine EME DRM via Shaka Player;
         // standard non-DRM HLS (.m3u8) runs directly on Samsung native AVPlay for ~1-2s startup & zero MSE overhead.
+        if (typeof applySessionHlsEnginePref === 'function') { applySessionHlsEnginePref(streamUrl, item); }
         if (isDashOrShakaDrmStream(streamUrl, item)) {
             playUrlViaShaka(streamUrl, item, activeSession);
             return;
@@ -4462,7 +4476,7 @@
                                 : Number(localStorage.getItem('cfg_last_speed_mbps') || 0);
                         } catch (eFastSp) {}
                         var hlsStartBitrate = isMiniPipTargetOpen ? 'STARTBITRATE=LOWEST' : 'STARTBITRATE=AVERAGE';
-                        if (!isMiniPipTargetOpen && knownFastMbps >= 25) {
+                        if (!isMiniPipTargetOpen && isUdCapablePanel && knownFastMbps >= 25) {
                             hlsStartBitrate = 'STARTBITRATE=HIGHEST';
                         }
                         var hlsAdaptiveProps = (av4kProps && av4kProps.adaptiveInfo) ? av4kProps.adaptiveInfo :
@@ -4553,6 +4567,10 @@
                             initBufSec = 4;
                             resumeBufSec = 6;
                         }
+                        if (isLikely4kStream) {
+                            initBufSec = Math.min(initBufSec, 2);
+                            resumeBufSec = Math.min(resumeBufSec, 4);
+                        }
                     }
                     webapis.avplay.setBufferingParam('PLAYER_BUFFER_FOR_PLAY', 'PLAYER_BUFFER_SIZE_IN_SECOND', initBufSec);
                     webapis.avplay.setBufferingParam('PLAYER_BUFFER_FOR_RESUME', 'PLAYER_BUFFER_SIZE_IN_SECOND', resumeBufSec);
@@ -4564,21 +4582,33 @@
                 var lastRenderedPlaySec = -1;
                 var avplayTrackSyncAttempts = 0;
                 var avplayLastTrackSyncAt = 0;
+                var vodSteadyBufRestored = !vodResumePlan.isResuming;
+                var isLive4kStream = Boolean(isLikely4kStream && !isPlayingVod && !isPlayingCatchup);
+                function scheduleDeferredAvPlayCallbackSync(delayMs, allowRectSync) {
+                    clearAvPlayPostPlaySyncTimer();
+                    avplayPostPlaySyncTimer = setTimeout(function() {
+                        avplayPostPlaySyncTimer = null;
+                        if (activeSession !== playSessionId || avplayPrepareInFlight || activePlaybackBackend !== 'avplay') return;
+                        var prevAudLen = audioTracks.length;
+                        refreshTrackLists();
+                        if (prevAudLen === 0 && audioTracks.length > 0) syncInitialActiveTracks();
+                        if (audioTracks.length > 0 || prevAudLen > 0) applySavedTrackPrefsForCurrentItem();
+                        updateOsdStreamTelemetry();
+                        if (allowRectSync && typeof syncGuideMiniPipState === 'function') syncGuideMiniPipState({ skipReopen: true, rectOnly: true });
+                    }, Math.max(0, Number(delayMs) || 0));
+                }
                 startBufferingWatchdog(item, streamUrl, activeSession);
                 webapis.avplay.setListener({
                     onbufferingstart: function() {
-                        if (activeSession !== playSessionId) { return; }
+                        if (activeSession !== playSessionId) return;
                         avplayBufferingActive = true;
                         startBufferingWatchdog(item, streamUrl, activeSession);
                         if ((isPlayingVod || isPlayingCatchup) && !(item && item._isRectReopen)) {
                             showVodLoadingVisual(formatOsdTitle(item), 'Buffering VOD Stream (' + vodBufCfg.label + ' Buffer)...', 15);
                         } else if (isPlaybackHealthy) {
-                            var nowBufTs = Date.now();
-                            var keptBursts = [];
+                            var nowBufTs = Date.now(); var keptBursts = [];
                             for (var bi = 0; bi < rebufferBurstTimestamps.length; bi++) {
-                                if ((nowBufTs - rebufferBurstTimestamps[bi]) <= 60000) {
-                                    keptBursts.push(rebufferBurstTimestamps[bi]);
-                                }
+                                if ((nowBufTs - rebufferBurstTimestamps[bi]) <= 60000) keptBursts.push(rebufferBurstTimestamps[bi]);
                             }
                             keptBursts.push(nowBufTs);
                             rebufferBurstTimestamps = keptBursts;
@@ -4586,8 +4616,7 @@
                                 bufferModePref = (bufferModePref === 'fast') ? 'balanced' : 'stable';
                                 safeSetStorage('cfg_buffer_mode', bufferModePref);
                                 rebufferBurstTimestamps = [];
-                                var stepLabel = (bufferModePref === 'balanced') ? 'Balanced (2s)' : 'High Stability (4s)';
-                                showToast('Auto-Stabilizer: Buffer stepped to ' + stepLabel);
+                                showToast('Auto-Stabilizer: Buffer stepped to ' + ((bufferModePref === 'balanced') ? 'Balanced (2s)' : 'High Stability (4s)'));
                             }
                         }
                         if (!uiVisible) {
@@ -4599,20 +4628,22 @@
                         }
                     },
                     onbufferingprogress: function(percent) {
-                        if (activeSession !== playSessionId) { return; }
+                        if (activeSession !== playSessionId) return;
                         var pctVal = Math.max(1, Math.min(100, Number(percent) || 0));
                         if ((isPlayingVod || isPlayingCatchup) && !(item && item._isRectReopen)) {
                             showVodLoadingVisual(formatOsdTitle(item), 'Buffering VOD Stream: ' + pctVal + '% (' + vodBufCfg.label + ' Buffer)', pctVal);
                         }
-                        if (!uiVisible && osdStatus) {
-                            osdStatus.textContent = 'BUFFERING ' + pctVal + '%';
-                        }
+                        if (!uiVisible && osdStatus) osdStatus.textContent = 'BUFFERING ' + pctVal + '%';
                     },
                     onbufferingcomplete: function() {
-                        if (activeSession !== playSessionId) { return; }
+                        if (activeSession !== playSessionId) return;
                         avplayBufferingActive = false;
                         clearBufferingWatchdog();
                         hideVodLoadingVisual();
+                        if (!vodSteadyBufRestored && (isPlayingVod || isPlayingCatchup) && !vodSeekInFlight && pendingVodResumeMs <= 0) {
+                            vodSteadyBufRestored = true;
+                            if (typeof restoreAvPlaySteadyVodBuffer === 'function') { restoreAvPlaySteadyVodBuffer(true); }
+                        }
                         isPlaybackHealthy = true;
                         hasActivePlaybackError = false;
                         avplayRectReopenInFlight = false;
@@ -4622,41 +4653,37 @@
                         if (item && Array.isArray(item.cmds) && item.cmds.length > 1) {
                             healthyBackupLinkIdxByChannelId[String(item.id)] = item._cmdIdx || 0;
                         }
-                        if (isPlaybackHealthy) {
-                            document.body.classList.add('playing-live');
-                            showServiceBanner('');
-                            scheduleHealthyHistoryPersist(item, activeSession);
-                        }
-                        if (!hasSyncedTracksOnBuffer || (audioTracks.length === 0 && avplayTrackSyncAttempts < 2)) {
+                        document.body.classList.add('playing-live');
+                        showServiceBanner('');
+                        scheduleHealthyHistoryPersist(item, activeSession);
+                        if (!hasSyncedTracksOnBuffer || (!isLive4kStream && audioTracks.length === 0 && avplayTrackSyncAttempts < 2)) {
                             hasSyncedTracksOnBuffer = true;
                             avplayTrackSyncAttempts++;
                             avplayLastTrackSyncAt = Date.now();
-                            var hadAudioBefore = audioTracks.length > 0;
-                            refreshTrackLists();
-                            if (!hadAudioBefore && audioTracks.length > 0) {
-                                syncInitialActiveTracks();
-                            }
-                            applySavedTrackPrefsForCurrentItem();
-                            updateOsdStreamTelemetry();
+                            scheduleDeferredAvPlayCallbackSync(isLive4kStream ? 1100 : 120, true);
+                        } else if (typeof syncGuideMiniPipState === 'function') {
+                            setTimeout(function() {
+                                if (activeSession === playSessionId && !avplayPrepareInFlight && activePlaybackBackend === 'avplay') {
+                                    syncGuideMiniPipState({ skipReopen: true, rectOnly: true });
+                                }
+                            }, 0);
                         }
                         var liveStatusLabel = isPlayingCatchup ? 'CATCH-UP' : (isPlayingVod ? 'VOD' : 'LIVE');
-                        if (!uiVisible) {
-                            showOSD(formatOsdTitle(item), liveStatusLabel);
-                        } else if (osdStatus) {
-                            osdStatus.textContent = liveStatusLabel;
-                        }
-                        if (typeof syncGuideMiniPipState === 'function') {
-                            syncGuideMiniPipState({ skipReopen: true, rectOnly: true });
-                        }
+                        if (!uiVisible) showOSD(formatOsdTitle(item), liveStatusLabel);
+                        else if (osdStatus) osdStatus.textContent = liveStatusLabel;
                     },
                     oncurrentplaytime: function(currentTimeMs) {
-                        if (activeSession !== playSessionId) { return; }
+                        if (activeSession !== playSessionId) return;
                         avplayBufferingActive = false;
                         if (!avplayFirstFrameRectSynced) {
                             avplayFirstFrameRectSynced = true;
                             if (document.body && document.body.classList &&
                                 (document.body.classList.contains('guide-pip-avplay') || document.body.classList.contains('epg-mini-active'))) {
-                                applyAvPlayDisplayRect(null, true, { skipReopen: true, rectOnly: true });
+                                setTimeout(function() {
+                                    if (activeSession === playSessionId && !avplayPrepareInFlight && activePlaybackBackend === 'avplay') {
+                                        applyAvPlayDisplayRect(null, true, { skipReopen: true, rectOnly: true });
+                                    }
+                                }, 0);
                             }
                         }
                         if (!isPlaybackHealthy) {
@@ -4664,42 +4691,28 @@
                             hideVodLoadingVisual();
                             isPlaybackHealthy = true;
                             hasActivePlaybackError = false;
-                            if (!document.body.classList.contains('playing-live')) {
-                                document.body.classList.add('playing-live');
-                            }
+                            if (!document.body.classList.contains('playing-live')) document.body.classList.add('playing-live');
                             scheduleHealthyHistoryPersist(item, activeSession);
                         } else if (bufferingWatchdogTimer) {
                             clearBufferingWatchdog();
                         }
-                        if (retryCount > 0 && playbackStartedAt > 0 && (Date.now() - playbackStartedAt) > 10000) {
-                            retryCount = 0;
-                        }
-                        // Bound track-info IPC retries to max 2 attempts (spaced >=3.5s) so HLS streams
-                        // with 0 reported audio tracks never hammer synchronous native AVPlay IPC every tick.
-                        if (!hasSyncedTracksOnBuffer || (audioTracks.length === 0 && avplayTrackSyncAttempts < 2 && (Date.now() - avplayLastTrackSyncAt) >= 3500)) {
+                        if (retryCount > 0 && playbackStartedAt > 0 && (Date.now() - playbackStartedAt) > 10000) retryCount = 0;
+                        // Defer track-info IPC off the native oncurrentplaytime callback (and skip 3.5s retry on 4K Live TV) to prevent Tizen AVPlay IPC deadlocks.
+                        if (!hasSyncedTracksOnBuffer || (!isLive4kStream && audioTracks.length === 0 && avplayTrackSyncAttempts < 2 && (Date.now() - avplayLastTrackSyncAt) >= 3500)) {
                             hasSyncedTracksOnBuffer = true;
                             avplayTrackSyncAttempts++;
                             avplayLastTrackSyncAt = Date.now();
-                            var prevAudioLen = audioTracks.length;
-                            refreshTrackLists();
-                            if (prevAudioLen === 0 && audioTracks.length > 0) {
-                                syncInitialActiveTracks();
-                                applySavedTrackPrefsForCurrentItem();
-                            }
-                            updateOsdStreamTelemetry();
+                            scheduleDeferredAvPlayCallbackSync(isLive4kStream ? 1100 : 0, false);
                         }
-                        if (!isPlayingVod && !isPlayingCatchup) {
-                            return;
-                        }
+                        if (!isPlayingVod && !isPlayingCatchup) return;
                         vodCurrentMs = Number(currentTimeMs) || 0;
                         if ((isPlayingVod || isPlayingCatchup) && pendingVodResumeMs > 0 && vodCurrentMs > 0 && !vodSeekInFlight) {
                             var deferredResumeTargetMs = pendingVodResumeMs;
                             pendingVodResumeMs = 0;
-                            if (pendingVodResumeTimer) {
-                                clearTimeout(pendingVodResumeTimer);
-                                pendingVodResumeTimer = null;
+                            if (pendingVodResumeTimer) { clearTimeout(pendingVodResumeTimer); pendingVodResumeTimer = null; }
+                            if (Math.abs(vodCurrentMs - deferredResumeTargetMs) > 15000) {
+                                triggerAsyncAvPlayResumeSeek(deferredResumeTargetMs, item, activeSession);
                             }
-                            triggerAsyncAvPlayResumeSeek(deferredResumeTargetMs, item, activeSession);
                         }
                         if (isPlayingVod || isPlayingCatchup) {
                             var curSec = Math.floor(vodCurrentMs / 1000);
@@ -4745,10 +4758,9 @@
                         clearBufferingWatchdog();
                         clearSubtitleBox();
                         if (!isPlayingVod && !isPlayingCatchup && item) {
-                            if (isAvPlayHlsStream && !item._preferShakaHls && typeof shaka !== 'undefined' && shaka.Player &&
+                            if (isAvPlayHlsStream && !item._triedShakaHls && typeof shaka !== 'undefined' && shaka.Player &&
                                 (!playbackStartedAt || (Date.now() - playbackStartedAt) < 12000)) {
-                                item._preferShakaHls = true;
-                                playUrl(rawUnproxiedUrl, item, activeSession);
+                                handlePlaybackErrorOrRetry(item, rawUnproxiedUrl, 'LIVE_STREAM_EOF', activeSession);
                                 return;
                             }
                             if (playbackStartedAt > 0 && (Date.now() - playbackStartedAt) > 10000) { retryCount = 0; }
@@ -4774,13 +4786,6 @@
                     onerror: function(eventType) {
                         if (activeSession !== playSessionId) { return; }
                         clearBufferingWatchdog();
-                        if (isAvPlayHlsStream && item && !item._preferShakaHls &&
-                            typeof shaka !== 'undefined' && shaka.Player &&
-                            shouldFallbackAvPlayHlsToShaka(eventType)) {
-                            item._preferShakaHls = true;
-                            playUrl(rawUnproxiedUrl, item, activeSession);
-                            return;
-                        }
                         handlePlaybackErrorOrRetry(item, streamUrl, eventType, activeSession);
                     }
                 });
@@ -4878,37 +4883,21 @@
                             try { delete item._isRectReopen; } catch (eClrReadyReopen) { item._isRectReopen = false; }
                         }
                         isPaused = false;
-                        clearAvPlayPostPlaySyncTimer();
-                        avplayPostPlaySyncTimer = setTimeout(function() {
-                            avplayPostPlaySyncTimer = null;
-                            if (activeSession !== playSessionId || avplayPrepareInFlight || activePlaybackBackend !== 'avplay') {
-                                return;
-                            }
-                            if (!hasSyncedTracksOnBuffer) {
-                                hasSyncedTracksOnBuffer = true;
-                                refreshTrackLists();
-                                syncInitialActiveTracks();
-                                applySavedTrackPrefsForCurrentItem();
-                                updateOsdStreamTelemetry();
-                            }
-                        }, 350);
+                        if (!hasSyncedTracksOnBuffer) {
+                            hasSyncedTracksOnBuffer = true;
+                            avplayTrackSyncAttempts++;
+                            avplayLastTrackSyncAt = Date.now();
+                            scheduleDeferredAvPlayCallbackSync(isLive4kStream ? 1200 : 350, false);
+                        }
                         if (alreadyResumedMs > 0) {
                             vodCurrentMs = alreadyResumedMs;
-                            if (typeof vodSessionResumedFromMs !== 'undefined') {
-                                vodSessionResumedFromMs = Math.max(vodSessionResumedFromMs || 0, alreadyResumedMs);
+                            if (typeof vodSessionResumedFromMs !== 'undefined') { vodSessionResumedFromMs = Math.max(vodSessionResumedFromMs || 0, alreadyResumedMs); }
+                            if (alreadyResumedMs >= 120000 && item && item.id) {
+                                skipIntroUsedForId = String(item.id);
+                                if (typeof hideSkipIntroButton === 'function') { hideSkipIntroButton(); }
                             }
-                            if (alreadyResumedMs >= 120000) {
-                                if (item && item.id) {
-                                    skipIntroUsedForId = String(item.id);
-                                }
-                                if (typeof hideSkipIntroButton === 'function') {
-                                    hideSkipIntroButton();
-                                }
-                            }
-                            hideVodLoadingVisual();
-                            if (!uiVisible) {
-                                showOSD(formatOsdTitle(item), 'Resumed at ' + formatTimeHMS(Math.floor(alreadyResumedMs / 1000)));
-                            }
+                            if (!avplayBufferingActive) { hideVodLoadingVisual(); }
+                            if (!uiVisible) { showOSD(formatOsdTitle(item), 'Resumed at ' + formatTimeHMS(Math.floor(alreadyResumedMs / 1000))); }
                         } else if (fallbackDeferredMs > 1000 && (isPlayingVod || isPlayingCatchup)) {
                             if (typeof vodSessionResumedFromMs !== 'undefined') {
                                 vodSessionResumedFromMs = Math.max(vodSessionResumedFromMs || 0, fallbackDeferredMs);
@@ -4971,13 +4960,6 @@
                     if (activeSession !== playSessionId) { return; }
                     avplayPrepareInFlight = false;
                     clearBufferingWatchdog();
-                    if (isAvPlayHlsStream && item && !item._preferShakaHls &&
-                        typeof shaka !== 'undefined' && shaka.Player &&
-                        shouldFallbackAvPlayHlsToShaka(prepErr)) {
-                        item._preferShakaHls = true;
-                        playUrl(rawUnproxiedUrl, item, activeSession);
-                        return;
-                    }
                     handlePlaybackErrorOrRetry(item, streamUrl, prepErr || 'PREPARE_FAILED', activeSession);
                 });
             } catch (ex3) {
@@ -5046,6 +5028,25 @@
         document.body.classList.remove('sim-play-bg');
         if (isPlayingVod && item.id && vodCurrentMs > 15000 && vodDurationMs > 0) {
             saveResumeTime(item.id, Math.floor(vodCurrentMs / 1000), Math.floor(vodDurationMs / 1000));
+        }
+        if (typeof resolveHlsFallbackAction === 'function') {
+            var fbRawUrl = unwrapProxyStreamUrl(currentPlaybackRawUrl || failedUrl);
+            var fbAction = resolveHlsFallbackAction({
+                isHls: isHlsManifestUrlLike(fbRawUrl) || Boolean(item.mimeType === 'application/vnd.apple.mpegurl' || item.manifestType === 'hls'),
+                currentBackend: activePlaybackBackend, reason: reason,
+                hasShaka: Boolean(typeof shaka !== 'undefined' && shaka.Player), hasAvPlay: Boolean(typeof webapis !== 'undefined' && webapis.avplay),
+                triedShaka: Boolean(item._triedShakaHls), triedAvPlay: Boolean(item._triedAvPlayHls),
+                isClearKeyDrm: Boolean(item.drmType && String(item.drmType).toLowerCase() === 'clearkey'),
+                isDvrHls: Boolean(typeof isLikelyDvrLiveStream === 'function' && isLikelyDvrLiveStream(fbRawUrl, item))
+            });
+            if (fbAction === 'shaka' || fbAction === 'avplay') {
+                item._triedShakaHls = true; item._triedAvPlayHls = true;
+                item._preferShakaHls = (fbAction === 'shaka'); item._preferAvPlayLegacyDrm = (fbAction === 'avplay');
+                if (typeof setHlsEnginePref === 'function') { setHlsEnginePref(fbRawUrl, fbAction); }
+                showOSD(formatOsdTitle(item), fbAction === 'shaka' ? 'Switching to Adaptive Player...' : 'Switching to Native Player...');
+                playUrl(fbRawUrl, item, activeSession);
+                return;
+            }
         }
         var isOverlayOpen = Boolean(typeof uiVisible !== 'undefined' && uiVisible);
         var linkCount = (item.cmds && Array.isArray(item.cmds) && item.cmds.length > 1) ? item.cmds.length : 1;
@@ -5294,7 +5295,7 @@
         item._bypassDashProxy = false;
         item._pendingSingleProxyFallback = false;
         item._preferAvPlayLegacyDrm = false;
-        item._preferShakaHls = false;
+        item._preferShakaHls = false; item._triedShakaHls = false; item._triedAvPlayHls = false;
         item._relaxShakaRestrictions = false;
         item._triedBackupLinkIndices = {};
         try { delete item._isRectReopen; } catch (eClrPlayReopen) { item._isRectReopen = false; }
