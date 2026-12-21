@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=1920, height=1080, initial-scale=1.0, user-scalable=no" />
-    <title>VortixTV v2.2.9 (MPEG-DASH + DRM)</title>
+    <title>VortixTV v2.3.0 (MPEG-DASH + DRM)</title>
     <script type="text/javascript" src="$WEBAPIS/webapis/webapis.js"></script>
     <link id="vortix-main-css" rel="stylesheet" type="text/css" href="css/style.css" />
 </head>
@@ -15,6 +15,7 @@
 
     <!-- Subtitle Overlay -->
     <div id="subtitle-box"></div>
+    <div id="subtitle-box-secondary"></div>
 
     <!-- Hardware AVPlay Mini-PiP Opaque Mask (Blocks Fullscreen Background Bleed Behind Guide) -->
     <div id="guide-pip-mask" class="guide-pip-mask" aria-hidden="true">
@@ -100,7 +101,10 @@
 
             <!-- Column 2: Channels / VOD / Series -->
             <div id="col-items" class="col">
-                <div id="items-header" class="col-header" data-i18n="channels">CHANNELS</div>
+                <div class="col-header col-header-with-action">
+                    <span id="items-header" class="col-header-title" data-i18n="channels">CHANNELS</span>
+                    <button type="button" id="btn-items-view-toggle" class="items-view-toggle-btn" title="Switch Grid / List View" style="display:none;">&#9776; List</button>
+                </div>
                 <div id="discovery-filter-bar" class="discovery-filter-bar" role="region" aria-label="Active Discovery Filter">
                     <span id="discovery-filter-label" class="discovery-filter-label"></span>
                     <button type="button" id="btn-discovery-clear" class="discovery-clear-btn" aria-label="Clear Discovery Filter" data-i18n="btn_clear" data-i18n-prefix="&#10005; ">&#10005; Clear</button>
@@ -117,6 +121,7 @@
                 <div id="preview-title" data-i18n="select_item">Select an item</div>
                 <div id="preview-meta"></div>
                 <div id="preview-discovery-chips" class="preview-discovery-chips" role="group" aria-label="Discover by Genre, Director or Cast"></div>
+                <div id="preview-epg-now" class="preview-epg-now"></div>
                 <div id="preview-epg-progress-wrap" class="preview-epg-bar-wrap">
                     <div id="preview-epg-progress-fill" class="preview-epg-bar-fill"></div>
                 </div>
@@ -125,6 +130,20 @@
                 <div id="preview-desc-hint" class="preview-desc-hint" aria-hidden="true"></div>
                 <div id="preview-quick-actions" class="quick-action-bar"></div>
             </div>
+
+            <!-- Standalone Unified Home Hub (Replaces Columns 1-3 when Home Mode is Active) -->
+            <section id="home-hub-panel" class="home-hub-section" aria-label="Home Hub">
+                <div class="home-hub-header">
+                    <div class="home-hub-header-left">
+                        <h2 id="home-hub-title" class="home-hub-heading">Home</h2>
+                        <span id="home-hub-subtitle" class="home-hub-subtitle">Continue watching, favorite live channels &amp; quick shortcuts</span>
+                    </div>
+                    <div class="home-hub-header-right">
+                        <span id="home-hub-profile-pill" class="home-hub-meta-pill">Profile</span>
+                    </div>
+                </div>
+                <div id="home-hub-shelves" class="home-hub-shelves"></div>
+            </section>
 
             <!-- Standalone Categorized Settings Hub (Replaces Columns 1-3 when Settings Mode is Active) -->
             <div id="settings-modal" class="settings-section">
@@ -139,7 +158,7 @@
                             <span class="settings-meta-sep" aria-hidden="true">&middot;</span>
                             <span id="settings-conn-status" class="settings-conn-status" data-i18n="status_ready">Ready</span>
                             <span class="settings-meta-sep" aria-hidden="true">&middot;</span>
-                            <span id="settings-version-pill" class="settings-meta-item settings-meta-version ltr-keep">v2.2.9</span>
+                            <span id="settings-version-pill" class="settings-meta-item settings-meta-version ltr-keep">v2.3.0</span>
                         </div>
                     </div>
 
@@ -182,7 +201,17 @@
                                 </span>
                                 <span class="settings-cat-copy">
                                     <span class="settings-cat-title" data-i18n="settings_cat_playback">Playback</span>
-                                    <span class="settings-cat-desc" data-i18n="settings_cat_playback_desc">Buffer, Audio &amp; Subtitles</span>
+                                    <span class="settings-cat-desc" data-i18n="settings_cat_playback_desc">Buffer, Audio &amp; Live TV</span>
+                                </span>
+                            </button>
+
+                            <button type="button" id="settings-cat-subtitles" class="settings-cat-item" data-settings-cat="subtitles" aria-current="false">
+                                <span class="settings-cat-icon" aria-hidden="true">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="6" y1="13" x2="10" y2="13"/><line x1="12" y1="13" x2="18" y2="13"/><line x1="6" y1="16" x2="13" y2="16"/><line x1="15" y1="16" x2="18" y2="16"/></svg>
+                                </span>
+                                <span class="settings-cat-copy">
+                                    <span class="settings-cat-title" data-i18n="settings_cat_subtitles">Subtitles</span>
+                                    <span class="settings-cat-desc" data-i18n="settings_cat_subtitles_desc">Language, Styling &amp; Sync</span>
                                 </span>
                             </button>
 
@@ -357,7 +386,14 @@
                                                 </select>
                                                 <span class="settings-field-hint" data-i18n="ui_effects_hint">Shadows and focus glows are visible by default. Switch to Reduced Effects to remove shadows and animations if the UI feels laggy.</span>
                                             </div>
-                                            <div></div>
+                                            <div>
+                                                <label for="sel-default-vod-layout" data-i18n="default_vod_layout_label">Movies &amp; Series View</label>
+                                                <select id="sel-default-vod-layout">
+                                                    <option value="grid" selected="selected" data-i18n="vod_layout_grid">Cinema Poster Grid (4×2)</option>
+                                                    <option value="list" data-i18n="vod_layout_list">Compact List View</option>
+                                                </select>
+                                                <span class="settings-field-hint" data-i18n="default_vod_layout_hint">Choose whether Movies &amp; Series display as a 4×2 Cinema Poster Grid or Compact List.</span>
+                                            </div>
                                         </div>
                                     </div>
 
@@ -371,6 +407,7 @@
                                                 <label for="sel-startup-mode" data-i18n="startup_mode">Startup Mode</label>
                                                 <select id="sel-startup-mode">
                                                     <option value="last_channel" selected="selected" data-i18n="startup_last_channel">Resume Last TV</option>
+                                                    <option value="home" data-i18n="startup_home">Open Home Hub</option>
                                                     <option value="guide" data-i18n="startup_guide">Open Main Guide</option>
                                                     <option value="favorites" data-i18n="startup_favorites">Open ★ Favorites</option>
                                                     <option value="profile_picker" data-i18n="startup_profile_picker">Profile Picker</option>
@@ -439,18 +476,8 @@
                                                     <option value="on" selected="selected" data-i18n="guide_pip_on">Enabled (Live Corner Video)</option>
                                                     <option value="off" data-i18n="guide_pip_off">Disabled (Fullscreen Backdrop)</option>
                                                 </select>
-                                                <span class="settings-field-hint" data-i18n="guide_pip_hint">Keeps the active live channel playing in a corner window while browsing the guide.</span>
+                                                <span class="settings-field-hint" data-i18n="guide_pip_hint">Keeps the active live channel playing in a corner window while browsing the Live TV guide.</span>
                                             </div>
-                                            <div>
-                                                <label for="sel-vod-mini-pip" data-i18n="vod_mini_pip_label">VOD Mini-Picture (Movies &amp; Series)</label>
-                                                <select id="sel-vod-mini-pip">
-                                                    <option value="off" selected="selected" data-i18n="vod_mini_pip_off">Disabled (Live TV Only — Recommended)</option>
-                                                    <option value="on" data-i18n="vod_mini_pip_on">Enabled (Movies &amp; Series Mini-PiP)</option>
-                                                </select>
-                                                <span class="settings-field-hint" data-i18n="vod_mini_pip_hint">Keep off to stop Movies &amp; Series cleanly on BACK and avoid 4K Mini-Picture freezes. Live TV Mini-Picture stays active.</span>
-                                            </div>
-                                        </div>
-                                        <div class="modal-row settings-field-row" style="margin-top:14px;">
                                             <div>
                                                 <label for="sel-dedup-channels" data-i18n="dedup_channels_label">Smart Quality Deduplication</label>
                                                 <select id="sel-dedup-channels">
@@ -459,10 +486,49 @@
                                                 </select>
                                                 <span class="settings-field-hint" data-i18n="dedup_channels_hint">Groups duplicate quality variants into one channel with automatic backup failover links.</span>
                                             </div>
+                                        </div>
+                                        <div class="modal-row settings-field-row" style="margin-top:14px;">
                                             <div>
                                                 <label for="btn-open-cat-prefix" data-i18n="cat_prefix_settings_label">Bulk Category Prefix Filter</label>
                                                 <button type="button" id="btn-open-cat-prefix" class="btn btn-primary" style="width:100%;margin-top:2px;" data-i18n="cat_prefix_open_btn">Quick Clean Categories by Prefix</button>
                                                 <span class="settings-field-hint" data-i18n="cat_prefix_settings_hint">Auto-detects country &amp; language prefixes (UK, US, FR, AR...) so you can hide hundreds of unwanted categories in one click.</span>
+                                            </div>
+                                            <div></div>
+                                        </div>
+                                    </div>
+
+                                    <div class="settings-group">
+                                        <div class="settings-group-header">
+                                            <h3 class="settings-section-title" data-i18n="guide_library_section">Guide &amp; Library Preferences</h3>
+                                            <p class="settings-group-desc" data-i18n="guide_library_desc">Choose 12h/24h clock format, default Movies &amp; Series layout, and automatic category cleanup filters.</p>
+                                        </div>
+                                        <div class="modal-row settings-field-row">
+                                            <div>
+                                                <label for="sel-clock-format" data-i18n="clock_format_label">Clock Time Format</label>
+                                                <select id="sel-clock-format">
+                                                    <option value="24h" selected="selected" data-i18n="clock_format_24h">24-Hour (21:30)</option>
+                                                    <option value="12h" data-i18n="clock_format_12h">12-Hour (9:30 PM)</option>
+                                                </select>
+                                                <span class="settings-field-hint" data-i18n="clock_format_hint">Applies immediately to the top clock, EPG guide schedules, and end times.</span>
+                                            </div>
+                                            <div></div>
+                                        </div>
+                                        <div class="modal-row settings-field-row" style="margin-top:14px;">
+                                            <div>
+                                                <label for="sel-hide-empty-cats" data-i18n="hide_empty_cats_label">Hide Empty Categories</label>
+                                                <select id="sel-hide-empty-cats">
+                                                    <option value="off" selected="selected" data-i18n="opt_off_default">Off (Show All)</option>
+                                                    <option value="on" data-i18n="hide_empty_cats_on">On (Hide 0-Item Categories)</option>
+                                                </select>
+                                                <span class="settings-field-hint" data-i18n="hide_empty_cats_hint">Automatically hides categories with zero loaded channels to keep your sidebar clean.</span>
+                                            </div>
+                                            <div>
+                                                <label for="sel-hide-adult-cats" data-i18n="hide_adult_cats_label">Hide Adult / 18+ Categories</label>
+                                                <select id="sel-hide-adult-cats">
+                                                    <option value="off" selected="selected" data-i18n="hide_adult_cats_off">Off (PIN-Protected in Guide)</option>
+                                                    <option value="on" data-i18n="hide_adult_cats_on">On (Hide Completely from Lists)</option>
+                                                </select>
+                                                <span class="settings-field-hint" data-i18n="hide_adult_cats_hint">Removes adult, 18+, and XXX categories from the guide sidebar altogether.</span>
                                             </div>
                                         </div>
                                     </div>
@@ -526,7 +592,7 @@
                                                     <option value="ts" data-i18n="stream_format_ts">MPEG-TS (.ts) — Fast Zap</option>
                                                     <option value="hls" data-i18n="stream_format_hls">HLS (.m3u8) — Adaptive / Stable</option>
                                                 </select>
-                                                <span class="settings-field-hint" data-i18n="stream_format_hint">Switch Live TV between MPEG-TS (.ts) and HLS (.m3u8) like SmartersPro. Applies immediately on next channel play.</span>
+                                                <span class="settings-field-hint" data-i18n="stream_format_hint">Switch Live TV between MPEG-TS (.ts) and HLS (.m3u8). Applies immediately on next channel play.</span>
                                             </div>
                                             <div>
                                                 <label for="sel-vod-buffer-size" data-i18n="vod_buffer_size">VOD Buffer Size</label>
@@ -550,8 +616,8 @@
 
                                     <div class="settings-group">
                                         <div class="settings-group-header">
-                                            <h3 class="settings-section-title" data-i18n="default_audio_sub">Default Audio &amp; Subtitle Languages</h3>
-                                            <p class="settings-group-desc" data-i18n="default_audio_sub_desc">Automatically select preferred language tracks when streams include multiple tracks.</p>
+                                            <h3 class="settings-section-title" data-i18n="audio_sync_section">Audio Language, Sync &amp; Output</h3>
+                                            <p class="settings-group-desc" data-i18n="audio_sync_desc">Choose your default audio language, adjust A/V lip-sync delay, and configure digital audio pass-through.</p>
                                         </div>
                                         <div class="modal-row settings-field-row">
                                             <div>
@@ -572,32 +638,16 @@
                                                 <span class="settings-field-hint" data-i18n="hint_audio_lang">Falls back to the first stream track if the chosen language is unavailable.</span>
                                             </div>
                                             <div>
-                                                <label for="sel-pref-sub-lang" data-i18n="pref_sub_lang">Preferred Subtitle Language</label>
-                                                <select id="sel-pref-sub-lang">
-                                                    <option value="off" data-i18n="subs_off_default">Subtitles Off by Default</option>
-                                                    <option value="" data-i18n="stream_default">Stream Default</option>
-                                                    <option value="eng">English (EN)</option>
-                                                    <option value="ara">Arabic (AR)</option>
-                                                    <option value="spa">Spanish (ES)</option>
-                                                    <option value="fre">French (FR)</option>
-                                                    <option value="ger">German (DE)</option>
-                                                    <option value="tur">Turkish (TR)</option>
-                                                    <option value="por">Portuguese (PT)</option>
-                                                    <option value="ita">Italian (IT)</option>
-                                                    <option value="rus">Russian (RU)</option>
-                                                    <option value="hin">Hindi (HI)</option>
+                                                <label for="sel-audio-passthrough" data-i18n="audio_passthrough_label">Audio Output / Pass-Through</label>
+                                                <select id="sel-audio-passthrough">
+                                                    <option value="auto" selected="selected" data-i18n="audio_pt_auto">Auto (TV Default)</option>
+                                                    <option value="pcm" data-i18n="audio_pt_pcm">PCM Stereo Decode</option>
+                                                    <option value="passthrough" data-i18n="audio_pt_bitstream">Dolby / Bitstream Pass-Through</option>
                                                 </select>
-                                                <span class="settings-field-hint" data-i18n="hint_sub_lang">Can always be changed per channel or movie with the Blue button.</span>
+                                                <span class="settings-field-hint" data-i18n="audio_passthrough_hint">Forward AC3/EAC3/DTS to HDMI-ARC / optical soundbars when supported.</span>
                                             </div>
                                         </div>
-                                    </div>
-
-                                    <div class="settings-group">
-                                        <div class="settings-group-header">
-                                            <h3 class="settings-section-title" data-i18n="audio_sync_section">Audio Sync, Pass-Through &amp; Frame-Rate</h3>
-                                            <p class="settings-group-desc" data-i18n="audio_sync_desc">Fine-tune A/V lip-sync delay, digital audio output mode, and automatic frame-rate matching.</p>
-                                        </div>
-                                        <div class="modal-row settings-field-row">
+                                        <div class="modal-row settings-field-row" style="margin-top:14px;">
                                             <div>
                                                 <label for="sel-audio-delay" data-i18n="audio_delay_label">Audio Sync Offset (A/V Delay)</label>
                                                 <select id="sel-audio-delay">
@@ -616,17 +666,6 @@
                                                 <span class="settings-field-hint" data-i18n="audio_delay_hint">Also adjustable live in 50ms steps inside the Audio/Subs drawer.</span>
                                             </div>
                                             <div>
-                                                <label for="sel-audio-passthrough" data-i18n="audio_passthrough_label">Audio Output / Pass-Through</label>
-                                                <select id="sel-audio-passthrough">
-                                                    <option value="auto" selected="selected" data-i18n="audio_pt_auto">Auto (TV Default)</option>
-                                                    <option value="pcm" data-i18n="audio_pt_pcm">PCM Stereo Decode</option>
-                                                    <option value="passthrough" data-i18n="audio_pt_bitstream">Dolby / Bitstream Pass-Through</option>
-                                                </select>
-                                                <span class="settings-field-hint" data-i18n="audio_passthrough_hint">Forward AC3/EAC3/DTS to HDMI-ARC / optical soundbars when supported.</span>
-                                            </div>
-                                        </div>
-                                        <div class="modal-row settings-field-row" style="margin-top:14px;">
-                                            <div>
                                                 <label for="sel-afr-mode" data-i18n="afr_mode_label">4K / UHD ABR Resolution Mode</label>
                                                 <select id="sel-afr-mode">
                                                     <option value="off" selected="selected" data-i18n="afr_off">Off (Auto Panel Resolution)</option>
@@ -634,6 +673,89 @@
                                                 </select>
                                                 <span class="settings-field-hint" data-i18n="afr_mode_hint">Allows up to 3840x2160 adaptive streaming on supported 4K Samsung panels.</span>
                                             </div>
+                                        </div>
+                                        <div class="modal-row settings-field-row" style="margin-top:14px;">
+                                            <div>
+                                                <label for="sel-audio-night-mode" data-i18n="audio_night_mode_label">Night Mode / Loudness Normalization</label>
+                                                <select id="sel-audio-night-mode">
+                                                    <option value="off" selected="selected" data-i18n="audio_night_off">Off (Full Dynamic Range)</option>
+                                                    <option value="gentle" data-i18n="audio_night_gentle">Balanced Loudness (Level Peaks)</option>
+                                                    <option value="night" data-i18n="audio_night_on">Night Mode (Boost Dialogue, Soften Loud SFX)</option>
+                                                </select>
+                                                <span class="settings-field-hint" data-i18n="audio_night_mode_hint">Compresses loud explosions and levels quiet speech for comfortable late-night TV viewing.</span>
+                                            </div>
+                                            <div>
+                                                <label for="sel-default-aspect" data-i18n="default_aspect_label">Default Video Aspect Ratio</label>
+                                                <select id="sel-default-aspect">
+                                                    <option value="PLAYER_DISPLAY_MODE_LETTER_BOX" selected="selected" data-i18n="aspect_original_fit">Original / Fit (Letterbox)</option>
+                                                    <option value="PLAYER_DISPLAY_MODE_FULL_SCREEN" data-i18n="aspect_fill_stretch">16:9 Fill (Stretch to Screen)</option>
+                                                    <option value="PLAYER_DISPLAY_MODE_ZOOM" data-i18n="aspect_zoom_crop">Zoom / Crop (Remove Black Bars)</option>
+                                                </select>
+                                                <span class="settings-field-hint" data-i18n="default_aspect_hint">Applied by default when opening streams; still overridable per channel with the Green button.</span>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <div class="settings-group">
+                                        <div class="settings-group-header">
+                                            <h3 class="settings-section-title" data-i18n="binge_zapping_section">Binge Auto-Play, Quick-Zap &amp; Sleep Timer</h3>
+                                            <p class="settings-group-desc" data-i18n="binge_zapping_desc">Customize series auto-play countdowns, Live TV channel zapping responsiveness, and automatic sleep timers.</p>
+                                        </div>
+                                        <div class="modal-row settings-field-row">
+                                            <div>
+                                                <label for="sel-autoplay-next" data-i18n="autoplay_next_label">Auto-Play Next Episode</label>
+                                                <select id="sel-autoplay-next">
+                                                    <option value="on" selected="selected" data-i18n="autoplay_next_on">On (Auto-Advance Series Episodes)</option>
+                                                    <option value="off" data-i18n="autoplay_next_off">Off (Stop After Episode Ends)</option>
+                                                </select>
+                                                <span class="settings-field-hint" data-i18n="autoplay_next_hint">Automatically starts the next episode when credits roll on TV series.</span>
+                                            </div>
+                                            <div>
+                                                <label for="sel-next-ep-countdown" data-i18n="next_ep_countdown_label">Next Episode Countdown</label>
+                                                <select id="sel-next-ep-countdown">
+                                                    <option value="5">5 Seconds</option>
+                                                    <option value="10" selected="selected">10 Seconds (Default)</option>
+                                                    <option value="15">15 Seconds</option>
+                                                    <option value="20">20 Seconds</option>
+                                                    <option value="30">30 Seconds</option>
+                                                </select>
+                                                <span class="settings-field-hint" data-i18n="next_ep_countdown_hint">Countdown duration shown on the Up-Next banner before switching episodes.</span>
+                                            </div>
+                                        </div>
+                                        <div class="modal-row settings-field-row" style="margin-top:14px;">
+                                            <div>
+                                                <label for="sel-zap-delay" data-i18n="zap_delay_label">Live TV Quick-Zap Delay</label>
+                                                <select id="sel-zap-delay">
+                                                    <option value="0" data-i18n="zap_delay_instant">Instant (0 ms — Immediate Switch)</option>
+                                                    <option value="300" data-i18n="zap_delay_fast">Fast (300 ms)</option>
+                                                    <option value="480" selected="selected" data-i18n="zap_delay_balanced">Balanced (480 ms — Default)</option>
+                                                    <option value="800" data-i18n="zap_delay_relaxed">Relaxed (800 ms — Rapid Surf)</option>
+                                                    <option value="1200" data-i18n="zap_delay_slow">Deliberate (1200 ms)</option>
+                                                </select>
+                                                <span class="settings-field-hint" data-i18n="zap_delay_hint">Wait time after pressing CH+/CH- before tuning, preventing stalled loads while surfing channels.</span>
+                                            </div>
+                                            <div>
+                                                <label for="sel-default-sleep-timer" data-i18n="default_sleep_timer_label">Default Sleep Timer Preset</label>
+                                                <select id="sel-default-sleep-timer">
+                                                    <option value="0" selected="selected" data-i18n="sleep_timer_off">Off (Disabled)</option>
+                                                    <option value="15">15 Minutes</option>
+                                                    <option value="30">30 Minutes</option>
+                                                    <option value="45">45 Minutes</option>
+                                                    <option value="60">60 Minutes (1 Hour)</option>
+                                                    <option value="90">90 Minutes (1.5 Hours)</option>
+                                                    <option value="120">120 Minutes (2 Hours)</option>
+                                                </select>
+                                                <span class="settings-field-hint" data-i18n="default_sleep_timer_hint">Automatically arms a clean app-exit sleep timer on startup and applies immediately when chosen.</span>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <div class="settings-group">
+                                        <div class="settings-group-header">
+                                            <h3 class="settings-section-title" data-i18n="reconnect_boot_section">Live TV, Time-Shift &amp; Recovery</h3>
+                                            <p class="settings-group-desc" data-i18n="reconnect_boot_desc">Configure live pause/rewind, automatic reconnection on drops, TV boot launch, and stream telemetry.</p>
+                                        </div>
+                                        <div class="modal-row settings-field-row">
                                             <div>
                                                 <label for="sel-timeshift-enabled" data-i18n="timeshift_label">Live Time-Shift Pause &amp; Rewind</label>
                                                 <select id="sel-timeshift-enabled">
@@ -642,15 +764,6 @@
                                                 </select>
                                                 <span class="settings-field-hint" data-i18n="timeshift_hint">Pause and rewind live TV using the proxy rolling ring buffer (up to 5 min).</span>
                                             </div>
-                                        </div>
-                                    </div>
-
-                                    <div class="settings-group">
-                                        <div class="settings-group-header">
-                                            <h3 class="settings-section-title" data-i18n="reconnect_boot_section">Auto-Reconnect &amp; TV Boot Launch</h3>
-                                            <p class="settings-group-desc" data-i18n="reconnect_boot_desc">Recover automatically from live stream drops and configure auto-start behavior on TV power-on.</p>
-                                        </div>
-                                        <div class="modal-row settings-field-row">
                                             <div>
                                                 <label for="sel-auto-reconnect" data-i18n="auto_reconnect_label">Auto-Reconnect on Live Drop</label>
                                                 <select id="sel-auto-reconnect">
@@ -662,6 +775,8 @@
                                                 </select>
                                                 <span class="settings-field-hint" data-i18n="auto_reconnect_hint">Automatically retries dropped live streams with progressive backoff.</span>
                                             </div>
+                                        </div>
+                                        <div class="modal-row settings-field-row" style="margin-top:14px;">
                                             <div>
                                                 <label for="sel-auto-boot" data-i18n="auto_boot_label">Auto-Start on TV Boot</label>
                                                 <select id="sel-auto-boot">
@@ -671,8 +786,6 @@
                                                 </select>
                                                 <span class="settings-field-hint" data-i18n="auto_boot_hint">Sets TV auto-launch preference and resumes your last live channel automatically.</span>
                                             </div>
-                                        </div>
-                                        <div class="modal-row settings-field-row" style="margin-top:14px;">
                                             <div>
                                                 <label for="sel-stream-health-hud" data-i18n="stream_health_hud_label">Stream Health Overlay (Bitrate &amp; Buffer)</label>
                                                 <select id="sel-stream-health-hud">
@@ -681,7 +794,279 @@
                                                 </select>
                                                 <span class="settings-field-hint" data-i18n="stream_health_hud_hint">Displays real-time resolution, FPS, bitrate, audio codec, and buffer health while watching full-screen video.</span>
                                             </div>
+                                        </div>
+                                    </div>
+                                </section>
+
+                                <!-- CATEGORY 4B: SUBTITLES (Language, Modern Styling, Opacity, Position & Sync) -->
+                                <section id="settings-panel-subtitles" class="settings-cat-panel" data-settings-cat="subtitles" aria-label="Subtitle Settings">
+                                    <div class="settings-group">
+                                        <div class="settings-group-header">
+                                            <h3 class="settings-section-title" data-i18n="sub_live_preview_title">Live Subtitle Preview</h3>
+                                            <p class="settings-group-desc" data-i18n="sub_live_preview_desc">Changes apply immediately across Live TV, Movies, and Series — and stay synced with the in-player subtitle drawer.</p>
+                                        </div>
+                                        <div id="settings-sub-preview-stage" class="settings-sub-preview-stage sub-pos-standard">
+                                            <div class="settings-sub-preview-header">
+                                                <span class="settings-sub-preview-pill">16:9 CINEMA PREVIEW</span>
+                                                <span id="settings-sub-preview-meta" class="settings-sub-preview-meta">PURE WHITE &bull; NORMAL &bull; 75% BLACK &bull; SHADOW &bull; STANDARD &bull; 0ms</span>
+                                            </div>
+                                            <div class="settings-sub-preview-canvas">
+                                                <div id="settings-sub-preview-stack" class="settings-sub-preview-stack">
+                                                    <span id="settings-sub-preview-text" class="tracks-sub-preview-text sub-color-white sub-size-normal sub-bg-semi">The horizon opens up as the credits fade in.&#10;Custom subtitles look crisp on every scene.</span>
+                                                    <span id="settings-sub-preview-secondary" class="settings-sub-preview-secondary" style="display:none;">Dual-language secondary subtitle line</span>
+                                                </div>
+                                            </div>
+                                        </div>
+                                        <div class="sub-preset-row" role="group" aria-label="Subtitle Style Presets">
+                                            <button type="button" id="btn-sub-preset-studio" class="sub-preset-btn" data-sub-preset="studio">
+                                                <span class="sub-preset-title">Studio Clean</span>
+                                                <span class="sub-preset-desc">White &bull; 0% Box &bull; Shadow</span>
+                                            </button>
+                                            <button type="button" id="btn-sub-preset-glass" class="sub-preset-btn" data-sub-preset="glass">
+                                                <span class="sub-preset-title">Modern Glass 25%</span>
+                                                <span class="sub-preset-desc">White &bull; 25% Slate &bull; Outline</span>
+                                            </button>
+                                            <button type="button" id="btn-sub-preset-cinema" class="sub-preset-btn" data-sub-preset="cinema">
+                                                <span class="sub-preset-title">Cinema Yellow</span>
+                                                <span class="sub-preset-desc">Yellow &bull; Bold TV &bull; Outline</span>
+                                            </button>
+                                            <button type="button" id="btn-sub-preset-contrast" class="sub-preset-btn" data-sub-preset="contrast">
+                                                <span class="sub-preset-title">High Contrast</span>
+                                                <span class="sub-preset-desc">Ivory &bull; XL &bull; 100% Solid</span>
+                                            </button>
+                                        </div>
+                                    </div>
+
+                                    <div class="settings-group">
+                                        <div class="settings-group-header">
+                                            <h3 class="settings-section-title" data-i18n="sub_lang_section">Subtitle Language &amp; Auto-Fetch</h3>
+                                            <p class="settings-group-desc" data-i18n="sub_lang_section_desc">Pick your default subtitle language and optionally auto-download matching subtitles for Movies &amp; Series.</p>
+                                        </div>
+                                        <div class="modal-row settings-field-row">
+                                            <div>
+                                                <label for="sel-pref-sub-lang" data-i18n="pref_sub_lang">Preferred Subtitle Language</label>
+                                                <select id="sel-pref-sub-lang">
+                                                    <option value="off" data-i18n="subs_off_default">Subtitles Off by Default</option>
+                                                    <option value="" data-i18n="stream_default">Stream Default</option>
+                                                    <option value="eng">English (EN)</option>
+                                                    <option value="ara">Arabic (AR)</option>
+                                                    <option value="spa">Spanish (ES)</option>
+                                                    <option value="fre">French (FR)</option>
+                                                    <option value="ger">German (DE)</option>
+                                                    <option value="tur">Turkish (TR)</option>
+                                                    <option value="por">Portuguese (PT)</option>
+                                                    <option value="ita">Italian (IT)</option>
+                                                    <option value="rus">Russian (RU)</option>
+                                                    <option value="hin">Hindi (HI)</option>
+                                                </select>
+                                                <span class="settings-field-hint" data-i18n="hint_sub_lang">Can always be changed per channel or movie with the Blue button.</span>
+                                            </div>
+                                            <div>
+                                                <label for="sel-auto-online-sub" data-i18n="auto_online_sub_label">Auto-Fetch Online Subtitles</label>
+                                                <select id="sel-auto-online-sub">
+                                                    <option value="off" data-i18n="auto_online_sub_off">Off (Manual Search Only)</option>
+                                                    <option value="on" data-i18n="auto_online_sub_on">On (Auto-Fetch for Movies &amp; Series)</option>
+                                                </select>
+                                                <span class="settings-field-hint" data-i18n="auto_online_sub_hint">Automatically downloads a matching online subtitle when a movie or episode starts without embedded tracks in your preferred language.</span>
+                                            </div>
+                                        </div>
+                                        <div class="modal-row settings-field-row" style="margin-top:14px;">
+                                            <div>
+                                                <label for="sel-sub-dual-enabled" data-i18n="sub_dual_enabled_label">Dual-Language Subtitles</label>
+                                                <select id="sel-sub-dual-enabled">
+                                                    <option value="off" selected="selected" data-i18n="sub_dual_off">Off (Single Subtitle Track)</option>
+                                                    <option value="on" data-i18n="sub_dual_on">On (Primary + Secondary Language)</option>
+                                                </select>
+                                                <span class="settings-field-hint" data-i18n="sub_dual_enabled_hint">Displays a second subtitle line underneath the primary language when available in multi-track streams.</span>
+                                            </div>
+                                            <div>
+                                                <label for="sel-sub-secondary-lang" data-i18n="sub_secondary_lang_label">Secondary Subtitle Language</label>
+                                                <select id="sel-sub-secondary-lang">
+                                                    <option value="eng" selected="selected">English (EN)</option>
+                                                    <option value="ara">Arabic (AR)</option>
+                                                    <option value="spa">Spanish (ES)</option>
+                                                    <option value="fre">French (FR)</option>
+                                                    <option value="ger">German (DE)</option>
+                                                    <option value="tur">Turkish (TR)</option>
+                                                    <option value="por">Portuguese (PT)</option>
+                                                    <option value="ita">Italian (IT)</option>
+                                                    <option value="rus">Russian (RU)</option>
+                                                    <option value="hin">Hindi (HI)</option>
+                                                </select>
+                                                <span class="settings-field-hint" data-i18n="sub_secondary_lang_hint">Second language rendered below your primary subtitle when Dual-Language Subtitles is enabled.</span>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <div class="settings-group">
+                                        <div class="settings-group-header">
+                                            <h3 class="settings-section-title" data-i18n="sub_appearance_section">Color Palette &amp; Typography</h3>
+                                            <p class="settings-group-desc" data-i18n="sub_appearance_desc">Choose from 8 high-legibility TV colors, font families, text sizes, and text opacity.</p>
+                                        </div>
+                                        <div id="settings-sub-color-swatches" class="sub-swatch-grid" role="radiogroup" aria-label="Subtitle Text Color Palette">
+                                            <button type="button" class="sub-swatch-btn" data-sub-color="white"><span class="sub-swatch-dot" style="background:#ffffff;"></span><span>White</span></button>
+                                            <button type="button" class="sub-swatch-btn" data-sub-color="warm"><span class="sub-swatch-dot" style="background:#fef3c7;"></span><span>Ivory</span></button>
+                                            <button type="button" class="sub-swatch-btn" data-sub-color="yellow"><span class="sub-swatch-dot" style="background:#fde047;"></span><span>Yellow</span></button>
+                                            <button type="button" class="sub-swatch-btn" data-sub-color="amber"><span class="sub-swatch-dot" style="background:#fbbf24;"></span><span>Amber</span></button>
+                                            <button type="button" class="sub-swatch-btn" data-sub-color="cyan"><span class="sub-swatch-dot" style="background:#67e8f9;"></span><span>Cyan</span></button>
+                                            <button type="button" class="sub-swatch-btn" data-sub-color="sky"><span class="sub-swatch-dot" style="background:#7dd3fc;"></span><span>Sky</span></button>
+                                            <button type="button" class="sub-swatch-btn" data-sub-color="green"><span class="sub-swatch-dot" style="background:#4ade80;"></span><span>Mint</span></button>
+                                            <button type="button" class="sub-swatch-btn" data-sub-color="pink"><span class="sub-swatch-dot" style="background:#f9a8d4;"></span><span>Rose</span></button>
+                                        </div>
+                                        <div class="modal-row settings-field-row" style="margin-top:14px;">
+                                            <div>
+                                                <label for="sel-sub-color" data-i18n="sub_color_label">Subtitle Text Color</label>
+                                                <select id="sel-sub-color">
+                                                    <option value="white" selected="selected">Pure White (Classic)</option>
+                                                    <option value="warm">Warm Ivory (Low Glare)</option>
+                                                    <option value="yellow">Cinema Yellow</option>
+                                                    <option value="amber">Golden Amber</option>
+                                                    <option value="cyan">Crisp Cyan</option>
+                                                    <option value="sky">Soft Sky Blue</option>
+                                                    <option value="green">Mint Green</option>
+                                                    <option value="pink">Soft Rose</option>
+                                                </select>
+                                                <span class="settings-field-hint">Warm Ivory and Yellow reduce eye strain in dark rooms.</span>
+                                            </div>
+                                            <div>
+                                                <label for="sel-sub-size" data-i18n="sub_size_label">Subtitle Text Size</label>
+                                                <select id="sel-sub-size">
+                                                    <option value="small">Small (Compact 28px)</option>
+                                                    <option value="normal" selected="selected">Normal (Default 36px)</option>
+                                                    <option value="large">Large (Easy Reading 46px)</option>
+                                                    <option value="xl">Extra Large (Distant Seating 56px)</option>
+                                                </select>
+                                                <span class="settings-field-hint">Controls rendered font size for external and styled subtitles.</span>
+                                            </div>
+                                        </div>
+                                        <div class="modal-row settings-field-row" style="margin-top:14px;">
+                                            <div>
+                                                <label for="sel-sub-font">Font Style</label>
+                                                <select id="sel-sub-font">
+                                                    <option value="sans" selected="selected">Modern Sans (Clean Default)</option>
+                                                    <option value="bold">Bold TV (Extra Weight)</option>
+                                                    <option value="serif">Cinema Serif (Editorial)</option>
+                                                    <option value="mono">Clean Monospace (Broadcast)</option>
+                                                </select>
+                                                <span class="settings-field-hint">Match your preferred streaming or cinema subtitle typography.</span>
+                                            </div>
+                                            <div>
+                                                <label for="sel-sub-text-opacity">Text Opacity</label>
+                                                <select id="sel-sub-text-opacity">
+                                                    <option value="100" selected="selected">100% (Full Brightness)</option>
+                                                    <option value="90">90% (Gentle Dark-Room)</option>
+                                                    <option value="75">75% (Soft HDR Friendly)</option>
+                                                    <option value="50">50% (Subtle Dim)</option>
+                                                </select>
+                                                <span class="settings-field-hint">Lower to 75–90% on bright OLED/HDR TVs to avoid blooming.</span>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <div class="settings-group">
+                                        <div class="settings-group-header">
+                                            <h3 class="settings-section-title">Background Box, Opacity &amp; Placement</h3>
+                                            <p class="settings-group-desc">Fine-tune backdrop opacity (0%–100%), box tint, text edge contrast, and vertical position on screen.</p>
+                                        </div>
+                                        <div class="modal-row settings-field-row">
+                                            <div>
+                                                <label for="sel-sub-bg-opacity" data-i18n="sub_bg_label">Background Box Opacity</label>
+                                                <select id="sel-sub-bg-opacity">
+                                                    <option value="0">0% (Transparent / No Box)</option>
+                                                    <option value="25">25% (Subtle Glass)</option>
+                                                    <option value="50">50% (Balanced Translucent)</option>
+                                                    <option value="75" selected="selected">75% (Cinema Default)</option>
+                                                    <option value="100">100% (Solid Box — Max Contrast)</option>
+                                                </select>
+                                                <span class="settings-field-hint">25% gives a modern translucent backdrop without blocking the picture.</span>
+                                            </div>
+                                            <div>
+                                                <label for="sel-sub-bg-color">Background Box Color</label>
+                                                <select id="sel-sub-bg-color">
+                                                    <option value="black" selected="selected">Pure Black</option>
+                                                    <option value="slate">Dark Slate Glass</option>
+                                                    <option value="navy">Midnight Navy</option>
+                                                    <option value="charcoal">Warm Charcoal</option>
+                                                </select>
+                                                <span class="settings-field-hint">Tint applied to the subtitle container when opacity is above 0%.</span>
+                                            </div>
+                                        </div>
+                                        <div class="modal-row settings-field-row" style="margin-top:14px;">
+                                            <div>
+                                                <label for="sel-sub-edge">Text Edge &amp; Shadow Style</label>
+                                                <select id="sel-sub-edge">
+                                                    <option value="shadow" selected="selected">Drop Shadow (Classic)</option>
+                                                    <option value="outline">Bold Black Outline (Crisp)</option>
+                                                    <option value="glow">Soft Cinema Shadow</option>
+                                                    <option value="raised">Raised 3D Bevel</option>
+                                                    <option value="none">None (Flat Text)</option>
+                                                </select>
+                                                <span class="settings-field-hint">Bold Outline keeps transparent-box text readable over white scenes.</span>
+                                            </div>
+                                            <div>
+                                                <label for="sel-sub-pos" data-i18n="sub_pos_label">Vertical Position</label>
+                                                <select id="sel-sub-pos">
+                                                    <option value="low">Low (Bottom Edge)</option>
+                                                    <option value="standard" selected="selected">Standard (Recommended)</option>
+                                                    <option value="high">Raised (Above Letterbox / OSD)</option>
+                                                    <option value="top">Top of Screen</option>
+                                                </select>
+                                                <span class="settings-field-hint">Raise subtitles if your TV overscans or move to Top for sports tickers.</span>
+                                            </div>
+                                        </div>
+                                        <div class="modal-row settings-field-row" style="margin-top:14px;">
+                                            <div>
+                                                <label for="sel-sub-offset-px" data-i18n="sub_offset_px_label">Fine Height Offset (Pixels)</label>
+                                                <select id="sel-sub-offset-px">
+                                                    <option value="-60">-60 px (Lower)</option>
+                                                    <option value="-40">-40 px</option>
+                                                    <option value="-20">-20 px</option>
+                                                    <option value="-10">-10 px</option>
+                                                    <option value="0" selected="selected">0 px (Default Alignment)</option>
+                                                    <option value="10">+10 px</option>
+                                                    <option value="20">+20 px</option>
+                                                    <option value="40">+40 px</option>
+                                                    <option value="60">+60 px</option>
+                                                    <option value="80">+80 px</option>
+                                                    <option value="100">+100 px (Higher)</option>
+                                                    <option value="120">+120 px (Cinema Bar Safe)</option>
+                                                </select>
+                                                <span class="settings-field-hint" data-i18n="sub_offset_px_hint">Nudges subtitles precisely up (+) or down (-) in pixels to sit cleanly on letterbox bars.</span>
+                                            </div>
                                             <div></div>
+                                        </div>
+                                    </div>
+
+                                    <div class="settings-group">
+                                        <div class="settings-group-header">
+                                            <h3 class="settings-section-title" data-i18n="sub_sync_section">Timing Synchronization &amp; Reset</h3>
+                                            <p class="settings-group-desc" data-i18n="sub_sync_desc">Set a default subtitle timing offset (also fine-tunable live in 250ms steps during playback).</p>
+                                        </div>
+                                        <div class="modal-row settings-field-row">
+                                            <div>
+                                                <label for="sel-sub-delay" data-i18n="sub_delay_label">Default Subtitle Sync Offset</label>
+                                                <select id="sel-sub-delay">
+                                                    <option value="-2000">-2.00s (Earlier)</option>
+                                                    <option value="-1500">-1.50s</option>
+                                                    <option value="-1000">-1.00s</option>
+                                                    <option value="-750">-0.75s</option>
+                                                    <option value="-500">-0.50s</option>
+                                                    <option value="-250">-0.25s</option>
+                                                    <option value="0" selected="selected">0.00s (No Offset — Default)</option>
+                                                    <option value="250">+0.25s</option>
+                                                    <option value="500">+0.50s</option>
+                                                    <option value="750">+0.75s</option>
+                                                    <option value="1000">+1.00s</option>
+                                                    <option value="1500">+1.50s</option>
+                                                    <option value="2000">+2.00s (Later)</option>
+                                                </select>
+                                                <span class="settings-field-hint">Negative values show subtitles earlier; positive values delay them.</span>
+                                            </div>
+                                            <div class="settings-sub-reset-col">
+                                                <label>&nbsp;</label>
+                                                <button type="button" id="btn-sub-reset-defaults" class="btn" data-i18n="sub_reset_defaults">↺ Reset Subtitle Defaults</button>
+                                                <span class="settings-field-hint">Restores Pure White, Normal Sans, 75% Black Box, Drop Shadow, Standard position &amp; 0.00s sync.</span>
+                                            </div>
                                         </div>
                                     </div>
                                 </section>
@@ -696,8 +1081,8 @@
                                         <div class="modal-row settings-field-row">
                                             <div style="flex: 2;">
                                                 <label for="inp-epg-url" data-i18n="custom_epg_url">Custom XMLTV EPG URL (Optional)</label>
-                                                <input id="inp-epg-url" class="ltr-keep" type="text" placeholder="http://example.com/epg.xml or .xml.gz" />
-                                                <span class="settings-field-hint" data-i18n="hint_xmltv">Supports uncompressed .xml and gzipped .xml.gz XMLTV feeds.</span>
+                                                <input id="inp-epg-url" class="ltr-keep" type="text" placeholder="http://example.com/epg.xml, .xml.gz or .xml.xz" />
+                                                <span class="settings-field-hint" data-i18n="hint_xmltv">Supports uncompressed .xml, gzipped .xml.gz, and XZ-compressed .xml.xz XMLTV feeds.</span>
                                             </div>
                                             <div style="flex: 1;">
                                                 <label for="sel-epg-offset" data-i18n="epg_timeshift">EPG Time-Shift</label>
@@ -718,7 +1103,7 @@
                                         <div class="modal-row settings-field-row" style="margin-top:14px;">
                                             <div style="flex: 2;">
                                                 <label for="inp-epg-extra-urls" data-i18n="epg_extra_urls_label">Additional XMLTV EPG Sources (Priority Fallback)</label>
-                                                <input id="inp-epg-extra-urls" class="ltr-keep" type="text" placeholder="https://epg2.example/guide.xml.gz, https://epg3.example/epg.xml" />
+                                                <input id="inp-epg-extra-urls" class="ltr-keep" type="text" placeholder="https://epg2.example/guide.xml.xz, https://epg3.example/epg.xml.gz" />
                                                 <span class="settings-field-hint" data-i18n="epg_extra_urls_hint">Comma-separated fallback XMLTV URLs (up to 4 extra sources). Primary URL has highest priority.</span>
                                             </div>
                                             <div style="flex: 1;">
@@ -739,6 +1124,17 @@
                                                 </select>
                                                 <span class="settings-field-hint" data-i18n="epg_fuzzy_hint">Automatically matches EPG schedules and fallback logos even when country or FHD/HEVC tags differ.</span>
                                             </div>
+                                            <div>
+                                                <label for="sel-epg-refresh-interval" data-i18n="epg_refresh_interval_label">EPG Auto-Refresh Interval</label>
+                                                <select id="sel-epg-refresh-interval">
+                                                    <option value="6" data-i18n="epg_refresh_6h">Every 6 Hours</option>
+                                                    <option value="12" selected="selected" data-i18n="epg_refresh_12h">Every 12 Hours (Default)</option>
+                                                    <option value="24" data-i18n="epg_refresh_24h">Every 24 Hours</option>
+                                                    <option value="48" data-i18n="epg_refresh_48h">Every 48 Hours</option>
+                                                    <option value="0" data-i18n="epg_refresh_manual">Manual Refresh Only</option>
+                                                </select>
+                                                <span class="settings-field-hint" data-i18n="epg_refresh_interval_hint">Controls how frequently external XMLTV schedules refresh automatically in the background.</span>
+                                            </div>
                                         </div>
                                     </div>
 
@@ -752,9 +1148,9 @@
                                                 <label for="sel-ua-preset" data-i18n="ua_preset">User-Agent Preset</label>
                                                 <select id="sel-ua-preset">
                                                     <option value="default" data-i18n="ua_default_auto">Default (Auto)</option>
-                                                    <option value="vlc">VLC/3.0.20</option>
-                                                    <option value="tivimate">TiviMate/4.7.0</option>
-                                                    <option value="chrome">Chrome Desktop</option>
+                                                    <option value="vlc">Media Player (Desktop)</option>
+                                                    <option value="tivimate">Android TV Player</option>
+                                                    <option value="chrome">Web Browser (Desktop)</option>
                                                     <option value="tizen">Samsung Tizen TV</option>
                                                     <option value="custom" data-i18n="ua_custom_opt">Custom...</option>
                                                 </select>
@@ -779,10 +1175,20 @@
                                             <h3 class="settings-section-title" data-i18n="parental_pin_title">Parental Lock PIN</h3>
                                             <p class="settings-group-desc" data-i18n="parental_pin_desc">Protect adult categories and restricted channels across Live TV, Movies, and Series with a 4-digit PIN.</p>
                                         </div>
-                                        <div class="settings-parental-pin-wrap">
-                                            <label for="inp-pin" data-i18n="parental_pin_label">4-Digit Parental PIN</label>
-                                            <input id="inp-pin" class="ltr-keep" type="password" maxlength="4" placeholder="0000" />
-                                            <span class="settings-field-hint" data-i18n="hint_parental_pin">Default PIN is 0000. Change it to any 4 digits and press Save &amp; Connect to apply.</span>
+                                        <div class="modal-row settings-field-row">
+                                            <div>
+                                                <label for="inp-pin" data-i18n="parental_pin_label">4-Digit Parental PIN</label>
+                                                <input id="inp-pin" class="ltr-keep" type="password" maxlength="4" placeholder="0000" />
+                                                <span class="settings-field-hint" data-i18n="hint_parental_pin">Default PIN is 0000. Change it to any 4 digits and press Save &amp; Connect to apply.</span>
+                                            </div>
+                                            <div>
+                                                <label for="sel-hide-locked-previews" data-i18n="hide_locked_previews_label">Hide Channel Previews on Locked Categories</label>
+                                                <select id="sel-hide-locked-previews">
+                                                    <option value="on" selected="selected" data-i18n="hide_locked_previews_on">On (Mask Artwork &amp; EPG Until Unlocked)</option>
+                                                    <option value="off" data-i18n="hide_locked_previews_off">Off (Show Metadata Before PIN)</option>
+                                                </select>
+                                                <span class="settings-field-hint" data-i18n="hide_locked_previews_hint">Masks channel posters, EPG descriptions, and preview cards on locked items until the PIN is entered.</span>
+                                            </div>
                                         </div>
                                     </div>
 
@@ -850,10 +1256,28 @@
                                             <h3 class="settings-section-title" data-i18n="backup_cache_title">Backup &amp; Cache Maintenance</h3>
                                             <p class="settings-group-desc" data-i18n="backup_cache_desc">Export your profiles and favorites, restore from a backup, or clear cached playlist data.</p>
                                         </div>
+                                        <div class="settings-cache-summary-bar" id="cache-storage-summary-bar">
+                                            <span class="settings-cache-pill" id="cache-storage-summary">EPG &amp; Poster Cache: Calculating...</span>
+                                            <span class="settings-cache-meta" id="backup-reminder-status">Backup Reminder: Off</span>
+                                        </div>
                                         <div class="btn-row settings-system-actions">
                                             <button type="button" id="btn-backup-export" class="btn" data-i18n="btn_export_backup">Export Backup</button>
                                             <button type="button" id="btn-backup-import" class="btn" data-i18n="btn_import_backup">Import Backup</button>
+                                            <button type="button" id="btn-clear-epg-poster-cache" class="btn" data-i18n="btn_clear_epg_poster_cache">Clear EPG &amp; Poster Cache</button>
                                             <button type="button" id="btn-restart" class="btn btn-warn" data-i18n="btn_clear_cache">Clear Cache &amp; Reload</button>
+                                        </div>
+                                        <div class="modal-row settings-field-row" style="margin-top:14px;">
+                                            <div>
+                                                <label for="sel-backup-reminder" data-i18n="backup_reminder_label">Automatic Backup Reminder Schedule</label>
+                                                <select id="sel-backup-reminder">
+                                                    <option value="0" selected="selected" data-i18n="backup_reminder_off">Off (No Reminders)</option>
+                                                    <option value="7" data-i18n="backup_reminder_7">Weekly (Every 7 Days)</option>
+                                                    <option value="14" data-i18n="backup_reminder_14">Bi-Weekly (Every 14 Days)</option>
+                                                    <option value="30" data-i18n="backup_reminder_30">Monthly (Every 30 Days)</option>
+                                                </select>
+                                                <span class="settings-field-hint" data-i18n="backup_reminder_hint">Shows a gentle startup reminder when it is time to export a fresh backup of your profiles and favorites.</span>
+                                            </div>
+                                            <div></div>
                                         </div>
                                     </div>
 
@@ -976,7 +1400,7 @@
                                         <div class="settings-info-list about-info-list about-info-grid">
                                             <div class="settings-info-row about-info-cell">
                                                 <span class="settings-info-key" data-i18n="app_version">App Version</span>
-                                                <span id="about-app-version" class="settings-info-val settings-mono ltr-keep">v2.2.9</span>
+                                                <span id="about-app-version" class="settings-info-val settings-mono ltr-keep">v2.3.0</span>
                                             </div>
                                             <div class="settings-info-row about-info-cell">
                                                 <span class="settings-info-key" data-i18n="platform">Platform</span>
@@ -1362,7 +1786,7 @@
         </div>
     </div>
 
-    <!-- Netflix-Style "Who's Watching?" Profile Switcher Modal -->
+    <!-- "Who's Watching?" Profile Switcher Modal -->
     <div id="profile-picker-modal" class="modal profile-picker-backdrop">
         <div id="profile-picker-box" class="profile-picker-container">
             <h1 id="profile-picker-title" class="profile-picker-title" data-i18n="whos_watching">Who's watching?</h1>
@@ -1466,7 +1890,7 @@
             <div class="release-notify-eyebrow" data-i18n="release_modal_eyebrow">NEW GITHUB RELEASE</div>
             <h2 id="release-notify-title" data-i18n="release_modal_title">Update Available for VortixTV</h2>
             <div class="release-notify-versions">
-                <span class="release-ver-chip"><span data-i18n="release_installed_lbl">Installed</span>: <b id="release-notify-current" class="settings-mono ltr-keep">v2.2.9</b></span>
+                <span class="release-ver-chip"><span data-i18n="release_installed_lbl">Installed</span>: <b id="release-notify-current" class="settings-mono ltr-keep">v2.3.0</b></span>
                 <span class="release-ver-arrow">&rarr;</span>
                 <span class="release-ver-chip release-ver-chip-new"><span data-i18n="release_latest_lbl">Latest</span>: <b id="release-notify-latest" class="settings-mono ltr-keep">v2.3.0</b></span>
             </div>
