@@ -1,5 +1,5 @@
 /* jshint node: true, undef: true, unused: true, strict: true, esversion: 5 */
-/* global Buffer */
+/* global Buffer, Uint8Array, Uint16Array, Uint32Array */
 'use strict';
 
 var http = require('http');
@@ -1788,9 +1788,87 @@ var WIN1256_HIGH_MAP = [
     0x064B, 0x064C, 0x064D, 0x064E, 0x00F4, 0x064F, 0x0650, 0x00F7, 0x0651, 0x00F9, 0x0652, 0x00FB, 0x00FC, 0x200E, 0x200F, 0x06D2
 ];
 
+var WIN1254_HIGH_MAP = [
+    0x20AC, 0x0081, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0x008D, 0x008E, 0x008F,
+    0x0090, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x009D, 0x009E, 0x0178,
+    0x00A0, 0x00A1, 0x00A2, 0x00A3, 0x00A4, 0x00A5, 0x00A6, 0x00A7, 0x00A8, 0x00A9, 0x00AA, 0x00AB, 0x00AC, 0x00AD, 0x00AE, 0x00AF,
+    0x00B0, 0x00B1, 0x00B2, 0x00B3, 0x00B4, 0x00B5, 0x00B6, 0x00B7, 0x00B8, 0x00B9, 0x00BA, 0x00BB, 0x00BC, 0x00BD, 0x00BE, 0x00BF,
+    0x00C0, 0x00C1, 0x00C2, 0x00C3, 0x00C4, 0x00C5, 0x00C6, 0x00C7, 0x00C8, 0x00C9, 0x00CA, 0x00CB, 0x00CC, 0x00CD, 0x00CE, 0x00CF,
+    0x011E, 0x00D1, 0x00D2, 0x00D3, 0x00D4, 0x00D5, 0x00D6, 0x00D7, 0x00D8, 0x00D9, 0x00DA, 0x00DB, 0x00DC, 0x0130, 0x015E, 0x00DF,
+    0x00E0, 0x00E1, 0x00E2, 0x00E3, 0x00E4, 0x00E5, 0x00E6, 0x00E7, 0x00E8, 0x00E9, 0x00EA, 0x00EB, 0x00EC, 0x00ED, 0x00EE, 0x00EF,
+    0x011F, 0x00F1, 0x00F2, 0x00F3, 0x00F4, 0x00F5, 0x00F6, 0x00F7, 0x00F8, 0x00F9, 0x00FA, 0x00FB, 0x00FC, 0x0131, 0x015F, 0x00FF
+];
+
+var WIN1251_HIGH_MAP = [
+    0x0402, 0x0403, 0x201A, 0x0453, 0x201E, 0x2026, 0x2020, 0x2021, 0x20AC, 0x2030, 0x0409, 0x2039, 0x040A, 0x040C, 0x040B, 0x040F,
+    0x0452, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x0098, 0x2122, 0x0459, 0x203A, 0x045A, 0x045C, 0x045B, 0x045F,
+    0x00A0, 0x040E, 0x045E, 0x0408, 0x00A4, 0x0490, 0x00A6, 0x00A7, 0x0401, 0x00A9, 0x0404, 0x00AB, 0x00AC, 0x00AD, 0x00AE, 0x0407,
+    0x00B0, 0x00B1, 0x0406, 0x0456, 0x0491, 0x00B5, 0x00B6, 0x00B7, 0x0451, 0x2116, 0x0454, 0x00BB, 0x0458, 0x0405, 0x0455, 0x0457,
+    0x0410, 0x0411, 0x0412, 0x0413, 0x0414, 0x0415, 0x0416, 0x0417, 0x0418, 0x0419, 0x041A, 0x041B, 0x041C, 0x041D, 0x041E, 0x041F,
+    0x0420, 0x0421, 0x0422, 0x0423, 0x0424, 0x0425, 0x0426, 0x0427, 0x0428, 0x0429, 0x042A, 0x042B, 0x042C, 0x042D, 0x042E, 0x042F,
+    0x0430, 0x0431, 0x0432, 0x0433, 0x0434, 0x0435, 0x0436, 0x0437, 0x0438, 0x0439, 0x043A, 0x043B, 0x043C, 0x043D, 0x043E, 0x043F,
+    0x0440, 0x0441, 0x0442, 0x0443, 0x0444, 0x0445, 0x0446, 0x0447, 0x0448, 0x0449, 0x044A, 0x044B, 0x044C, 0x044D, 0x044E, 0x044F
+];
+
+var WIN1253_HIGH_MAP = [
+    0x20AC, 0x0081, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x0088, 0x2030, 0x008A, 0x2039, 0x008C, 0x008D, 0x008E, 0x008F,
+    0x0090, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x0098, 0x2122, 0x009A, 0x203A, 0x009C, 0x009D, 0x009E, 0x009F,
+    0x00A0, 0x0385, 0x0386, 0x00A3, 0x00A4, 0x00A5, 0x00A6, 0x00A7, 0x00A8, 0x00A9, 0x00AA, 0x00AB, 0x00AC, 0x00AD, 0x00AE, 0x2015,
+    0x00B0, 0x00B1, 0x00B2, 0x00B3, 0x0384, 0x00B5, 0x00B6, 0x00B7, 0x0388, 0x0389, 0x038A, 0x00BB, 0x038C, 0x00BD, 0x038E, 0x038F,
+    0x0390, 0x0391, 0x0392, 0x0393, 0x0394, 0x0395, 0x0396, 0x0397, 0x0398, 0x0399, 0x039A, 0x039B, 0x039C, 0x039D, 0x039E, 0x039F,
+    0x03A0, 0x03A1, 0x00D2, 0x03A3, 0x03A4, 0x03A5, 0x03A6, 0x03A7, 0x03A8, 0x03A9, 0x03AA, 0x03AB, 0x03AC, 0x03AD, 0x03AE, 0x03AF,
+    0x03B0, 0x03B1, 0x03B2, 0x03B3, 0x03B4, 0x03B5, 0x03B6, 0x03B7, 0x03B8, 0x03B9, 0x03BA, 0x03BB, 0x03BC, 0x03BD, 0x03BE, 0x03BF,
+    0x03C0, 0x03C1, 0x03C2, 0x03C3, 0x03C4, 0x03C5, 0x03C6, 0x03C7, 0x03C8, 0x03C9, 0x03CA, 0x03CB, 0x03CC, 0x03CD, 0x03CE, 0x00FF
+];
+
+var WIN1250_HIGH_MAP = [
+    0x20AC, 0x0081, 0x201A, 0x0083, 0x201E, 0x2026, 0x2020, 0x2021, 0x0088, 0x2030, 0x0160, 0x2039, 0x015A, 0x0164, 0x017D, 0x0179,
+    0x0090, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x0098, 0x2122, 0x0161, 0x203A, 0x015B, 0x0165, 0x017E, 0x017A,
+    0x00A0, 0x02C7, 0x02D8, 0x0141, 0x00A4, 0x0104, 0x00A6, 0x00A7, 0x00A8, 0x00A9, 0x015E, 0x00AB, 0x00AC, 0x00AD, 0x00AE, 0x017B,
+    0x00B0, 0x00B1, 0x02DB, 0x0142, 0x00B4, 0x00B5, 0x00B6, 0x00B7, 0x00B8, 0x0105, 0x015F, 0x00BB, 0x013D, 0x02DD, 0x013E, 0x017C,
+    0x0154, 0x00C1, 0x00C2, 0x0102, 0x00C4, 0x0139, 0x0106, 0x00C7, 0x010C, 0x00C9, 0x0118, 0x00CB, 0x011A, 0x00CD, 0x00CE, 0x010E,
+    0x0110, 0x0143, 0x0147, 0x00D3, 0x00D4, 0x0150, 0x00D6, 0x00D7, 0x0158, 0x016E, 0x00DA, 0x0170, 0x00DC, 0x00DD, 0x0162, 0x00DF,
+    0x0155, 0x00E1, 0x00E2, 0x0103, 0x00E4, 0x013A, 0x0107, 0x00E7, 0x010D, 0x00E9, 0x0119, 0x00EB, 0x011B, 0x00ED, 0x00EE, 0x010F,
+    0x0111, 0x0144, 0x0148, 0x00F3, 0x00F4, 0x0151, 0x00F6, 0x00F7, 0x0159, 0x016F, 0x00FA, 0x0171, 0x00FC, 0x00FD, 0x0163, 0x02D9
+];
+
+var WIN1255_HIGH_MAP = [
+    0x20AC, 0x0081, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x008A, 0x2039, 0x008C, 0x008D, 0x008E, 0x008F,
+    0x0090, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x02DC, 0x2122, 0x009A, 0x203A, 0x009C, 0x009D, 0x009E, 0x009F,
+    0x00A0, 0x00A1, 0x00A2, 0x00A3, 0x20AA, 0x00A5, 0x00A6, 0x00A7, 0x00A8, 0x00A9, 0x00D7, 0x00AB, 0x00AC, 0x00AD, 0x00AE, 0x00AF,
+    0x00B0, 0x00B1, 0x00B2, 0x00B3, 0x00B4, 0x00B5, 0x00B6, 0x00B7, 0x00B8, 0x00B9, 0x00F7, 0x00BB, 0x00BC, 0x00BD, 0x00BE, 0x00BF,
+    0x05B0, 0x05B1, 0x05B2, 0x05B3, 0x05B4, 0x05B5, 0x05B6, 0x05B7, 0x05B8, 0x05B9, 0x00CA, 0x05BB, 0x05BC, 0x05BD, 0x05BE, 0x05BF,
+    0x05C0, 0x05C1, 0x05C2, 0x05C3, 0x05F0, 0x05F1, 0x05F2, 0x05F3, 0x05F4, 0x00D9, 0x00DA, 0x00DB, 0x00DC, 0x00DD, 0x00DE, 0x00DF,
+    0x05D0, 0x05D1, 0x05D2, 0x05D3, 0x05D4, 0x05D5, 0x05D6, 0x05D7, 0x05D8, 0x05D9, 0x05DA, 0x05DB, 0x05DC, 0x05DD, 0x05DE, 0x05DF,
+    0x05E0, 0x05E1, 0x05E2, 0x05E3, 0x05E4, 0x05E5, 0x05E6, 0x05E7, 0x05E8, 0x05E9, 0x05EA, 0x00FB, 0x00FC, 0x200E, 0x200F, 0x00FF
+];
+
+var WIN1252_HIGH_MAP = [
+    0x20AC, 0x0081, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0x008D, 0x017D, 0x008F,
+    0x0090, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x009D, 0x017E, 0x0178,
+    0x00A0, 0x00A1, 0x00A2, 0x00A3, 0x00A4, 0x00A5, 0x00A6, 0x00A7, 0x00A8, 0x00A9, 0x00AA, 0x00AB, 0x00AC, 0x00AD, 0x00AE, 0x00AF,
+    0x00B0, 0x00B1, 0x00B2, 0x00B3, 0x00B4, 0x00B5, 0x00B6, 0x00B7, 0x00B8, 0x00B9, 0x00BA, 0x00BB, 0x00BC, 0x00BD, 0x00BE, 0x00BF,
+    0x00C0, 0x00C1, 0x00C2, 0x00C3, 0x00C4, 0x00C5, 0x00C6, 0x00C7, 0x00C8, 0x00C9, 0x00CA, 0x00CB, 0x00CC, 0x00CD, 0x00CE, 0x00CF,
+    0x00D0, 0x00D1, 0x00D2, 0x00D3, 0x00D4, 0x00D5, 0x00D6, 0x00D7, 0x00D8, 0x00D9, 0x00DA, 0x00DB, 0x00DC, 0x00DD, 0x00DE, 0x00DF,
+    0x00E0, 0x00E1, 0x00E2, 0x00E3, 0x00E4, 0x00E5, 0x00E6, 0x00E7, 0x00E8, 0x00E9, 0x00EA, 0x00EB, 0x00EC, 0x00ED, 0x00EE, 0x00EF,
+    0x00F0, 0x00F1, 0x00F2, 0x00F3, 0x00F4, 0x00F5, 0x00F6, 0x00F7, 0x00F8, 0x00F9, 0x00FA, 0x00FB, 0x00FC, 0x00FD, 0x00FE, 0x00FF
+];
+
+function decodeSingleByteTable(rawBuf, highMap) {
+    var out = '';
+    for (var i = 0; i < rawBuf.length; i++) {
+        var b = rawBuf[i];
+        out += b < 128 ? String.fromCharCode(b) : String.fromCharCode(highMap[b - 128] || b);
+    }
+    return out;
+}
+
 function decodeSubtitleBufferSmart(rawBuf, langHint) {
     if (!rawBuf || !rawBuf.length) {
         return '';
+    }
+    if (rawBuf.length >= 3 && rawBuf[0] === 0xEF && rawBuf[1] === 0xBB && rawBuf[2] === 0xBF) {
+        return String(rawBuf.slice(3).toString('utf8') || '');
     }
     if (rawBuf.length >= 2 && rawBuf[0] === 0xFF && rawBuf[1] === 0xFE) {
         return rawBuf.slice(2).toString('utf16le');
@@ -1807,16 +1885,542 @@ function decodeSubtitleBufferSmart(rawBuf, langHint) {
     if (utf8Txt.indexOf('\uFFFD') === -1) {
         return utf8Txt;
     }
-    var langLow = String(langHint || '').toLowerCase().slice(0, 2);
+    var langLow = String(langHint || '').trim().toLowerCase().slice(0, 2);
     if (langLow === 'ar' || langLow === 'fa' || langLow === 'ur') {
-        var outAr = '';
-        for (var ai = 0; ai < rawBuf.length; ai++) {
-            var b = rawBuf[ai];
-            outAr += b < 128 ? String.fromCharCode(b) : String.fromCharCode(WIN1256_HIGH_MAP[b - 128] || b);
-        }
-        return outAr;
+        return decodeSingleByteTable(rawBuf, WIN1256_HIGH_MAP);
     }
-    return String(rawBuf.toString('latin1') || utf8Txt);
+    if (langLow === 'tr' || langLow === 'az') {
+        return decodeSingleByteTable(rawBuf, WIN1254_HIGH_MAP);
+    }
+    if (langLow === 'ru' || langLow === 'uk' || langLow === 'bg' || langLow === 'sr' || langLow === 'mk' || langLow === 'be') {
+        return decodeSingleByteTable(rawBuf, WIN1251_HIGH_MAP);
+    }
+    if (langLow === 'el' || langLow === 'gr') {
+        return decodeSingleByteTable(rawBuf, WIN1253_HIGH_MAP);
+    }
+    if (langLow === 'pl' || langLow === 'cs' || langLow === 'sk' || langLow === 'hu' || langLow === 'ro' || langLow === 'hr' || langLow === 'sl' || langLow === 'bs' || langLow === 'sq') {
+        return decodeSingleByteTable(rawBuf, WIN1250_HIGH_MAP);
+    }
+    if (langLow === 'he' || langLow === 'iw') {
+        return decodeSingleByteTable(rawBuf, WIN1255_HIGH_MAP);
+    }
+    return decodeSingleByteTable(rawBuf, WIN1252_HIGH_MAP) || String(rawBuf.toString('latin1') || utf8Txt);
+}
+
+// --- Feature #4: Background Proxy Catalog Search Index (Zero TV Browser RAM Spike) ---
+var catalogSearchIndexStore = {};
+var CATALOG_INDEX_MAX_PROFILES = 1;
+var CATALOG_INDEX_MAX_ITEMS_PER_KIND = 45000;
+var CATALOG_PREWARM_MAX_RSS_BYTES = 160 * 1024 * 1024;
+
+function shouldPauseCatalogPrewarmForTvMemory(opts) {
+    var o = opts || {};
+    var rss = Number(o.rssBytes) || 0;
+    var activeLive = Number(o.activeLiveStreams) || 0;
+    var force = Boolean(o.force);
+    if (rss >= CATALOG_PREWARM_MAX_RSS_BYTES) {
+        return { pause: true, reason: 'memory_limit' };
+    }
+    if (!force && activeLive > 0) {
+        return { pause: true, reason: 'active_live_stream' };
+    }
+    return { pause: false, reason: '' };
+}
+
+function getOrCreateCatalogIndexBucket(profileId) {
+    var key = String(profileId || 'default').trim() || 'default';
+    if (!catalogSearchIndexStore[key]) {
+        var existingKeys = Object.keys(catalogSearchIndexStore);
+        if (existingKeys.length >= CATALOG_INDEX_MAX_PROFILES) {
+            var oldestKey = existingKeys[0];
+            var oldestTs = (catalogSearchIndexStore[oldestKey] && catalogSearchIndexStore[oldestKey].updatedAt) || 0;
+            for (var k = 1; k < existingKeys.length; k++) {
+                var ts = (catalogSearchIndexStore[existingKeys[k]] && catalogSearchIndexStore[existingKeys[k]].updatedAt) || 0;
+                if (ts < oldestTs) {
+                    oldestTs = ts;
+                    oldestKey = existingKeys[k];
+                }
+            }
+            if (oldestKey && oldestKey !== key) {
+                delete catalogSearchIndexStore[oldestKey];
+            }
+        }
+        catalogSearchIndexStore[key] = {
+            sig: '',
+            status: 'idle',
+            vod: [],
+            series: [],
+            live: [],
+            vodDone: false,
+            seriesDone: false,
+            vodPartial: false,
+            seriesPartial: false,
+            updatedAt: 0,
+            error: ''
+        };
+    }
+    return catalogSearchIndexStore[key];
+}
+
+function normalizeProxySearchText(str) {
+    return String(str || '')
+        .toLowerCase()
+        .replace(/[\u2013\u2014\-_|/:.,!?()\[\]{}'"•]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
+function normalizeCatalogIndexEntry(r, kind) {
+    if (!r || typeof r !== 'object') return null;
+    var rawName = String(r.name || r.title || '').trim();
+    if (!rawName) return null;
+    var nameLow = rawName.toLowerCase();
+    var nameNorm = normalizeProxySearchText(rawName);
+    if (kind === 'vod') {
+        var vId = String(r.stream_id !== undefined ? r.stream_id : (r.id !== undefined ? r.id : '')).trim();
+        if (!vId) return null;
+        var yearVal = String(r.year || '').trim();
+        if (!yearVal) {
+            var ym = rawName.match(/\((19\d{2}|20\d{2})\)/);
+            if (ym) yearVal = ym[1];
+        }
+        return {
+            id: vId,
+            n: rawName,
+            nl: nameLow,
+            nn: nameNorm,
+            y: yearVal,
+            p: String(r.stream_icon || r.logo || r.poster || ''),
+            c: String(r.category_id || r.catId || ''),
+            ext: String(r.container_extension || 'mp4'),
+            r: String(r.rating || r.rating_5based || ''),
+            ad: Number(r.added || 0) || 0
+        };
+    }
+    if (kind === 'series') {
+        var sId = String(r.series_id !== undefined ? r.series_id : (r.id !== undefined ? r.id : '')).trim();
+        if (!sId) return null;
+        var sYear = String(r.year || (r.releaseDate ? String(r.releaseDate).slice(0, 4) : '') || '').trim();
+        return {
+            id: sId,
+            n: rawName,
+            nl: nameLow,
+            nn: nameNorm,
+            y: sYear,
+            p: String(r.cover || r.logo || r.poster || ''),
+            c: String(r.category_id || r.catId || ''),
+            r: String(r.rating || r.rating_5based || ''),
+            g: String(r.genre || '')
+        };
+    }
+    if (kind === 'live') {
+        var lId = String(r.stream_id !== undefined ? r.stream_id : (r.id !== undefined ? r.id : '')).trim();
+        if (!lId) return null;
+        return {
+            id: lId,
+            n: rawName,
+            nl: nameLow,
+            nn: nameNorm,
+            num: String(r.num || ''),
+            p: String(r.stream_icon || r.logo || ''),
+            c: String(r.category_id || r.catId || '')
+        };
+    }
+    return null;
+}
+
+function createStreamingJsonArrayObjectParser(onObject) {
+    var decoder = new StringDecoder('utf8');
+    var inString = false;
+    var escaped = false;
+    var braceDepth = 0;
+    var objParts = [];
+    var objBytes = 0;
+    var MAX_SINGLE_OBJ_CHARS = 262144;
+
+    function processText(text) {
+        if (!text) return;
+        var len = text.length;
+        var sliceStart = (braceDepth > 0) ? 0 : -1;
+        for (var i = 0; i < len; i++) {
+            var code = text.charCodeAt(i);
+            if (inString) {
+                if (escaped) {
+                    escaped = false;
+                } else if (code === 92) { // backslash
+                    escaped = true;
+                } else if (code === 34) { // double quote
+                    inString = false;
+                }
+                continue;
+            }
+            if (code === 34) { // "
+                inString = true;
+                continue;
+            }
+            if (code === 123) { // {
+                if (braceDepth === 0) {
+                    sliceStart = i;
+                    objParts.length = 0;
+                    objBytes = 0;
+                }
+                braceDepth++;
+            } else if (code === 125) { // }
+                if (braceDepth > 0) {
+                    braceDepth--;
+                    if (braceDepth === 0 && sliceStart !== -1) {
+                        var tail = text.slice(sliceStart, i + 1);
+                        var rawJson = (objParts.length > 0) ? (objParts.join('') + tail) : tail;
+                        objParts.length = 0;
+                        objBytes = 0;
+                        sliceStart = -1;
+                        if (rawJson.length <= MAX_SINGLE_OBJ_CHARS) {
+                            try {
+                                var parsed = JSON.parse(rawJson);
+                                if (parsed && typeof parsed === 'object') {
+                                    onObject(parsed);
+                                }
+                            } catch (eObj) {}
+                        }
+                    }
+                }
+            }
+        }
+        if (braceDepth > 0 && sliceStart !== -1) {
+            var rem = text.slice(sliceStart);
+            objBytes += rem.length;
+            if (objBytes <= MAX_SINGLE_OBJ_CHARS) {
+                objParts.push(rem);
+            } else {
+                objParts.length = 0;
+            }
+        }
+    }
+
+    return {
+        write: function(chunk) {
+            if (chunk === null || chunk === undefined) return;
+            var str = Buffer.isBuffer(chunk) ? decoder.write(chunk) : String(chunk);
+            processText(str);
+        },
+        end: function() {
+            var rem = decoder.end();
+            if (rem) {
+                processText(rem);
+            }
+        }
+    };
+}
+
+function streamFetchAndIndexXtreamCatalog(targetUrl, profileId, kind, sig, userAgent, onDone, redirectDepth) {
+    var depth = redirectDepth || 0;
+    var doneCalled = false;
+    var idleTimer = null;
+    var hardTimer = null;
+    var reqObj = null;
+    var bucket = getOrCreateCatalogIndexBucket(profileId);
+    var collected = [];
+    var rawBytes = 0;
+    var MAX_STREAM_RAW_BYTES = 96 * 1024 * 1024; // 96 MB streamed safely with strict TV RSS cap
+
+    function finish(err, count, wasPartial) {
+        if (doneCalled) return;
+        doneCalled = true;
+        if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
+        if (hardTimer) { clearTimeout(hardTimer); hardTimer = null; }
+        if (reqObj) {
+            try { reqObj.abort(); } catch (eAb) {}
+            reqObj = null;
+        }
+        if (collected.length > 0) {
+            bucket[kind] = collected;
+            bucket.updatedAt = Date.now();
+        }
+        var isPartialDone = Boolean(wasPartial || err);
+        if (kind === 'vod') {
+            bucket.vodDone = true;
+            bucket.vodPartial = isPartialDone;
+        }
+        if (kind === 'series') {
+            bucket.seriesDone = true;
+            bucket.seriesPartial = isPartialDone;
+        }
+        if (typeof onDone === 'function') {
+            onDone(err, count || collected.length);
+        }
+    }
+
+    var parsedTarget = null;
+    try {
+        parsedTarget = url.parse(targetUrl);
+    } catch (eU) {
+        finish(new Error('Invalid URL'), 0);
+        return;
+    }
+    var isHttps = parsedTarget.protocol === 'https:';
+    var lib = isHttps ? https : http;
+    var reqOpts = {
+        hostname: parsedTarget.hostname,
+        port: parsedTarget.port || (isHttps ? 443 : 80),
+        path: parsedTarget.path || '/',
+        method: 'GET',
+        headers: {
+            'User-Agent': userAgent || VLC_UA,
+            'Accept': 'application/json, */*',
+            'Accept-Encoding': 'gzip, deflate'
+        },
+        rejectUnauthorized: false
+    };
+
+    function armIdleTimer() {
+        if (idleTimer) clearTimeout(idleTimer);
+        idleTimer = setTimeout(function() {
+            finish(new Error('Catalog stream idle timeout'), collected.length);
+        }, 20000);
+    }
+    armIdleTimer();
+    hardTimer = setTimeout(function() {
+        finish(null, collected.length, true);
+    }, 90000);
+
+    reqObj = lib.request(reqOpts, function(upRes) {
+        armIdleTimer();
+        var status = upRes.statusCode || 0;
+        if ((status === 301 || status === 302 || status === 303 || status === 307 || status === 308) && upRes.headers && upRes.headers.location && depth < 3) {
+            var nextUrl = url.resolve(targetUrl, upRes.headers.location);
+            try { upRes.resume(); } catch (eR) {}
+            if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
+            if (hardTimer) { clearTimeout(hardTimer); hardTimer = null; }
+            reqObj = null;
+            doneCalled = true;
+            streamFetchAndIndexXtreamCatalog(nextUrl, profileId, kind, sig, userAgent, onDone, depth + 1);
+            return;
+        }
+        if (status < 200 || status >= 400) {
+            try { upRes.resume(); } catch (eR2) {}
+            finish(new Error('HTTP ' + status), 0);
+            return;
+        }
+        var enc = String((upRes.headers && upRes.headers['content-encoding']) || '').toLowerCase();
+        var readStream = upRes;
+        if (enc.indexOf('gzip') !== -1) {
+            readStream = upRes.pipe(zlib.createGunzip());
+        } else if (enc.indexOf('deflate') !== -1) {
+            readStream = upRes.pipe(zlib.createInflate());
+        }
+        var parser = createStreamingJsonArrayObjectParser(function(obj) {
+            if (doneCalled || collected.length >= CATALOG_INDEX_MAX_ITEMS_PER_KIND) {
+                return;
+            }
+            var norm = normalizeCatalogIndexEntry(obj, kind);
+            if (norm) {
+                collected.push(norm);
+                if (collected.length === 1000 || (collected.length % 2000) === 0) {
+                    if (!sig || !bucket.sig || bucket.sig === sig) {
+                        bucket[kind] = collected;
+                        bucket.updatedAt = Date.now();
+                    }
+                    try {
+                        var memNow = (process && typeof process.memoryUsage === 'function') ? process.memoryUsage() : null;
+                        var memCheck = shouldPauseCatalogPrewarmForTvMemory({
+                            rssBytes: memNow ? memNow.rss : 0,
+                            activeLiveStreams: activeLiveStreamAbortFns.length,
+                            force: true
+                        });
+                        if (memCheck.pause) {
+                            finish(null, collected.length, true);
+                        }
+                    } catch (eMemChk) {}
+                }
+            }
+        });
+        readStream.on('data', function(chunk) {
+            if (doneCalled) return;
+            armIdleTimer();
+            rawBytes += chunk.length;
+            parser.write(chunk);
+            if (rawBytes >= MAX_STREAM_RAW_BYTES || collected.length >= CATALOG_INDEX_MAX_ITEMS_PER_KIND) {
+                finish(null, collected.length, true);
+            }
+        });
+        readStream.on('end', function() {
+            if (doneCalled) return;
+            parser.end();
+            finish(null, collected.length, collected.length >= CATALOG_INDEX_MAX_ITEMS_PER_KIND);
+        });
+        readStream.on('error', function(eRead) {
+            finish(eRead, collected.length);
+        });
+    });
+    reqObj.on('error', function(eReq) {
+        finish(eReq, collected.length);
+    });
+    reqObj.end();
+}
+
+function indexProxyCatalogItems(profileId, kind, rawRows, sig) {
+    var bucket = getOrCreateCatalogIndexBucket(profileId);
+    if (sig && bucket.sig && bucket.sig !== sig) {
+        bucket.vod = [];
+        bucket.series = [];
+        bucket.live = [];
+        bucket.vodDone = false;
+        bucket.seriesDone = false;
+    }
+    if (sig) {
+        bucket.sig = String(sig);
+    }
+    var arr = Array.isArray(rawRows) ? rawRows : [];
+    var out = [];
+    var maxLen = Math.min(arr.length, CATALOG_INDEX_MAX_ITEMS_PER_KIND);
+    for (var i = 0; i < maxLen; i++) {
+        var norm = normalizeCatalogIndexEntry(arr[i], kind);
+        if (norm) {
+            out.push(norm);
+        }
+    }
+    if (kind === 'vod' || kind === 'series' || kind === 'live') {
+        bucket[kind] = out;
+        if (kind === 'vod') {
+            bucket.vodDone = true;
+            bucket.vodPartial = arr.length > CATALOG_INDEX_MAX_ITEMS_PER_KIND;
+        }
+        if (kind === 'series') {
+            bucket.seriesDone = true;
+            bucket.seriesPartial = arr.length > CATALOG_INDEX_MAX_ITEMS_PER_KIND;
+        }
+    }
+    bucket.updatedAt = Date.now();
+    if (bucket.vod.length > 0 || bucket.series.length > 0 || bucket.live.length > 0) {
+        bucket.status = 'ready';
+    }
+    return {
+        ok: true,
+        profileId: String(profileId || 'default'),
+        kind: kind,
+        indexed: out.length,
+        counts: { vod: bucket.vod.length, series: bucket.series.length, live: bucket.live.length }
+    };
+}
+
+function scoreAndSearchBucketList(list, tokens, fullQuery, limit, rawQuery) {
+    if (!Array.isArray(list) || list.length === 0 || tokens.length === 0) {
+        return [];
+    }
+    var qRaw = rawQuery || fullQuery;
+    var matches = [];
+    var maxPool = Math.max(limit * 4, 240);
+    for (var i = 0; i < list.length; i++) {
+        var entry = list[i];
+        var hayRaw = entry.nl || '';
+        var hayNorm = entry.nn || normalizeProxySearchText(hayRaw);
+        var allHit = true;
+        for (var ti = 0; ti < tokens.length; ti++) {
+            var tok = tokens[ti];
+            if (hayRaw.indexOf(tok) === -1 && hayNorm.indexOf(tok) === -1) {
+                allHit = false;
+                break;
+            }
+        }
+        if (!allHit) continue;
+        var score = 25;
+        if (hayRaw === qRaw || hayNorm === fullQuery) {
+            score = 100;
+        } else if (hayRaw.indexOf(qRaw) === 0 || hayNorm.indexOf(fullQuery) === 0) {
+            score = 80;
+        } else if ((' ' + hayNorm + ' ').indexOf(' ' + fullQuery + ' ') !== -1) {
+            score = 65;
+        } else if (hayRaw.indexOf(qRaw) !== -1 || hayNorm.indexOf(fullQuery) !== -1) {
+            score = 50;
+        } else if (hayNorm.indexOf(tokens[0]) === 0) {
+            score = 40;
+        }
+        matches.push({ item: entry, score: score });
+        if (matches.length > maxPool * 2) {
+            matches.sort(function(a, b) {
+                if (b.score !== a.score) return b.score - a.score;
+                return a.item.n.length - b.item.n.length;
+            });
+            matches.length = maxPool;
+        }
+    }
+    matches.sort(function(a, b) {
+        if (b.score !== a.score) return b.score - a.score;
+        return a.item.n.length - b.item.n.length;
+    });
+    var out = [];
+    for (var j = 0; j < matches.length && out.length < limit; j++) {
+        out.push(matches[j].item);
+    }
+    return out;
+}
+
+function searchProxyCatalogIndex(profileId, query, scope, limit) {
+    var key = String(profileId || 'default').trim() || 'default';
+    var bucket = catalogSearchIndexStore[key];
+    var qRaw = String(query || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    var qNorm = normalizeProxySearchText(qRaw) || qRaw;
+    var effScope = String(scope || 'all').trim().toLowerCase();
+    var effLimit = Math.max(1, Math.min(80, parseInt(limit, 10) || 40));
+    if (!bucket) {
+        return {
+            ok: true,
+            ready: false,
+            partial: false,
+            status: 'idle',
+            vod: [],
+            series: [],
+            live: [],
+            counts: { vod: 0, series: 0, live: 0 }
+        };
+    }
+    var vodReady = Boolean(bucket.vod.length > 0 || bucket.vodDone === true);
+    var seriesReady = Boolean(bucket.series.length > 0 || bucket.seriesDone === true);
+    var vodPartial = Boolean(bucket.vodPartial);
+    var seriesPartial = Boolean(bucket.seriesPartial);
+    var isPartial = (effScope === 'vod') ? vodPartial :
+        (effScope === 'series') ? seriesPartial :
+        Boolean(vodPartial || seriesPartial);
+    var isReady = (effScope === 'vod') ? vodReady :
+        (effScope === 'series') ? seriesReady :
+        Boolean(bucket.status === 'ready' || vodReady || seriesReady || bucket.live.length > 0);
+    if (!qNorm) {
+        return {
+            ok: true,
+            ready: isReady,
+            partial: isPartial,
+            status: bucket.status,
+            vod: [],
+            series: [],
+            live: [],
+            counts: { vod: bucket.vod.length, series: bucket.series.length, live: bucket.live.length }
+        };
+    }
+    var tokens = qNorm.split(' ').filter(Boolean);
+    var vodOut = (effScope === 'all' || effScope === 'vod') ? scoreAndSearchBucketList(bucket.vod, tokens, qNorm, effLimit, qRaw) : [];
+    var seriesOut = (effScope === 'all' || effScope === 'series') ? scoreAndSearchBucketList(bucket.series, tokens, qNorm, effLimit, qRaw) : [];
+    var liveOut = (effScope === 'all' || effScope === 'live') ? scoreAndSearchBucketList(bucket.live, tokens, qNorm, effLimit, qRaw) : [];
+    return {
+        ok: true,
+        ready: isReady,
+        partial: isPartial,
+        status: bucket.status,
+        vod: vodOut,
+        series: seriesOut,
+        live: liveOut,
+        counts: { vod: bucket.vod.length, series: bucket.series.length, live: bucket.live.length }
+    };
+}
+
+function buildXtreamCatalogPrewarmUrl(baseUrl, user, pass, action) {
+    var cleanBase = String(baseUrl || '').trim().replace(/\/+$/, '');
+    if (!cleanBase || !/^https?:\/\//i.test(cleanBase)) {
+        return '';
+    }
+    var endpoint = /\/player_api\.php$/i.test(cleanBase) ? cleanBase : (cleanBase + '/player_api.php');
+    return endpoint + '?username=' + encodeURIComponent(String(user || '').trim()) +
+        '&password=' + encodeURIComponent(String(pass || '').trim()) +
+        '&action=' + encodeURIComponent(String(action || ''));
 }
 
 var NAS_CONFIG_PATH = path.join(DATA_DIR, 'nas-target.json');
@@ -2574,7 +3178,7 @@ function fetchUrlBufferSafe(targetUrl, opts, callback, redirectsLeft) {
         }
         var mod = safeTarget.protocol === 'https:' ? https : http;
         var reqHdrs = {
-            'User-Agent': String(options.userAgent || 'VortixTV/2.2.9'),
+            'User-Agent': String(options.userAgent || 'VortixTV/2.3.0'),
             'Accept': String(options.accept || '*/*'),
             'Accept-Encoding': 'gzip, deflate'
         };
@@ -2591,12 +3195,17 @@ function fetchUrlBufferSafe(targetUrl, opts, callback, redirectsLeft) {
         if (method === 'POST' && options.bodyText && !reqHdrs['Content-Length']) {
             reqHdrs['Content-Length'] = String(Buffer.byteLength(String(options.bodyText), 'utf8'));
         }
+        var finalReqHdrs = { Host: safeTarget.host };
+        var rKeys = Object.keys(reqHdrs);
+        for (var ri = 0; ri < rKeys.length; ri++) {
+            finalReqHdrs[rKeys[ri]] = reqHdrs[rKeys[ri]];
+        }
         var reqOpts = {
             hostname: safeTarget.resolvedIp || safeTarget.hostname,
             port: safeTarget.port,
             path: safeTarget.path,
             method: method,
-            headers: Object.assign({ Host: safeTarget.host }, reqHdrs),
+            headers: finalReqHdrs,
             servername: safeTarget.hostname,
             rejectUnauthorized: false,
             agent: safeTarget.protocol === 'https:' ? httpsInsecureDirectAgent : false
@@ -2683,7 +3292,7 @@ function buildRemoteSetupHtml(endpointUrl) {
     return [
         '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">',
         '<meta name="viewport" content="width=device-width,initial-scale=1">',
-        '<title>VortixTV v2.2.9 Companion Setup & Backup</title>',
+        '<title>VortixTV v2.3.0 Companion Setup & Backup</title>',
         '<style>',
         ':root{--bg:#060a14;--panel:#0f172a;--panel2:#131d33;--line:#1e293b;--accent:#38bdf8;--brand:#2563eb;--ok:#10b981;--warn:#f59e0b;--bad:#ef4444;--text:#f8fafc;--muted:#94a3b8;}',
         '*{box-sizing:border-box;}',
@@ -2736,7 +3345,7 @@ function buildRemoteSetupHtml(endpointUrl) {
         '</style></head><body><div class="wrap">',
         '<header class="hero"><div class="hero-top">',
         '<div class="brand">Vortix<span>TV</span> LAN Companion</div>',
-        '<span class="ver-pill">v2.2.9 &bull; ' + safeEndpointText + '</span>',
+        '<span class="ver-pill">v2.3.0 &bull; ' + safeEndpointText + '</span>',
         '</div><p class="hero-sub">Configure portals, API integrations, subtitles, cross-device sync codes, backups, and DVR recordings directly from your phone or computer.</p></header>',
         '<section class="pin-bar" aria-label="TV Pairing PIN">',
         '<div class="pin-left"><span class="pin-label">🔑 4-Digit TV Pairing PIN (Required)</span>',
@@ -4047,6 +4656,956 @@ function isZipMagicBuffer(buf) {
     return Boolean(buf && buf.length >= 30 && buf[0] === 0x50 && buf[1] === 0x4b && buf[2] === 0x03 && buf[3] === 0x04);
 }
 
+function isXzMagicBuffer(buf) {
+    return Boolean(
+        buf &&
+        buf.length >= 6 &&
+        buf[0] === 0xfd &&
+        buf[1] === 0x37 &&
+        buf[2] === 0x7a &&
+        buf[3] === 0x58 &&
+        buf[4] === 0x5a &&
+        buf[5] === 0x00
+    );
+}
+
+var xzCrc32Table = null;
+function computeXzCrc32(buf, start, len) {
+    if (!xzCrc32Table) {
+        xzCrc32Table = new Uint32Array(256);
+        for (var i = 0; i < 256; i++) {
+            var c = i;
+            for (var k = 0; k < 8; k++) {
+                c = (c & 1) ? ((0xedb88320 ^ (c >>> 1)) >>> 0) : (c >>> 1);
+            }
+            xzCrc32Table[i] = c >>> 0;
+        }
+    }
+    var crc = 0xffffffff;
+    var end = start + len;
+    for (var j = start; j < end; j++) {
+        crc = (xzCrc32Table[(crc ^ buf[j]) & 0xff] ^ (crc >>> 8)) >>> 0;
+    }
+    return (crc ^ 0xffffffff) >>> 0;
+}
+
+function readXzVarint(buf, pos, limit) {
+    var val = 0;
+    var mult = 1;
+    var count = 0;
+    while (pos < limit && count < 9) {
+        var b = buf[pos++];
+        val += (b & 0x7f) * mult;
+        if ((b & 0x80) === 0) {
+            return { value: val, nextPos: pos };
+        }
+        mult *= 128;
+        count++;
+    }
+    return null;
+}
+
+function getXzCheckSize(checkType) {
+    if (checkType === 0) { return 0; }
+    if (checkType <= 3) { return 4; }
+    if (checkType <= 6) { return 8; }
+    if (checkType <= 9) { return 16; }
+    if (checkType <= 12) { return 32; }
+    return 64;
+}
+
+function createXzLzma2Decoder(dictSize, knownUncompSize, maxOutputBytes) {
+    var effectiveMax = Math.max(4096, Number(maxOutputBytes) || (120 * 1024 * 1024));
+    var targetCap = Math.min(dictSize, effectiveMax);
+    if (knownUncompSize > 0 && knownUncompSize < targetCap) {
+        targetCap = Math.max(4096, knownUncompSize);
+    }
+    var initCap = Math.min(targetCap, knownUncompSize > 0 ? targetCap : (256 * 1024));
+    var dict = new Uint8Array(Math.max(4096, initCap));
+    var dictCap = dict.length;
+    var dictPos = 0;
+    var dictFull = 0;
+    var totalOut = 0;
+
+    var isMatch = new Uint16Array(192);
+    var isRep = new Uint16Array(12);
+    var isRepG0 = new Uint16Array(12);
+    var isRepG1 = new Uint16Array(12);
+    var isRepG2 = new Uint16Array(12);
+    var isRep0Long = new Uint16Array(192);
+    var posSlot = new Uint16Array(256);
+    var posSpecial = new Uint16Array(115);
+    var posAlign = new Uint16Array(16);
+    var lenChoice = new Uint16Array(2);
+    var lenLow = new Uint16Array(128);
+    var lenMid = new Uint16Array(128);
+    var lenHigh = new Uint16Array(256);
+    var repLenChoice = new Uint16Array(2);
+    var repLenLow = new Uint16Array(128);
+    var repLenMid = new Uint16Array(128);
+    var repLenHigh = new Uint16Array(256);
+    var litProbs = new Uint16Array(0x300);
+
+    var lc = 3;
+    var lp = 0;
+    var pb = 2;
+    var lpMask = 0;
+    var pbMask = 3;
+    var state = 0;
+    var rep0 = 0;
+    var rep1 = 0;
+    var rep2 = 0;
+    var rep3 = 0;
+    var hasProps = false;
+    var needStateReset = true;
+
+    function fill1024(arr) {
+        for (var i = 0; i < arr.length; i++) {
+            arr[i] = 1024;
+        }
+    }
+
+    function resetStateAndProbs() {
+        state = 0;
+        rep0 = 0;
+        rep1 = 0;
+        rep2 = 0;
+        rep3 = 0;
+        fill1024(isMatch);
+        fill1024(isRep);
+        fill1024(isRepG0);
+        fill1024(isRepG1);
+        fill1024(isRepG2);
+        fill1024(isRep0Long);
+        fill1024(posSlot);
+        fill1024(posSpecial);
+        fill1024(posAlign);
+        fill1024(lenChoice);
+        fill1024(lenLow);
+        fill1024(lenMid);
+        fill1024(lenHigh);
+        fill1024(repLenChoice);
+        fill1024(repLenLow);
+        fill1024(repLenMid);
+        fill1024(repLenHigh);
+        fill1024(litProbs);
+        needStateReset = false;
+    }
+
+    function ensureDictCapacity(extraBytes) {
+        if (dictCap >= targetCap || (dictFull + extraBytes) <= dictCap) {
+            return;
+        }
+        var nextCap = dictCap;
+        while (nextCap < targetCap && nextCap < (dictFull + extraBytes)) {
+            nextCap = Math.min(targetCap, nextCap * 2);
+        }
+        if (nextCap > dictCap) {
+            var nextDict = new Uint8Array(nextCap);
+            nextDict.set(dict.subarray(0, dictPos), 0);
+            dict = nextDict;
+            dictCap = nextCap;
+        }
+    }
+
+    return {
+        decodeNextChunk: function(buf, inPos, limit, outEmitFn, deltaState) {
+            if (inPos >= limit) {
+                return { err: 'Unexpected end of LZMA2 stream' };
+            }
+            var ctrl = buf[inPos++];
+            if (ctrl === 0x00) {
+                return { done: true, nextPos: inPos, produced: 0 };
+            }
+            if (ctrl === 0x01 || ctrl === 0x02) {
+                if (inPos + 2 > limit) {
+                    return { err: 'Truncated LZMA2 uncompressed chunk header' };
+                }
+                var uLen = ((buf[inPos] << 8) | buf[inPos + 1]) + 1;
+                inPos += 2;
+                if (inPos + uLen > limit) {
+                    return { err: 'Truncated LZMA2 uncompressed chunk payload' };
+                }
+                if ((totalOut + uLen) > effectiveMax) {
+                    return { err: 'XZ decompressed output exceeds safety limit' };
+                }
+                if (ctrl === 0x01) {
+                    dictPos = 0;
+                    dictFull = 0;
+                    needStateReset = true;
+                }
+                ensureDictCapacity(uLen);
+                var emitBufU = Buffer.allocUnsafe(uLen);
+                for (var ui = 0; ui < uLen; ui++) {
+                    var ub = buf[inPos++];
+                    dict[dictPos++] = ub;
+                    if (dictPos === dictCap) { dictPos = 0; }
+                    if (dictFull < dictCap) { dictFull++; }
+                    emitBufU[ui] = ub;
+                }
+                totalOut += uLen;
+                if (deltaState) {
+                    for (var dui = 0; dui < uLen; dui++) {
+                        var dbU = (emitBufU[dui] + deltaState.hist[(deltaState.pos - deltaState.dist) & 0xff]) & 0xff;
+                        deltaState.hist[deltaState.pos & 0xff] = dbU;
+                        deltaState.pos = (deltaState.pos + 1) & 0xff;
+                        emitBufU[dui] = dbU;
+                    }
+                }
+                outEmitFn(emitBufU);
+                return { done: false, nextPos: inPos, produced: uLen };
+            }
+            if (ctrl < 0x80) {
+                return { err: 'Invalid LZMA2 control byte: 0x' + ctrl.toString(16) };
+            }
+            var resetMode = (ctrl >>> 5) & 3;
+            if (inPos + 4 > limit) {
+                return { err: 'Truncated LZMA2 compressed chunk header' };
+            }
+            var uncompChunkSize = (((ctrl & 0x1f) << 16) | (buf[inPos] << 8) | buf[inPos + 1]) + 1;
+            var compChunkSize = ((buf[inPos + 2] << 8) | buf[inPos + 3]) + 1;
+            inPos += 4;
+            if ((totalOut + uncompChunkSize) > effectiveMax) {
+                return { err: 'XZ decompressed output exceeds safety limit' };
+            }
+            if (resetMode >= 2) {
+                if (inPos >= limit) {
+                    return { err: 'Truncated LZMA2 properties byte' };
+                }
+                var propByte = buf[inPos++];
+                if (propByte >= 225) {
+                    return { err: 'Invalid LZMA2 properties byte' };
+                }
+                lc = propByte % 9;
+                var remP = (propByte / 9) | 0;
+                lp = remP % 5;
+                pb = (remP / 5) | 0;
+                lpMask = (1 << lp) - 1;
+                pbMask = (1 << pb) - 1;
+                var neededLit = 0x300 << (lc + lp);
+                if (litProbs.length !== neededLit) {
+                    litProbs = new Uint16Array(neededLit);
+                }
+                hasProps = true;
+            } else if (!hasProps) {
+                return { err: 'LZMA2 chunk missing initial properties' };
+            }
+            if (resetMode === 3) {
+                dictPos = 0;
+                dictFull = 0;
+                resetStateAndProbs();
+            } else if (resetMode >= 1 || needStateReset) {
+                resetStateAndProbs();
+            }
+            var chunkEndInPos = inPos + compChunkSize;
+            if (chunkEndInPos > limit || compChunkSize < 5) {
+                return { err: 'Truncated LZMA2 compressed chunk payload' };
+            }
+            if (buf[inPos++] !== 0x00) {
+                return { err: 'Invalid LZMA2 range decoder leading byte' };
+            }
+            var code = (((buf[inPos] << 24) | (buf[inPos + 1] << 16) | (buf[inPos + 2] << 8) | buf[inPos + 3]) >>> 0);
+            inPos += 4;
+            var range = 0xffffffff >>> 0;
+
+            ensureDictCapacity(uncompChunkSize);
+            var outBuf = Buffer.allocUnsafe(uncompChunkSize);
+            var outIdx = 0;
+            var bound = 0;
+            var prob = 0;
+            var bit = 0;
+            var idx = 0;
+            var sym = 0;
+            var prevByte = dictFull > 0 ? dict[(dictPos === 0 ? dictCap : dictPos) - 1] : 0;
+
+            while (outIdx < uncompChunkSize) {
+                var posState = totalOut & pbMask;
+                idx = (state << 4) + posState;
+                prob = isMatch[idx];
+                bound = (range >>> 11) * prob;
+                if (code < bound) {
+                    range = bound >>> 0;
+                    isMatch[idx] = prob + ((2048 - prob) >>> 5);
+                    if (range < 0x01000000) {
+                        range = (range << 8) >>> 0;
+                        code = ((code << 8) | buf[inPos++]) >>> 0;
+                    }
+                    var litOffset = (((totalOut & lpMask) << lc) + (prevByte >>> (8 - lc))) * 0x300;
+                    sym = 1;
+                    if (state >= 7) {
+                        var matchDistIdx = dictPos - rep0 - 1;
+                        if (matchDistIdx < 0) { matchDistIdx += dictCap; }
+                        var matchByte = dict[matchDistIdx];
+                        while (sym < 0x100) {
+                            var matchBit = (matchByte >>> 7) & 1;
+                            matchByte = (matchByte << 1) & 0xff;
+                            idx = litOffset + ((1 + matchBit) << 8) + sym;
+                            prob = litProbs[idx];
+                            bound = (range >>> 11) * prob;
+                            if (code < bound) {
+                                range = bound >>> 0;
+                                litProbs[idx] = prob + ((2048 - prob) >>> 5);
+                                bit = 0;
+                            } else {
+                                range = (range - bound) >>> 0;
+                                code = (code - bound) >>> 0;
+                                litProbs[idx] = prob - (prob >>> 5);
+                                bit = 1;
+                            }
+                            if (range < 0x01000000) {
+                                range = (range << 8) >>> 0;
+                                code = ((code << 8) | buf[inPos++]) >>> 0;
+                            }
+                            sym = (sym << 1) | bit;
+                            if (bit !== matchBit) {
+                                break;
+                            }
+                        }
+                    }
+                    while (sym < 0x100) {
+                        idx = litOffset + sym;
+                        prob = litProbs[idx];
+                        bound = (range >>> 11) * prob;
+                        if (code < bound) {
+                            range = bound >>> 0;
+                            litProbs[idx] = prob + ((2048 - prob) >>> 5);
+                            sym = sym << 1;
+                        } else {
+                            range = (range - bound) >>> 0;
+                            code = (code - bound) >>> 0;
+                            litProbs[idx] = prob - (prob >>> 5);
+                            sym = (sym << 1) | 1;
+                        }
+                        if (range < 0x01000000) {
+                            range = (range << 8) >>> 0;
+                            code = ((code << 8) | buf[inPos++]) >>> 0;
+                        }
+                    }
+                    prevByte = sym & 0xff;
+                    dict[dictPos++] = prevByte;
+                    if (dictPos === dictCap) { dictPos = 0; }
+                    if (dictFull < dictCap) { dictFull++; }
+                    outBuf[outIdx++] = prevByte;
+                    totalOut++;
+                    state = state < 4 ? 0 : (state < 10 ? state - 3 : state - 6);
+                } else {
+                    range = (range - bound) >>> 0;
+                    code = (code - bound) >>> 0;
+                    isMatch[idx] = prob - (prob >>> 5);
+                    if (range < 0x01000000) {
+                        range = (range << 8) >>> 0;
+                        code = ((code << 8) | buf[inPos++]) >>> 0;
+                    }
+                    var matchLen = 0;
+                    var needDistDecode = false;
+                    prob = isRep[state];
+                    bound = (range >>> 11) * prob;
+                    if (code < bound) {
+                        range = bound >>> 0;
+                        isRep[state] = prob + ((2048 - prob) >>> 5);
+                        if (range < 0x01000000) {
+                            range = (range << 8) >>> 0;
+                            code = ((code << 8) | buf[inPos++]) >>> 0;
+                        }
+                        rep3 = rep2;
+                        rep2 = rep1;
+                        rep1 = rep0;
+                        state = state < 7 ? 7 : 10;
+                        needDistDecode = true;
+                        prob = lenChoice[0];
+                        bound = (range >>> 11) * prob;
+                        if (code < bound) {
+                            range = bound >>> 0;
+                            lenChoice[0] = prob + ((2048 - prob) >>> 5);
+                            if (range < 0x01000000) { range = (range << 8) >>> 0; code = ((code << 8) | buf[inPos++]) >>> 0; }
+                            sym = 1;
+                            var loOff = posState << 3;
+                            for (var bl1 = 0; bl1 < 3; bl1++) {
+                                idx = loOff + sym;
+                                prob = lenLow[idx];
+                                bound = (range >>> 11) * prob;
+                                if (code < bound) {
+                                    range = bound >>> 0;
+                                    lenLow[idx] = prob + ((2048 - prob) >>> 5);
+                                    sym = sym << 1;
+                                } else {
+                                    range = (range - bound) >>> 0;
+                                    code = (code - bound) >>> 0;
+                                    lenLow[idx] = prob - (prob >>> 5);
+                                    sym = (sym << 1) | 1;
+                                }
+                                if (range < 0x01000000) { range = (range << 8) >>> 0; code = ((code << 8) | buf[inPos++]) >>> 0; }
+                            }
+                            matchLen = (sym - 8) + 2;
+                        } else {
+                            range = (range - bound) >>> 0;
+                            code = (code - bound) >>> 0;
+                            lenChoice[0] = prob - (prob >>> 5);
+                            if (range < 0x01000000) { range = (range << 8) >>> 0; code = ((code << 8) | buf[inPos++]) >>> 0; }
+                            prob = lenChoice[1];
+                            bound = (range >>> 11) * prob;
+                            if (code < bound) {
+                                range = bound >>> 0;
+                                lenChoice[1] = prob + ((2048 - prob) >>> 5);
+                                if (range < 0x01000000) { range = (range << 8) >>> 0; code = ((code << 8) | buf[inPos++]) >>> 0; }
+                                sym = 1;
+                                var midOff = posState << 3;
+                                for (var bl2 = 0; bl2 < 3; bl2++) {
+                                    idx = midOff + sym;
+                                    prob = lenMid[idx];
+                                    bound = (range >>> 11) * prob;
+                                    if (code < bound) {
+                                        range = bound >>> 0;
+                                        lenMid[idx] = prob + ((2048 - prob) >>> 5);
+                                        sym = sym << 1;
+                                    } else {
+                                        range = (range - bound) >>> 0;
+                                        code = (code - bound) >>> 0;
+                                        lenMid[idx] = prob - (prob >>> 5);
+                                        sym = (sym << 1) | 1;
+                                    }
+                                    if (range < 0x01000000) { range = (range << 8) >>> 0; code = ((code << 8) | buf[inPos++]) >>> 0; }
+                                }
+                                matchLen = (sym - 8) + 10;
+                            } else {
+                                range = (range - bound) >>> 0;
+                                code = (code - bound) >>> 0;
+                                lenChoice[1] = prob - (prob >>> 5);
+                                if (range < 0x01000000) { range = (range << 8) >>> 0; code = ((code << 8) | buf[inPos++]) >>> 0; }
+                                sym = 1;
+                                for (var bl3 = 0; bl3 < 8; bl3++) {
+                                    prob = lenHigh[sym];
+                                    bound = (range >>> 11) * prob;
+                                    if (code < bound) {
+                                        range = bound >>> 0;
+                                        lenHigh[sym] = prob + ((2048 - prob) >>> 5);
+                                        sym = sym << 1;
+                                    } else {
+                                        range = (range - bound) >>> 0;
+                                        code = (code - bound) >>> 0;
+                                        lenHigh[sym] = prob - (prob >>> 5);
+                                        sym = (sym << 1) | 1;
+                                    }
+                                    if (range < 0x01000000) { range = (range << 8) >>> 0; code = ((code << 8) | buf[inPos++]) >>> 0; }
+                                }
+                                matchLen = (sym - 256) + 18;
+                            }
+                        }
+                    } else {
+                        range = (range - bound) >>> 0;
+                        code = (code - bound) >>> 0;
+                        isRep[state] = prob - (prob >>> 5);
+                        if (range < 0x01000000) { range = (range << 8) >>> 0; code = ((code << 8) | buf[inPos++]) >>> 0; }
+                        var isShortRep = false;
+                        prob = isRepG0[state];
+                        bound = (range >>> 11) * prob;
+                        if (code < bound) {
+                            range = bound >>> 0;
+                            isRepG0[state] = prob + ((2048 - prob) >>> 5);
+                            if (range < 0x01000000) { range = (range << 8) >>> 0; code = ((code << 8) | buf[inPos++]) >>> 0; }
+                            idx = (state << 4) + posState;
+                            prob = isRep0Long[idx];
+                            bound = (range >>> 11) * prob;
+                            if (code < bound) {
+                                range = bound >>> 0;
+                                isRep0Long[idx] = prob + ((2048 - prob) >>> 5);
+                                if (range < 0x01000000) { range = (range << 8) >>> 0; code = ((code << 8) | buf[inPos++]) >>> 0; }
+                                state = state < 7 ? 9 : 11;
+                                matchLen = 1;
+                                isShortRep = true;
+                            } else {
+                                range = (range - bound) >>> 0;
+                                code = (code - bound) >>> 0;
+                                isRep0Long[idx] = prob - (prob >>> 5);
+                                if (range < 0x01000000) { range = (range << 8) >>> 0; code = ((code << 8) | buf[inPos++]) >>> 0; }
+                            }
+                        } else {
+                            range = (range - bound) >>> 0;
+                            code = (code - bound) >>> 0;
+                            isRepG0[state] = prob - (prob >>> 5);
+                            if (range < 0x01000000) { range = (range << 8) >>> 0; code = ((code << 8) | buf[inPos++]) >>> 0; }
+                            var tmpDist;
+                            prob = isRepG1[state];
+                            bound = (range >>> 11) * prob;
+                            if (code < bound) {
+                                range = bound >>> 0;
+                                isRepG1[state] = prob + ((2048 - prob) >>> 5);
+                                if (range < 0x01000000) { range = (range << 8) >>> 0; code = ((code << 8) | buf[inPos++]) >>> 0; }
+                                tmpDist = rep1;
+                            } else {
+                                range = (range - bound) >>> 0;
+                                code = (code - bound) >>> 0;
+                                isRepG1[state] = prob - (prob >>> 5);
+                                if (range < 0x01000000) { range = (range << 8) >>> 0; code = ((code << 8) | buf[inPos++]) >>> 0; }
+                                prob = isRepG2[state];
+                                bound = (range >>> 11) * prob;
+                                if (code < bound) {
+                                    range = bound >>> 0;
+                                    isRepG2[state] = prob + ((2048 - prob) >>> 5);
+                                    if (range < 0x01000000) { range = (range << 8) >>> 0; code = ((code << 8) | buf[inPos++]) >>> 0; }
+                                    tmpDist = rep2;
+                                } else {
+                                    range = (range - bound) >>> 0;
+                                    code = (code - bound) >>> 0;
+                                    isRepG2[state] = prob - (prob >>> 5);
+                                    if (range < 0x01000000) { range = (range << 8) >>> 0; code = ((code << 8) | buf[inPos++]) >>> 0; }
+                                    tmpDist = rep3;
+                                    rep3 = rep2;
+                                }
+                                rep2 = rep1;
+                            }
+                            rep1 = rep0;
+                            rep0 = tmpDist;
+                        }
+                        if (!isShortRep) {
+                            state = state < 7 ? 8 : 11;
+                            prob = repLenChoice[0];
+                            bound = (range >>> 11) * prob;
+                            if (code < bound) {
+                                range = bound >>> 0;
+                                repLenChoice[0] = prob + ((2048 - prob) >>> 5);
+                                if (range < 0x01000000) { range = (range << 8) >>> 0; code = ((code << 8) | buf[inPos++]) >>> 0; }
+                                sym = 1;
+                                var rLoOff = posState << 3;
+                                for (var rbl1 = 0; rbl1 < 3; rbl1++) {
+                                    idx = rLoOff + sym;
+                                    prob = repLenLow[idx];
+                                    bound = (range >>> 11) * prob;
+                                    if (code < bound) {
+                                        range = bound >>> 0;
+                                        repLenLow[idx] = prob + ((2048 - prob) >>> 5);
+                                        sym = sym << 1;
+                                    } else {
+                                        range = (range - bound) >>> 0;
+                                        code = (code - bound) >>> 0;
+                                        repLenLow[idx] = prob - (prob >>> 5);
+                                        sym = (sym << 1) | 1;
+                                    }
+                                    if (range < 0x01000000) { range = (range << 8) >>> 0; code = ((code << 8) | buf[inPos++]) >>> 0; }
+                                }
+                                matchLen = (sym - 8) + 2;
+                            } else {
+                                range = (range - bound) >>> 0;
+                                code = (code - bound) >>> 0;
+                                repLenChoice[0] = prob - (prob >>> 5);
+                                if (range < 0x01000000) { range = (range << 8) >>> 0; code = ((code << 8) | buf[inPos++]) >>> 0; }
+                                prob = repLenChoice[1];
+                                bound = (range >>> 11) * prob;
+                                if (code < bound) {
+                                    range = bound >>> 0;
+                                    repLenChoice[1] = prob + ((2048 - prob) >>> 5);
+                                    if (range < 0x01000000) { range = (range << 8) >>> 0; code = ((code << 8) | buf[inPos++]) >>> 0; }
+                                    sym = 1;
+                                    var rMidOff = posState << 3;
+                                    for (var rbl2 = 0; rbl2 < 3; rbl2++) {
+                                        idx = rMidOff + sym;
+                                        prob = repLenMid[idx];
+                                        bound = (range >>> 11) * prob;
+                                        if (code < bound) {
+                                            range = bound >>> 0;
+                                            repLenMid[idx] = prob + ((2048 - prob) >>> 5);
+                                            sym = sym << 1;
+                                        } else {
+                                            range = (range - bound) >>> 0;
+                                            code = (code - bound) >>> 0;
+                                            repLenMid[idx] = prob - (prob >>> 5);
+                                            sym = (sym << 1) | 1;
+                                        }
+                                        if (range < 0x01000000) { range = (range << 8) >>> 0; code = ((code << 8) | buf[inPos++]) >>> 0; }
+                                    }
+                                    matchLen = (sym - 8) + 10;
+                                } else {
+                                    range = (range - bound) >>> 0;
+                                    code = (code - bound) >>> 0;
+                                    repLenChoice[1] = prob - (prob >>> 5);
+                                    if (range < 0x01000000) { range = (range << 8) >>> 0; code = ((code << 8) | buf[inPos++]) >>> 0; }
+                                    sym = 1;
+                                    for (var rbl3 = 0; rbl3 < 8; rbl3++) {
+                                        prob = repLenHigh[sym];
+                                        bound = (range >>> 11) * prob;
+                                        if (code < bound) {
+                                            range = bound >>> 0;
+                                            repLenHigh[sym] = prob + ((2048 - prob) >>> 5);
+                                            sym = sym << 1;
+                                        } else {
+                                            range = (range - bound) >>> 0;
+                                            code = (code - bound) >>> 0;
+                                            repLenHigh[sym] = prob - (prob >>> 5);
+                                            sym = (sym << 1) | 1;
+                                        }
+                                        if (range < 0x01000000) { range = (range << 8) >>> 0; code = ((code << 8) | buf[inPos++]) >>> 0; }
+                                    }
+                                    matchLen = (sym - 256) + 18;
+                                }
+                            }
+                        }
+                    }
+
+                    if (needDistDecode) {
+                        var lenToPos = (matchLen - 2) < 4 ? (matchLen - 2) : 3;
+                        var psOff = lenToPos << 6;
+                        sym = 1;
+                        for (var bp = 0; bp < 6; bp++) {
+                            idx = psOff + sym;
+                            prob = posSlot[idx];
+                            bound = (range >>> 11) * prob;
+                            if (code < bound) {
+                                range = bound >>> 0;
+                                posSlot[idx] = prob + ((2048 - prob) >>> 5);
+                                sym = sym << 1;
+                            } else {
+                                range = (range - bound) >>> 0;
+                                code = (code - bound) >>> 0;
+                                posSlot[idx] = prob - (prob >>> 5);
+                                sym = (sym << 1) | 1;
+                            }
+                            if (range < 0x01000000) { range = (range << 8) >>> 0; code = ((code << 8) | buf[inPos++]) >>> 0; }
+                        }
+                        var slot = sym - 64;
+                        if (slot < 4) {
+                            rep0 = slot;
+                        } else {
+                            var numDirect = (slot >>> 1) - 1;
+                            var distBase = (2 | (slot & 1)) << numDirect;
+                            if (slot < 14) {
+                                var specOff = distBase - slot;
+                                var mRev = 1;
+                                var addSpec = 0;
+                                for (var bs = 0; bs < numDirect; bs++) {
+                                    idx = specOff + mRev;
+                                    prob = posSpecial[idx];
+                                    bound = (range >>> 11) * prob;
+                                    if (code < bound) {
+                                        range = bound >>> 0;
+                                        posSpecial[idx] = prob + ((2048 - prob) >>> 5);
+                                        mRev = mRev << 1;
+                                    } else {
+                                        range = (range - bound) >>> 0;
+                                        code = (code - bound) >>> 0;
+                                        posSpecial[idx] = prob - (prob >>> 5);
+                                        mRev = (mRev << 1) | 1;
+                                        addSpec |= (1 << bs);
+                                    }
+                                    if (range < 0x01000000) { range = (range << 8) >>> 0; code = ((code << 8) | buf[inPos++]) >>> 0; }
+                                }
+                                rep0 = distBase + addSpec;
+                            } else {
+                                var directVal = 0;
+                                var directCnt = numDirect - 4;
+                                for (var bd = 0; bd < directCnt; bd++) {
+                                    range = range >>> 1;
+                                    directVal = directVal << 1;
+                                    if (code >= range) {
+                                        code = (code - range) >>> 0;
+                                        directVal |= 1;
+                                    }
+                                    if (range < 0x01000000) { range = (range << 8) >>> 0; code = ((code << 8) | buf[inPos++]) >>> 0; }
+                                }
+                                var mAlign = 1;
+                                var alignVal = 0;
+                                for (var ba = 0; ba < 4; ba++) {
+                                    prob = posAlign[mAlign];
+                                    bound = (range >>> 11) * prob;
+                                    if (code < bound) {
+                                        range = bound >>> 0;
+                                        posAlign[mAlign] = prob + ((2048 - prob) >>> 5);
+                                        mAlign = mAlign << 1;
+                                    } else {
+                                        range = (range - bound) >>> 0;
+                                        code = (code - bound) >>> 0;
+                                        posAlign[mAlign] = prob - (prob >>> 5);
+                                        mAlign = (mAlign << 1) | 1;
+                                        alignVal |= (1 << ba);
+                                    }
+                                    if (range < 0x01000000) { range = (range << 8) >>> 0; code = ((code << 8) | buf[inPos++]) >>> 0; }
+                                }
+                                rep0 = ((distBase >>> 0) + ((directVal << 4) >>> 0) + alignVal) >>> 0;
+                            }
+                        }
+                    }
+
+                    if (rep0 >= dictFull || (outIdx + matchLen) > uncompChunkSize) {
+                        return { err: 'Corrupt LZMA2 match distance or length' };
+                    }
+                    var copySrc = dictPos - rep0 - 1;
+                    if (copySrc < 0) { copySrc += dictCap; }
+                    for (var ci = 0; ci < matchLen; ci++) {
+                        prevByte = dict[copySrc++];
+                        if (copySrc === dictCap) { copySrc = 0; }
+                        dict[dictPos++] = prevByte;
+                        if (dictPos === dictCap) { dictPos = 0; }
+                        if (dictFull < dictCap) { dictFull++; }
+                        outBuf[outIdx++] = prevByte;
+                        totalOut++;
+                    }
+                }
+            }
+
+            if (deltaState) {
+                for (var dci = 0; dci < uncompChunkSize; dci++) {
+                    var dbC = (outBuf[dci] + deltaState.hist[(deltaState.pos - deltaState.dist) & 0xff]) & 0xff;
+                    deltaState.hist[deltaState.pos & 0xff] = dbC;
+                    deltaState.pos = (deltaState.pos + 1) & 0xff;
+                    outBuf[dci] = dbC;
+                }
+            }
+            outEmitFn(outBuf);
+            return { done: false, nextPos: chunkEndInPos, produced: uncompChunkSize };
+        }
+    };
+}
+
+function decompressXzToChunks(rawBuf, opts, onChunk, onDone) {
+    var options = (typeof opts === 'number') ? { maxOutputBytes: opts } : (opts || {});
+    var maxOutputBytes = Math.max(64, Number(options.maxOutputBytes) || (120 * 1024 * 1024));
+    var yieldEveryBytes = Math.max(32768, Number(options.yieldEveryBytes) || (256 * 1024));
+    var syncMode = Boolean(options.sync);
+    var isAbortedFn = typeof options.isAborted === 'function' ? options.isAborted : null;
+    if (!isXzMagicBuffer(rawBuf) || rawBuf.length < 24) {
+        onDone(new Error('Invalid XZ stream header'));
+        return;
+    }
+    var bufLen = rawBuf.length;
+    var pos = 0;
+    var totalEmitted = 0;
+    var checkSize = 0;
+    var activeBlock = null;
+    var streamState = 'header';
+    var finished = false;
+
+    function finishErr(msg) {
+        if (finished) { return; }
+        finished = true;
+        onDone(new Error(msg || 'XZ decompression failed'));
+    }
+
+    function finishOk() {
+        if (finished) { return; }
+        finished = true;
+        onDone(null, totalEmitted);
+    }
+
+    function parseStreamHeader() {
+        while (pos + 4 <= bufLen && rawBuf[pos] === 0 && rawBuf[pos + 1] === 0 && rawBuf[pos + 2] === 0 && rawBuf[pos + 3] === 0) {
+            pos += 4;
+        }
+        if (pos >= bufLen) {
+            finishOk();
+            return false;
+        }
+        if (pos + 12 > bufLen ||
+            rawBuf[pos] !== 0xfd || rawBuf[pos + 1] !== 0x37 || rawBuf[pos + 2] !== 0x7a ||
+            rawBuf[pos + 3] !== 0x58 || rawBuf[pos + 4] !== 0x5a || rawBuf[pos + 5] !== 0x00) {
+            finishErr('Invalid XZ stream magic');
+            return false;
+        }
+        if (rawBuf[pos + 6] !== 0x00 || (rawBuf[pos + 7] & 0xf0) !== 0x00) {
+            finishErr('Unsupported XZ stream flags');
+            return false;
+        }
+        var hdrCrc = rawBuf.readUInt32LE(pos + 8);
+        if (computeXzCrc32(rawBuf, pos + 6, 2) !== hdrCrc) {
+            finishErr('XZ stream header CRC32 mismatch');
+            return false;
+        }
+        checkSize = getXzCheckSize(rawBuf[pos + 7] & 0x0f);
+        pos += 12;
+        streamState = 'blockHeader';
+        return true;
+    }
+
+    function parseBlockHeader() {
+        if (pos >= bufLen) {
+            finishErr('Unexpected EOF before XZ block');
+            return false;
+        }
+        var encSize = rawBuf[pos];
+        if (encSize === 0x00) {
+            streamState = 'index';
+            return true;
+        }
+        var blockHdrSize = (encSize + 1) * 4;
+        if (pos + blockHdrSize > bufLen) {
+            finishErr('Truncated XZ block header');
+            return false;
+        }
+        var bCrc = rawBuf.readUInt32LE(pos + blockHdrSize - 4);
+        if (computeXzCrc32(rawBuf, pos, blockHdrSize - 4) !== bCrc) {
+            finishErr('XZ block header CRC32 mismatch');
+            return false;
+        }
+        var flags = rawBuf[pos + 1];
+        if ((flags & 0x3c) !== 0) {
+            finishErr('Unsupported XZ block header flags');
+            return false;
+        }
+        var numFilters = (flags & 0x03) + 1;
+        var hasCompSize = (flags & 0x40) !== 0;
+        var hasUncompSize = (flags & 0x80) !== 0;
+        var p = pos + 2;
+        var hdrEnd = pos + blockHdrSize - 4;
+        var expectedUncompSize = 0;
+        if (hasCompSize) {
+            var csV = readXzVarint(rawBuf, p, hdrEnd);
+            if (!csV) { finishErr('Invalid XZ block compressed size'); return false; }
+            p = csV.nextPos;
+        }
+        if (hasUncompSize) {
+            var usV = readXzVarint(rawBuf, p, hdrEnd);
+            if (!usV) { finishErr('Invalid XZ block uncompressed size'); return false; }
+            expectedUncompSize = usV.value;
+            p = usV.nextPos;
+            if ((totalEmitted + expectedUncompSize) > maxOutputBytes) {
+                finishErr('XZ decompressed size exceeds safety limit');
+                return false;
+            }
+        }
+        var lzma2DictSize = 0;
+        var deltaState = null;
+        for (var fi = 0; fi < numFilters; fi++) {
+            var fidV = readXzVarint(rawBuf, p, hdrEnd);
+            if (!fidV) { finishErr('Invalid XZ filter ID'); return false; }
+            p = fidV.nextPos;
+            var fPropLenV = readXzVarint(rawBuf, p, hdrEnd);
+            if (!fPropLenV || (p + fPropLenV.value) > hdrEnd) {
+                finishErr('Invalid XZ filter properties');
+                return false;
+            }
+            p = fPropLenV.nextPos;
+            if (fidV.value === 0x21) {
+                if (fPropLenV.value !== 1) { finishErr('Invalid LZMA2 filter properties length'); return false; }
+                var dBits = rawBuf[p] & 0x3f;
+                if (dBits > 40) { finishErr('Invalid LZMA2 dictionary size'); return false; }
+                lzma2DictSize = (dBits === 40) ? 0xffffffff : ((2 | (dBits & 1)) * Math.pow(2, (dBits >>> 1) + 11));
+            } else if (fidV.value === 0x03) {
+                if (fPropLenV.value !== 1) { finishErr('Invalid Delta filter properties length'); return false; }
+                deltaState = { dist: (rawBuf[p] & 0xff) + 1, hist: new Uint8Array(256), pos: 0 };
+            } else {
+                finishErr('Unsupported XZ filter ID: 0x' + fidV.value.toString(16));
+                return false;
+            }
+            p += fPropLenV.value;
+        }
+        if (!lzma2DictSize) {
+            finishErr('XZ block missing LZMA2 filter');
+            return false;
+        }
+        pos += blockHdrSize;
+        activeBlock = {
+            dataStart: pos,
+            decoder: createXzLzma2Decoder(lzma2DictSize, expectedUncompSize, maxOutputBytes - totalEmitted),
+            deltaState: deltaState
+        };
+        streamState = 'blockData';
+        return true;
+    }
+
+    function parseIndexAndFooter() {
+        if (pos >= bufLen || rawBuf[pos] !== 0x00) {
+            finishErr('Invalid XZ index indicator');
+            return false;
+        }
+        var idxStart = pos;
+        pos++;
+        var numRecV = readXzVarint(rawBuf, pos, bufLen);
+        if (!numRecV) { finishErr('Invalid XZ index record count'); return false; }
+        pos = numRecV.nextPos;
+        for (var r = 0; r < numRecV.value; r++) {
+            var uPadV = readXzVarint(rawBuf, pos, bufLen);
+            if (!uPadV) { finishErr('Invalid XZ index record'); return false; }
+            pos = uPadV.nextPos;
+            var uSzV = readXzVarint(rawBuf, pos, bufLen);
+            if (!uSzV) { finishErr('Invalid XZ index record'); return false; }
+            pos = uSzV.nextPos;
+        }
+        while (((pos - idxStart) & 3) !== 0 && pos < bufLen) {
+            pos++;
+        }
+        if (pos + 4 + 12 > bufLen) {
+            finishErr('Truncated XZ index or footer');
+            return false;
+        }
+        pos += 4;
+        if (rawBuf[pos + 10] !== 0x59 || rawBuf[pos + 11] !== 0x5a) {
+            finishErr('Invalid XZ stream footer magic');
+            return false;
+        }
+        pos += 12;
+        streamState = 'header';
+        return true;
+    }
+
+    function runSlice() {
+        var sliceBytes = 0;
+        while (!finished) {
+            if (isAbortedFn && isAbortedFn()) {
+                finishErr('XZ decompression aborted');
+                return;
+            }
+            if (streamState === 'header') {
+                if (!parseStreamHeader()) { return; }
+            } else if (streamState === 'blockHeader') {
+                if (!parseBlockHeader()) { return; }
+            } else if (streamState === 'blockData') {
+                var step = activeBlock.decoder.decodeNextChunk(rawBuf, pos, bufLen, function(chunkBuf) {
+                    if (finished) { return; }
+                    totalEmitted += chunkBuf.length;
+                    if (totalEmitted > maxOutputBytes) {
+                        finishErr('XZ decompressed output exceeds limit (' + maxOutputBytes + ' bytes)');
+                        return;
+                    }
+                    sliceBytes += chunkBuf.length;
+                    if (onChunk(chunkBuf) === false) {
+                        finishErr('XZ decompression stopped by consumer');
+                        return;
+                    }
+                }, activeBlock.deltaState);
+                if (finished) { return; }
+                if (step.err) {
+                    finishErr(step.err);
+                    return;
+                }
+                pos = step.nextPos;
+                if (step.done) {
+                    var compBytes = pos - activeBlock.dataStart;
+                    var padLen = (4 - (compBytes & 3)) & 3;
+                    pos += padLen + checkSize;
+                    if (pos > bufLen) {
+                        finishErr('Truncated XZ block check');
+                        return;
+                    }
+                    activeBlock = null;
+                    streamState = 'blockHeader';
+                } else if (!syncMode && sliceBytes >= yieldEveryBytes) {
+                    setImmediate(runSlice);
+                    return;
+                }
+            } else if (streamState === 'index') {
+                if (!parseIndexAndFooter()) { return; }
+            }
+        }
+    }
+
+    runSlice();
+}
+
+function decompressXzBuffer(rawBuf, opts, callback) {
+    if (typeof opts === 'function') {
+        callback = opts;
+        opts = {};
+    }
+    var chunks = [];
+    decompressXzToChunks(rawBuf, opts, function(chunkBuf) {
+        chunks.push(chunkBuf);
+    }, function(err) {
+        if (err) {
+            callback(err, null);
+            return;
+        }
+        callback(null, chunks.length === 1 ? chunks[0] : Buffer.concat(chunks));
+    });
+}
+
 function extractFirstTextEntryFromZipBuffer(zipBuf, callback) {
     try {
         var entries = [];
@@ -4095,7 +5654,7 @@ function extractFirstTextEntryFromZipBuffer(zipBuf, callback) {
             });
         }
         var chosen = null;
-        var preferredRe = /\.(xml|xmltv|m3u8?|txt|gz)$/i;
+        var preferredRe = /\.(xml|xmltv|m3u8?|txt|gz|xz)$/i;
         for (var i = 0; i < entries.length; i++) {
             var ent = entries[i];
             var nm = String(ent.name || '');
@@ -4158,6 +5717,17 @@ function decompressArchiveOrEncodingBuffer(rawBuf, encoding, callback) {
                         return;
                     }
                     unwrapMagic(decGz);
+                });
+                return;
+            }
+            if (isXzMagicBuffer(buf)) {
+                passesLeft--;
+                decompressXzBuffer(buf, { maxOutputBytes: 120 * 1024 * 1024 }, function(errXz, decXz) {
+                    if (errXz || !decXz) {
+                        callback(buf);
+                        return;
+                    }
+                    unwrapMagic(decXz);
                 });
                 return;
             }
@@ -4607,9 +6177,15 @@ function createStreamingXmltvParser(nowSecOverride, filterTokenList) {
         var lowBuf = buf.toLowerCase();
         var cursor = 0;
         var len = buf.length;
+        var nextCh = lowBuf.indexOf('<channel', 0);
+        var nextPr = lowBuf.indexOf('<programme', 0);
         while (cursor < len) {
-            var nextCh = lowBuf.indexOf('<channel', cursor);
-            var nextPr = lowBuf.indexOf('<programme', cursor);
+            if (nextCh !== -1 && nextCh < cursor) {
+                nextCh = lowBuf.indexOf('<channel', cursor);
+            }
+            if (nextPr !== -1 && nextPr < cursor) {
+                nextPr = lowBuf.indexOf('<programme', cursor);
+            }
             var tagPos = -1;
             var isProg = false;
             if (nextCh !== -1 && (nextPr === -1 || nextCh < nextPr)) {
@@ -4765,8 +6341,9 @@ function getCandidateUrls(rawPortal, search, mac) {
         clean = 'http://' + clean;
     }
     var qs = search || '';
-    if (qs && qs.charAt(0) !== '?') {
-        qs = '?' + qs.replace(/^\/+/, '');
+    if (qs) {
+        var trimmedQs = qs.replace(/^[\/\?]+/, '');
+        qs = trimmedQs ? ('?' + trimmedQs) : '';
     }
     var portalKey = normalizePortalKey(rawPortal, mac);
     var list = [];
@@ -5709,6 +7286,7 @@ function proxyVideoStream(streamUrl, clientReq, clientRes, redirectsLeft, origin
                     }
                 });
             } else {
+                committedToClient = true;
                 if (!clientRes.headersSent) {
                     clientRes.writeHead(upRes.statusCode || 200, resHeaders);
                 }
@@ -5725,12 +7303,13 @@ function proxyVideoStream(streamUrl, clientReq, clientRes, redirectsLeft, origin
                         }, 500);
                     }
                 });
-                pipeWithHighThroughputBuffer(upRes, clientRes, STREAM_PIPE_HWM_BYTES);
+                pipeWithHighThroughputBuffer(upRes, clientRes, isVodStream ? 1048576 : STREAM_PIPE_HWM_BYTES);
             }
 
             upRes.on('end', function() {
                 unbindStreamAbort();
                 unregisterLiveStreamAbort(forceAbortLiveHandle);
+                clearVodOpenRangeTrack();
                 clearFirstByteGuard();
                 if (telemetryFlushTimer) {
                     clearTimeout(telemetryFlushTimer);
@@ -5743,6 +7322,7 @@ function proxyVideoStream(streamUrl, clientReq, clientRes, redirectsLeft, origin
             });
             upRes.on('close', function() {
                 unregisterLiveStreamAbort(forceAbortLiveHandle);
+                clearVodOpenRangeTrack();
                 clearFirstByteGuard();
                 if (telemetryFlushTimer) {
                     clearTimeout(telemetryFlushTimer);
@@ -5768,6 +7348,7 @@ function proxyVideoStream(streamUrl, clientReq, clientRes, redirectsLeft, origin
             streamAborted = true;
             unbindStreamAbort();
             unregisterLiveStreamAbort(forceAbortLiveHandle);
+            clearVodOpenRangeTrack();
             clearFirstByteGuard();
             recordStreamTelemetry(streamKey, streamUrl, { err: new Error('Stream upstream timeout') });
             try {
@@ -5783,6 +7364,7 @@ function proxyVideoStream(streamUrl, clientReq, clientRes, redirectsLeft, origin
             streamAborted = true;
             unbindStreamAbort();
             unregisterLiveStreamAbort(forceAbortLiveHandle);
+            clearVodOpenRangeTrack();
             clearFirstByteGuard();
             recordStreamTelemetry(streamKey, streamUrl, { err: e });
             forceDestroyClientRes(502);
@@ -6810,7 +8392,14 @@ function startProxyServer(port) {
                             return;
                         }
                         if (parsedCfg.action === 'upload_subtitle') {
-                            var subCheck = validateAndNormalizeSubtitleUpload(parsedCfg.fileName, parsedCfg.rawText, parsedCfg.name);
+                            var uploadSubText = parsedCfg.rawText;
+                            if (typeof parsedCfg.rawBase64 === 'string' && parsedCfg.rawBase64.length > 0) {
+                                try {
+                                    var decodedUpBuf = Buffer.from(parsedCfg.rawBase64, 'base64');
+                                    uploadSubText = decodeSubtitleBufferSmart(decodedUpBuf, parsedCfg.lang || '');
+                                } catch (eB64Sub) {}
+                            }
+                            var subCheck = validateAndNormalizeSubtitleUpload(parsedCfg.fileName, uploadSubText, parsedCfg.name);
                             if (!subCheck.ok) {
                                 res.writeHead(400, { 'Content-Type': 'application/json' });
                                 res.end(JSON.stringify({ ok: false, error: subCheck.error }));
@@ -7338,7 +8927,7 @@ function startProxyServer(port) {
                     method: 'POST',
                     maxBytes: 65536,
                     timeoutMs: 8000,
-                    userAgent: 'VortixTV v2.2.9',
+                    userAgent: 'VortixTV v2.3.0',
                     headers: { 'Api-Key': apiKey, 'Content-Type': 'application/json', 'Accept': 'application/json' },
                     bodyText: JSON.stringify({ username: username, password: password })
                 }, function(lErr, lRes) {
@@ -7405,7 +8994,7 @@ function startProxyServer(port) {
                     fetchUrlBufferSafe('https://opensubtitles-v3.strem.io/subtitles/' + stremPath, {
                         maxBytes: 2097152,
                         timeoutMs: 9000,
-                        userAgent: 'VortixTV/2.2.9',
+                        userAgent: 'VortixTV/2.3.0',
                         headers: { 'Accept': 'application/json' }
                     }, function(sErr, sRes) {
                         if (sErr || !sRes || sRes.statusCode >= 400) {
@@ -7460,7 +9049,7 @@ function startProxyServer(port) {
                     fetchUrlBufferSafe(cmUrl, {
                         maxBytes: 1048576,
                         timeoutMs: 7000,
-                        userAgent: 'VortixTV/2.2.9',
+                        userAgent: 'VortixTV/2.3.0',
                         headers: { 'Accept': 'application/json' }
                     }, function(cErr, cRes) {
                         var pickedImdb = '';
@@ -7519,7 +9108,7 @@ function startProxyServer(port) {
                 fetchUrlBufferSafe(v1Url, {
                     maxBytes: 1048576,
                     timeoutMs: 7000,
-                    userAgent: 'VortixTV v2.2.9',
+                    userAgent: 'VortixTV v2.3.0',
                     headers: v1Hdrs
                 }, function(osErr, osRes) {
                     if (osErr || !osRes || osRes.statusCode >= 400) {
@@ -7581,7 +9170,7 @@ function startProxyServer(port) {
                     method: 'POST',
                     maxBytes: 262144,
                     timeoutMs: 8000,
-                    userAgent: 'VortixTV v2.2.9',
+                    userAgent: 'VortixTV v2.3.0',
                     headers: dlHeaders,
                     bodyText: JSON.stringify({ file_id: Number(dlFileId) })
                 }, function(dlLinkErr, dlLinkRes) {
@@ -7621,7 +9210,7 @@ function startProxyServer(port) {
                             res.end(JSON.stringify({ ok: false, error: 'Missing subtitle download link' }));
                             return;
                         }
-                        fetchUrlBufferSafe(String(linkJson.link), { maxBytes: 5242880, timeoutMs: 8000, userAgent: 'VortixTV v2.2.9' }, function(fErr, fRes) {
+                        fetchUrlBufferSafe(String(linkJson.link), { maxBytes: 5242880, timeoutMs: 8000, userAgent: 'VortixTV v2.3.0' }, function(fErr, fRes) {
                             if (fErr || !fRes || fRes.statusCode >= 400) {
                                 res.writeHead(502, { 'Content-Type': 'application/json' });
                                 res.end(JSON.stringify({ ok: false, error: fErr ? fErr.message : ('Download failed HTTP ' + (fRes ? fRes.statusCode : 0)) }));
@@ -7641,7 +9230,7 @@ function startProxyServer(port) {
                 res.end(JSON.stringify({ ok: false, error: 'Missing direct subtitle download URL or OpenSubtitles API key' }));
                 return;
             }
-            fetchUrlBufferSafe(dlTarget, { maxBytes: 5242880, timeoutMs: 8000, userAgent: 'VortixTV/2.2.9' }, function(sErr, sRes) {
+            fetchUrlBufferSafe(dlTarget, { maxBytes: 5242880, timeoutMs: 8000, userAgent: 'VortixTV/2.3.0' }, function(sErr, sRes) {
                 if (sErr || !sRes || sRes.statusCode >= 400) {
                     res.writeHead(502, { 'Content-Type': 'application/json' });
                     res.end(JSON.stringify({ ok: false, error: sErr ? sErr.message : ('HTTP ' + (sRes ? sRes.statusCode : 0)) }));
@@ -7710,6 +9299,181 @@ function startProxyServer(port) {
                 }
                 res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
                 res.end(JSON.stringify({ ok: Boolean(memoryExternalSubtitle), subtitle: memoryExternalSubtitle || null }));
+            });
+            return;
+        }
+
+        if (parsedUrl.pathname === '/catalog-index-status' && req.method === 'GET') {
+            if (!isLoopback) {
+                res.writeHead(403, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ ok: false, error: 'Restricted to TV loopback' }));
+                return;
+            }
+            var stProf = String((parsedUrl.query && parsedUrl.query.profile) || 'default').trim() || 'default';
+            var stBucket = catalogSearchIndexStore[stProf];
+            res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+            res.end(JSON.stringify({
+                ok: true,
+                profile: stProf,
+                ready: Boolean(stBucket && (stBucket.status === 'ready' || stBucket.vod.length > 0 || stBucket.series.length > 0)),
+                status: stBucket ? stBucket.status : 'idle',
+                counts: stBucket ? { vod: stBucket.vod.length, series: stBucket.series.length, live: stBucket.live.length } : { vod: 0, series: 0, live: 0 },
+                updatedAt: stBucket ? stBucket.updatedAt : 0
+            }));
+            return;
+        }
+
+        if (parsedUrl.pathname === '/catalog-search' && req.method === 'GET') {
+            if (!isLoopback) {
+                res.writeHead(403, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ ok: false, error: 'Restricted to TV loopback' }));
+                return;
+            }
+            var csProf = String((parsedUrl.query && parsedUrl.query.profile) || 'default');
+            var csQuery = String((parsedUrl.query && parsedUrl.query.q) || '');
+            var csScope = String((parsedUrl.query && parsedUrl.query.scope) || 'all');
+            var csLimit = (parsedUrl.query && parsedUrl.query.limit) || 40;
+            var csOut = searchProxyCatalogIndex(csProf, csQuery, csScope, csLimit);
+            res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+            res.end(JSON.stringify(csOut));
+            return;
+        }
+
+        if (parsedUrl.pathname === '/catalog-prewarm' && req.method === 'POST') {
+            if (!isLoopback) {
+                res.writeHead(403, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ ok: false, error: 'Restricted to TV loopback' }));
+                return;
+            }
+            var prewarmBody = '';
+            var prewarmTooBig = false;
+            req.on('data', function(ch) {
+                if (prewarmTooBig) return;
+                prewarmBody += ch.toString('utf8');
+                if (prewarmBody.length > 65536) {
+                    prewarmTooBig = true;
+                }
+            });
+            req.on('end', function() {
+                if (prewarmTooBig) {
+                    res.writeHead(413, { 'Content-Type': 'application/json' });
+                    res.end(JSON.stringify({ ok: false, error: 'Payload too large' }));
+                    return;
+                }
+                var payload = null;
+                try {
+                    payload = JSON.parse(prewarmBody || '{}');
+                } catch (ePreJson) {
+                    res.writeHead(400, { 'Content-Type': 'application/json' });
+                    res.end(JSON.stringify({ ok: false, error: 'Invalid JSON' }));
+                    return;
+                }
+                var pId = String((payload && payload.profileId) || 'default').trim() || 'default';
+                var pSig = String((payload && payload.sig) || '');
+                var xUrl = String((payload && payload.xtreamUrl) || '').trim();
+                var xUser = String((payload && payload.xtreamUser) || '').trim();
+                var xPass = String((payload && payload.xtreamPass) || '').trim();
+                var xUa = String((payload && payload.userAgent) || VLC_UA);
+                var vodUrl = buildXtreamCatalogPrewarmUrl(xUrl, xUser, xPass, 'get_vod_streams');
+                var serUrl = buildXtreamCatalogPrewarmUrl(xUrl, xUser, xPass, 'get_series');
+                if (!vodUrl || !serUrl || !xUser || !xPass) {
+                    res.writeHead(400, { 'Content-Type': 'application/json' });
+                    res.end(JSON.stringify({ ok: false, error: 'Missing Xtream credentials' }));
+                    return;
+                }
+                var forcePrewarm = Boolean(payload && payload.force);
+                var preMem = (process && typeof process.memoryUsage === 'function') ? process.memoryUsage() : null;
+                var preGuard = shouldPauseCatalogPrewarmForTvMemory({
+                    rssBytes: preMem ? preMem.rss : 0,
+                    activeLiveStreams: activeLiveStreamAbortFns.length,
+                    force: forcePrewarm
+                });
+                if (preGuard.pause) {
+                    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                    res.end(JSON.stringify({ ok: true, status: 'deferred', reason: preGuard.reason }));
+                    return;
+                }
+                var bucket = getOrCreateCatalogIndexBucket(pId);
+                var freshEnough = bucket.sig === pSig && (Date.now() - bucket.updatedAt) < 1800000;
+                if (freshEnough && (bucket.status === 'ready' || bucket.status === 'warming')) {
+                    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                    res.end(JSON.stringify({
+                        ok: true,
+                        status: bucket.status,
+                        counts: { vod: bucket.vod.length, series: bucket.series.length, live: bucket.live.length }
+                    }));
+                    return;
+                }
+                bucket.sig = pSig;
+                bucket.status = 'warming';
+                bucket.vodDone = false;
+                bucket.seriesDone = false;
+                bucket.error = '';
+                bucket.updatedAt = Date.now();
+                res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                res.end(JSON.stringify({ ok: true, status: 'warming' }));
+
+                // Stream VOD first, then Series sequentially so single-connection Xtream servers never throttle
+                // and 50-100MB catalogs never allocate full JSON strings in Tizen TV RAM.
+                streamFetchAndIndexXtreamCatalog(vodUrl, pId, 'vod', pSig, xUa, function() {
+                    if (bucket.vod.length > 0) {
+                        bucket.status = 'ready';
+                        bucket.updatedAt = Date.now();
+                    }
+                    setTimeout(function() {
+                        streamFetchAndIndexXtreamCatalog(serUrl, pId, 'series', pSig, xUa, function() {
+                            if (bucket.vod.length > 0 || bucket.series.length > 0) {
+                                bucket.status = 'ready';
+                            } else if (bucket.status === 'warming') {
+                                bucket.status = 'error';
+                            }
+                            bucket.updatedAt = Date.now();
+                        }, 0);
+                    }, 350);
+                }, 0);
+            });
+            return;
+        }
+
+        if (parsedUrl.pathname === '/catalog-index' && req.method === 'POST') {
+            if (!isLoopback) {
+                res.writeHead(403, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ ok: false, error: 'Restricted to TV loopback' }));
+                return;
+            }
+            var idxChunks = [];
+            var idxBytes = 0;
+            var idxTooBig = false;
+            req.on('data', function(ch) {
+                if (idxTooBig) return;
+                idxBytes += ch.length;
+                if (idxBytes > 16777216) {
+                    idxTooBig = true;
+                    return;
+                }
+                idxChunks.push(ch);
+            });
+            req.on('end', function() {
+                if (idxTooBig) {
+                    res.writeHead(413, { 'Content-Type': 'application/json' });
+                    res.end(JSON.stringify({ ok: false, error: 'Catalog index payload too large' }));
+                    return;
+                }
+                try {
+                    var idxPayload = JSON.parse(Buffer.concat(idxChunks).toString('utf8') || '{}');
+                    var idxKind = String(idxPayload.kind || '');
+                    if (idxKind !== 'vod' && idxKind !== 'series' && idxKind !== 'live') {
+                        res.writeHead(400, { 'Content-Type': 'application/json' });
+                        res.end(JSON.stringify({ ok: false, error: 'Invalid kind' }));
+                        return;
+                    }
+                    var idxRes = indexProxyCatalogItems(idxPayload.profileId, idxKind, idxPayload.items, idxPayload.sig);
+                    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                    res.end(JSON.stringify(idxRes));
+                } catch (eIdxPost) {
+                    res.writeHead(400, { 'Content-Type': 'application/json' });
+                    res.end(JSON.stringify({ ok: false, error: 'Invalid JSON payload' }));
+                }
             });
             return;
         }
@@ -9428,6 +11192,10 @@ function startProxyServer(port) {
                 }
                 var rawUrls = Array.isArray(body.urls) ? body.urls.slice(0, 5) : [];
                 var filterTokens = Array.isArray(body.filterTokens) ? body.filterTokens.slice(0, 6000) : null;
+                var multiNoCache = Boolean(body.nocache);
+                var multiFilterHash = (Array.isArray(filterTokens) && filterTokens.length > 0)
+                    ? ('|f:' + crypto.createHash('md5').update(filterTokens.join(',')).digest('hex').slice(0, 12))
+                    : '';
                 var cleanUrls = [];
                 for (var ui = 0; ui < rawUrls.length; ui++) {
                     var uStr = String(rawUrls[ui] || '').trim();
@@ -9471,8 +11239,9 @@ function startProxyServer(port) {
                         finishOne(idx, null, { url: originUrl, ok: false, error: 'Too many redirects' });
                         return;
                     }
-                    if (hopUrl === originUrl) {
-                        var cached = getXmltvCompactCacheEntry(originUrl, 600000);
+                    var srcCacheKey = originUrl + multiFilterHash;
+                    if (hopUrl === originUrl && !multiNoCache) {
+                        var cached = getXmltvCompactCacheEntry(srcCacheKey, 600000);
                         if (cached) {
                             try {
                                 var parsedCached = JSON.parse(cached.jsonStr);
@@ -9497,12 +11266,12 @@ function startProxyServer(port) {
                             method: 'GET',
                             headers: {
                                 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-                                'Accept': 'application/xml,text/xml,application/gzip,*/*',
+                                'Accept': 'application/xml,text/xml,application/gzip,application/x-xz,*/*',
                                 'Accept-Encoding': 'gzip, deflate',
                                 'Host': safeTarget.host
                             },
                             agent: isHttpsXml ? httpsAgent : httpAgent,
-                            timeout: 25000,
+                            timeout: 45000,
                             rejectUnauthorized: false
                         }, function(xRes) {
                             if (settledSources[idx]) {
@@ -9523,7 +11292,9 @@ function startProxyServer(port) {
                             }
                             var enc = String((xRes.headers && xRes.headers['content-encoding']) || '').toLowerCase();
                             var isGzUrl = /\.gz(?:[?#]|$)/i.test(hopUrl);
-                            var isCompressed = (enc.indexOf('gzip') !== -1 || enc.indexOf('deflate') !== -1 || isGzUrl);
+                            var isXzUrl = /\.xz(?:[?#]|$)/i.test(hopUrl);
+                            var isZipUrl = /\.zip(?:[?#]|$)/i.test(hopUrl);
+                            var isCompressed = (enc.indexOf('gzip') !== -1 || enc.indexOf('deflate') !== -1 || isGzUrl || isXzUrl || isZipUrl);
                             var maxRawBytes = isCompressed ? (35 * 1024 * 1024) : (80 * 1024 * 1024);
                             var maxDecompressedBytes = 120 * 1024 * 1024;
                             var upstreamLen = Number((xRes.headers && xRes.headers['content-length']) || 0);
@@ -9536,60 +11307,199 @@ function startProxyServer(port) {
                             var decompressedBytesSeen = 0;
                             var stream = xRes;
                             var decoder = null;
-                            xRes.on('data', function(rawChunk) {
-                                if (settledSources[idx]) return;
-                                rawBytesSeen += rawChunk.length;
-                                if (rawBytesSeen > maxRawBytes) {
-                                    try { xReq.abort(); } catch (eAbR) {}
-                                    try { xRes.destroy(); } catch (eDrR) {}
-                                    if (decoder) { try { decoder.destroy(); } catch (eDecR) {} }
-                                    finishOne(idx, null, { url: originUrl, ok: false, error: 'XMLTV raw stream exceeded limit' });
-                                }
-                            });
-                            if (enc.indexOf('gzip') !== -1 || isGzUrl) {
-                                decoder = zlib.createGunzip();
-                                decoder.on('error', function() {
-                                    try { xReq.abort(); } catch (eAbGz) {}
-                                    finishOne(idx, null, { url: originUrl, ok: false, error: 'Invalid gzip XMLTV stream' });
-                                });
-                                stream = xRes.pipe(decoder);
-                            } else if (enc.indexOf('deflate') !== -1) {
-                                decoder = zlib.createInflate();
-                                decoder.on('error', function() {
-                                    try { xReq.abort(); } catch (eAbInf) {}
-                                    finishOne(idx, null, { url: originUrl, ok: false, error: 'Invalid deflate XMLTV stream' });
-                                });
-                                stream = xRes.pipe(decoder);
-                            }
+                            var multiUtf8Dec = new StringDecoder('utf8');
                             var parser = createStreamingXmltvParser(Math.floor(Date.now() / 1000), filterTokens);
-                            stream.on('data', function(chunk) {
-                                if (settledSources[idx]) return;
-                                decompressedBytesSeen += chunk.length;
-                                if (decompressedBytesSeen > maxDecompressedBytes) {
-                                    try { xReq.abort(); } catch (eAbD) {}
-                                    try { xRes.destroy(); } catch (eDrD) {}
-                                    if (decoder) { try { decoder.destroy(); } catch (eDecD) {} }
-                                    finishOne(idx, null, { url: originUrl, ok: false, error: 'Decompressed XMLTV exceeded safety limit' });
-                                    return;
-                                }
-                                try { parser.feedChunk(chunk.toString('utf8')); } catch (eFeed) {}
-                            });
-                            stream.on('end', function() {
+                            var finalizeMultiParser = function() {
                                 if (settledSources[idx]) return;
                                 try {
+                                    var tailM = multiUtf8Dec.end();
+                                    if (tailM) {
+                                        parser.feedChunk(tailM);
+                                    }
                                     var compact = parser.finalize();
                                     var chCnt = Object.keys(compact.programsByChannel || {}).length;
                                     if (chCnt > 0) {
-                                        storeXmltvCompactCacheEntry(originUrl, JSON.stringify(compact));
+                                        storeXmltvCompactCacheEntry(srcCacheKey, JSON.stringify(compact));
                                     }
                                     finishOne(idx, compact, { url: originUrl, ok: true, cached: false, channels: chCnt });
                                 } catch (eFin) {
                                     finishOne(idx, null, { url: originUrl, ok: false, error: 'Parse error' });
                                 }
-                            });
-                            stream.on('error', function() {
-                                finishOne(idx, null, { url: originUrl, ok: false, error: 'Stream error' });
-                            });
+                            };
+                            var wireDecodedStream = function(decSrc) {
+                                decSrc.on('data', function(chunk) {
+                                    if (settledSources[idx]) return;
+                                    decompressedBytesSeen += chunk.length;
+                                    if (decompressedBytesSeen > maxDecompressedBytes) {
+                                        try { xReq.abort(); } catch (eAbD) {}
+                                        try { xRes.destroy(); } catch (eDrD) {}
+                                        if (decoder) { try { decoder.destroy(); } catch (eDecD) {} }
+                                        finishOne(idx, null, { url: originUrl, ok: false, error: 'Decompressed XMLTV exceeded safety limit' });
+                                        return;
+                                    }
+                                    try { parser.feedChunk(multiUtf8Dec.write(chunk)); } catch (eFeed) {}
+                                });
+                                decSrc.on('end', finalizeMultiParser);
+                                decSrc.on('error', function() {
+                                    finishOne(idx, null, { url: originUrl, ok: false, error: 'Stream error' });
+                                });
+                            };
+                            if (enc.indexOf('gzip') !== -1 || enc.indexOf('deflate') !== -1) {
+                                xRes.on('data', function(rawChunk) {
+                                    if (settledSources[idx]) return;
+                                    rawBytesSeen += rawChunk.length;
+                                    if (rawBytesSeen > maxRawBytes) {
+                                        try { xReq.abort(); } catch (eAbR) {}
+                                        try { xRes.destroy(); } catch (eDrR) {}
+                                        if (decoder) { try { decoder.destroy(); } catch (eDecR) {} }
+                                        finishOne(idx, null, { url: originUrl, ok: false, error: 'XMLTV raw stream exceeded limit' });
+                                    }
+                                });
+                                decoder = enc.indexOf('gzip') !== -1 ? zlib.createGunzip() : zlib.createInflate();
+                                decoder.on('error', function() {
+                                    try { xReq.abort(); } catch (eAbGz) {}
+                                    finishOne(idx, null, { url: originUrl, ok: false, error: 'Invalid compressed XMLTV stream' });
+                                });
+                                stream = xRes.pipe(decoder);
+                                wireDecodedStream(stream);
+                            } else {
+                                var multiMode = 'detect';
+                                var multiDetectChunks = [];
+                                var multiDetectLen = 0;
+                                var multiArchiveChunks = [];
+                                var multiArchiveBytes = 0;
+                                var maxMultiArchiveBytes = 25 * 1024 * 1024;
+                                xRes.on('data', function(rawChunk) {
+                                    if (settledSources[idx]) return;
+                                    var bChunk = Buffer.isBuffer(rawChunk) ? rawChunk : allocBufferUtf8(rawChunk);
+                                    rawBytesSeen += bChunk.length;
+                                    if (rawBytesSeen > maxRawBytes) {
+                                        try { xReq.abort(); } catch (eAbR2) {}
+                                        try { xRes.destroy(); } catch (eDrR2) {}
+                                        if (decoder) { try { decoder.destroy(); } catch (eDecR2) {} }
+                                        finishOne(idx, null, { url: originUrl, ok: false, error: 'XMLTV raw stream exceeded limit' });
+                                        return;
+                                    }
+                                    if (multiMode === 'detect') {
+                                        multiDetectChunks.push(bChunk);
+                                        multiDetectLen += bChunk.length;
+                                        if (multiDetectLen < 6) {
+                                            return;
+                                        }
+                                        var headM = multiDetectChunks.length === 1 ? multiDetectChunks[0] : Buffer.concat(multiDetectChunks);
+                                        multiDetectChunks = [];
+                                        if (isGzipMagicBuffer(headM)) {
+                                            multiMode = 'gunzip';
+                                            decoder = zlib.createGunzip();
+                                            wireDecodedStream(decoder);
+                                            if (decoder.write(headM) === false) {
+                                                xRes.pause();
+                                                decoder.once('drain', function() {
+                                                    if (!settledSources[idx]) { xRes.resume(); }
+                                                });
+                                            }
+                                            return;
+                                        }
+                                        if (isXzMagicBuffer(headM)) {
+                                            multiMode = 'xz';
+                                            multiArchiveChunks.push(headM);
+                                            multiArchiveBytes += headM.length;
+                                            return;
+                                        }
+                                        if (headM.length >= 4 && headM[0] === 0x50 && headM[1] === 0x4b && headM[2] === 0x03 && headM[3] === 0x04) {
+                                            multiMode = 'zip';
+                                            multiArchiveChunks.push(headM);
+                                            multiArchiveBytes += headM.length;
+                                            return;
+                                        }
+                                        multiMode = 'plain';
+                                        decompressedBytesSeen += headM.length;
+                                        try { parser.feedChunk(multiUtf8Dec.write(headM)); } catch (eFd0) {}
+                                        return;
+                                    }
+                                    if (multiMode === 'gunzip' && decoder) {
+                                        if (decoder.write(bChunk) === false) {
+                                            xRes.pause();
+                                            decoder.once('drain', function() {
+                                                if (!settledSources[idx]) { xRes.resume(); }
+                                            });
+                                        }
+                                    } else if (multiMode === 'xz' || multiMode === 'zip') {
+                                        multiArchiveBytes += bChunk.length;
+                                        if (multiArchiveBytes > maxMultiArchiveBytes) {
+                                            try { xReq.abort(); } catch (eAbA) {}
+                                            try { xRes.destroy(); } catch (eDrA) {}
+                                            finishOne(idx, null, { url: originUrl, ok: false, error: 'Compressed XMLTV archive exceeded limit' });
+                                            return;
+                                        }
+                                        multiArchiveChunks.push(bChunk);
+                                    } else {
+                                        decompressedBytesSeen += bChunk.length;
+                                        if (decompressedBytesSeen > maxDecompressedBytes) {
+                                            try { xReq.abort(); } catch (eAbP) {}
+                                            try { xRes.destroy(); } catch (eDrP) {}
+                                            finishOne(idx, null, { url: originUrl, ok: false, error: 'Decompressed XMLTV exceeded safety limit' });
+                                            return;
+                                        }
+                                        try { parser.feedChunk(multiUtf8Dec.write(bChunk)); } catch (eFdP) {}
+                                    }
+                                });
+                                xRes.on('end', function() {
+                                    if (settledSources[idx]) return;
+                                    if (multiMode === 'detect' && multiDetectChunks.length > 0) {
+                                        var remM = Buffer.concat(multiDetectChunks);
+                                        multiDetectChunks = [];
+                                        try { parser.feedChunk(multiUtf8Dec.write(remM)); } catch (eFdR) {}
+                                        finalizeMultiParser();
+                                        return;
+                                    }
+                                    if (multiMode === 'gunzip' && decoder) {
+                                        decoder.end();
+                                        return;
+                                    }
+                                    if (multiMode === 'xz') {
+                                        var fullXzM = Buffer.concat(multiArchiveChunks);
+                                        multiArchiveChunks = [];
+                                        decompressXzToChunks(fullXzM, {
+                                            maxOutputBytes: maxDecompressedBytes,
+                                            isAborted: function() { return Boolean(settledSources[idx]); }
+                                        }, function(decChunk) {
+                                            if (!settledSources[idx]) {
+                                                try { parser.feedChunk(multiUtf8Dec.write(decChunk)); } catch (eFdXz) {}
+                                            }
+                                        }, function(errXz) {
+                                            if (settledSources[idx]) return;
+                                            if (errXz) {
+                                                var partialXz = parser.finalize();
+                                                var partialCnt = Object.keys(partialXz.programsByChannel || {}).length;
+                                                if (partialCnt > 0) {
+                                                    storeXmltvCompactCacheEntry(originUrl, JSON.stringify(partialXz));
+                                                    finishOne(idx, partialXz, { url: originUrl, ok: true, cached: false, channels: partialCnt });
+                                                } else {
+                                                    finishOne(idx, null, { url: originUrl, ok: false, error: 'Invalid XZ XMLTV stream' });
+                                                }
+                                                return;
+                                            }
+                                            finalizeMultiParser();
+                                        });
+                                        return;
+                                    }
+                                    if (multiMode === 'zip') {
+                                        var fullZipM = Buffer.concat(multiArchiveChunks);
+                                        multiArchiveChunks = [];
+                                        decompressArchiveOrEncodingBuffer(fullZipM, '', function(decZipM) {
+                                            if (settledSources[idx]) return;
+                                            try { parser.feedChunk(multiUtf8Dec.write(decZipM || fullZipM)); } catch (eFdZm) {}
+                                            finalizeMultiParser();
+                                        });
+                                        return;
+                                    }
+                                    finalizeMultiParser();
+                                });
+                                xRes.on('error', function() {
+                                    finishOne(idx, null, { url: originUrl, ok: false, error: 'Stream error' });
+                                });
+                            }
                         });
                         xReq.on('socket', function(sock) {
                             guardUpstreamSocketLookup(sock, xReq);
@@ -9740,7 +11650,7 @@ function startProxyServer(port) {
                         var maxM3uUaIdx = remoteUaOverride ? m3uUaChain.length : (m3uUaChain.length - 1);
                         var rHdrs = {
                             'User-Agent': chosenUa,
-                            'Accept': isXmltvRoute ? 'application/xml,text/xml,application/gzip,application/x-gzip,*/*' : '*/*',
+                            'Accept': isXmltvRoute ? 'application/xml,text/xml,application/gzip,application/x-gzip,application/x-xz,*/*' : '*/*',
                             'Accept-Encoding': 'gzip, deflate',
                             'Host': safeTarget.host
                         };
@@ -9820,7 +11730,7 @@ function startProxyServer(port) {
                                 var isLikelyCompressedXml = contentEnc.indexOf('gzip') !== -1 ||
                                     contentEnc.indexOf('deflate') !== -1 ||
                                     contentEnc.indexOf('br') !== -1 ||
-                                    /\.(?:gz|zip)(?:$|[?#])/i.test(targetUrlStr);
+                                    /\.(?:gz|zip|xz)(?:$|[?#])/i.test(targetUrlStr);
                                 var hasXmltvFilter = Array.isArray(xmltvFilterTokens) && xmltvFilterTokens.length > 0;
                                 var maxXmltvRawBytes = isLikelyCompressedXml
                                     ? (hasXmltvFilter ? (35 * 1024 * 1024) : (20 * 1024 * 1024))
@@ -9846,7 +11756,7 @@ function startProxyServer(port) {
                                 var decoderStream = null;
                                 var innerDecoderStream = null;
                                 var streamFailed = false;
-                                var maxZipBytes = 20 * 1024 * 1024;
+                                var maxZipBytes = 25 * 1024 * 1024;
 
                                 var abortOversizedXmltv = function(reasonMsg) {
                                     if (streamFailed) {
@@ -9886,11 +11796,22 @@ function startProxyServer(port) {
                                 var attachUtf8ToParser = function(readableSrc) {
                                     var chunkBufs = [];
                                     var innerChecked = false;
+                                    var innerXzChunks = null;
+                                    var innerXzBytes = 0;
                                     readableSrc.on('data', function(decChunk) {
                                         if (remoteDone || streamFailed) {
                                             return;
                                         }
                                         var bDec = Buffer.isBuffer(decChunk) ? decChunk : allocBufferUtf8(decChunk);
+                                        if (innerXzChunks) {
+                                            innerXzBytes += bDec.length;
+                                            if (innerXzBytes > maxZipBytes) {
+                                                abortOversizedXmltv('XMLTV compressed stream exceeds TV size limit');
+                                                return;
+                                            }
+                                            innerXzChunks.push(bDec);
+                                            return;
+                                        }
                                         decompressedXmlBytesRead += bDec.length;
                                         if (decompressedXmlBytesRead > maxXmltvDecompressedBytes) {
                                             abortOversizedXmltv('XMLTV decompressed size exceeds TV memory limit');
@@ -9899,7 +11820,7 @@ function startProxyServer(port) {
                                         if (!innerChecked) {
                                             chunkBufs.push(bDec);
                                             var mergedFirst = chunkBufs.length === 1 ? chunkBufs[0] : Buffer.concat(chunkBufs);
-                                            if (mergedFirst.length < 4) {
+                                            if (mergedFirst.length < 6) {
                                                 return;
                                             }
                                             innerChecked = true;
@@ -9942,6 +11863,12 @@ function startProxyServer(port) {
                                                 }
                                                 return;
                                             }
+                                            if (isXzMagicBuffer(mergedFirst)) {
+                                                decompressedXmlBytesRead = 0;
+                                                innerXzChunks = [mergedFirst];
+                                                innerXzBytes = mergedFirst.length;
+                                                return;
+                                            }
                                             streamParser.feedChunk(utf8Dec.write(mergedFirst));
                                             return;
                                         }
@@ -9969,6 +11896,40 @@ function startProxyServer(port) {
                                     });
                                     readableSrc.on('end', function() {
                                         if (remoteDone || streamFailed) {
+                                            return;
+                                        }
+                                        if (innerXzChunks) {
+                                            var innerXzBuf = innerXzChunks.length === 1 ? innerXzChunks[0] : Buffer.concat(innerXzChunks);
+                                            innerXzChunks = null;
+                                            decompressXzToChunks(innerXzBuf, {
+                                                maxOutputBytes: maxXmltvDecompressedBytes,
+                                                isAborted: function() { return remoteDone || streamFailed; }
+                                            }, function(decChunk) {
+                                                if (remoteDone || streamFailed) {
+                                                    return false;
+                                                }
+                                                decompressedXmlBytesRead += decChunk.length;
+                                                if (decompressedXmlBytesRead > maxXmltvDecompressedBytes) {
+                                                    abortOversizedXmltv('XMLTV decompressed size exceeds TV memory limit');
+                                                    return false;
+                                                }
+                                                streamParser.feedChunk(innerUtf8Dec.write(decChunk));
+                                                return true;
+                                            }, function(xzErr) {
+                                                if (remoteDone || streamFailed) {
+                                                    return;
+                                                }
+                                                if (xzErr) {
+                                                    var partialInnerXz = streamParser.finalize();
+                                                    if (partialInnerXz && partialInnerXz.programsByChannel && Object.keys(partialInnerXz.programsByChannel).length > 0) {
+                                                        sendCompactXmltvResult(partialInnerXz);
+                                                    } else {
+                                                        sendRemoteError(502, 'XMLTV XZ decompression failed: ' + (xzErr.message || String(xzErr)));
+                                                    }
+                                                    return;
+                                                }
+                                                finishStreamedXmltv();
+                                            });
                                             return;
                                         }
                                         if (!innerChecked && chunkBufs.length > 0) {
@@ -10031,14 +11992,14 @@ function startProxyServer(port) {
                                         if (mode === 'detect') {
                                             detectChunks.push(bRaw);
                                             detectLen += bRaw.length;
-                                            if (detectLen < 4) {
+                                            if (detectLen < 6) {
                                                 return;
                                             }
                                             var headBuf = detectChunks.length === 1 ? detectChunks[0] : Buffer.concat(detectChunks);
                                             detectChunks = [];
                                             if (isGzipMagicBuffer(headBuf)) {
                                                 mode = 'gunzip';
-                                                maxXmltvRawBytes = hasXmltvFilter ? (35 * 1024 * 1024) : (20 * 1024 * 1024);
+                                                maxXmltvRawBytes = hasXmltvFilter ? (35 * 1024 * 1024) : (25 * 1024 * 1024);
                                                 decoderStream = zlib.createGunzip();
                                                 attachUtf8ToParser(decoderStream);
                                                 if (decoderStream.write(headBuf) === false) {
@@ -10047,6 +12008,13 @@ function startProxyServer(port) {
                                                         if (!remoteDone && !streamFailed) { rRes.resume(); }
                                                     });
                                                 }
+                                                return;
+                                            }
+                                            if (isXzMagicBuffer(headBuf)) {
+                                                mode = 'xz';
+                                                maxXmltvRawBytes = maxZipBytes;
+                                                zipChunks.push(headBuf);
+                                                zipBytes += headBuf.length;
                                                 return;
                                             }
                                             if (headBuf.length >= 4 && headBuf[0] === 0x50 && headBuf[1] === 0x4b && headBuf[2] === 0x03 && headBuf[3] === 0x04) {
@@ -10068,12 +12036,12 @@ function startProxyServer(port) {
                                                     if (!remoteDone && !streamFailed) { rRes.resume(); }
                                                 });
                                             }
-                                        } else if (mode === 'zip') {
+                                        } else if (mode === 'zip' || mode === 'xz') {
                                             zipBytes += bRaw.length;
                                             if (zipBytes <= maxZipBytes) {
                                                 zipChunks.push(bRaw);
                                             } else {
-                                                abortOversizedXmltv('XMLTV ZIP archive exceeds TV size limit');
+                                                abortOversizedXmltv('XMLTV compressed archive exceeds TV size limit');
                                             }
                                         } else {
                                             decompressedXmlBytesRead += bRaw.length;
@@ -10097,6 +12065,34 @@ function startProxyServer(port) {
                                         }
                                         if (mode === 'gunzip' && decoderStream) {
                                             decoderStream.end();
+                                            return;
+                                        }
+                                        if (mode === 'xz') {
+                                            var fullXzBuf = Buffer.concat(zipChunks);
+                                            zipChunks = [];
+                                            decompressXzToChunks(fullXzBuf, {
+                                                maxOutputBytes: maxXmltvDecompressedBytes,
+                                                isAborted: function() { return Boolean(remoteDone || streamFailed); }
+                                            }, function(decChunk) {
+                                                if (!remoteDone && !streamFailed) {
+                                                    decompressedXmlBytesRead += decChunk.length;
+                                                    streamParser.feedChunk(utf8Dec.write(decChunk));
+                                                }
+                                            }, function(errXz) {
+                                                if (remoteDone || streamFailed) {
+                                                    return;
+                                                }
+                                                if (errXz) {
+                                                    var partialXz = streamParser.finalize();
+                                                    if (partialXz && partialXz.programsByChannel && Object.keys(partialXz.programsByChannel).length > 0) {
+                                                        sendCompactXmltvResult(partialXz);
+                                                    } else {
+                                                        sendRemoteError(502, 'XMLTV XZ decompression failed');
+                                                    }
+                                                    return;
+                                                }
+                                                finishStreamedXmltv();
+                                            });
                                             return;
                                         }
                                         if (mode === 'zip') {
@@ -10917,6 +12913,9 @@ module.exports = {
     sniffStreamPayload: sniffStreamPayload,
     computeStreamDiagnosticVerdict: computeStreamDiagnosticVerdict,
     validateAndNormalizeSubtitleUpload: validateAndNormalizeSubtitleUpload,
+    isXzMagicBuffer: isXzMagicBuffer,
+    decompressXzToChunks: decompressXzToChunks,
+    decompressXzBuffer: decompressXzBuffer,
     decompressArchiveOrEncodingBuffer: decompressArchiveOrEncodingBuffer,
     parseXmltvCompact: parseXmltvCompact,
     createStreamingXmltvParser: createStreamingXmltvParser,
@@ -10954,6 +12953,12 @@ module.exports = {
     isLikelyHlsUrlStr: isLikelyHlsUrlStr,
     parseHlsPlaylistText: parseHlsPlaylistText,
     decodeSubtitleBufferSmart: decodeSubtitleBufferSmart,
+    indexProxyCatalogItems: indexProxyCatalogItems,
+    searchProxyCatalogIndex: searchProxyCatalogIndex,
+    buildXtreamCatalogPrewarmUrl: buildXtreamCatalogPrewarmUrl,
+    createStreamingJsonArrayObjectParser: createStreamingJsonArrayObjectParser,
+    shouldPauseCatalogPrewarmForTvMemory: shouldPauseCatalogPrewarmForTvMemory,
+    CATALOG_PREWARM_MAX_RSS_BYTES: CATALOG_PREWARM_MAX_RSS_BYTES,
     checkDvrFreeSpaceBytes: checkDvrFreeSpaceBytes,
     pruneProxyMemory: pruneProxyMemory,
     STREAM_PIPE_HWM_BYTES: STREAM_PIPE_HWM_BYTES,
