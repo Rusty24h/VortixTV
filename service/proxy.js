@@ -16,6 +16,91 @@ var stream = require('stream');
 var StringDecoder = require('string_decoder').StringDecoder;
 var STREAM_PIPE_HWM_BYTES = 524288;
 
+// Tizen 4.0/5.0 runs Node.js v4.4.x where Buffer inherits Uint8Array.from (throwing
+// "TypeError: utf8 is not a function" on Buffer.from(str, 'utf8')) and lacks Buffer.alloc/allocUnsafe.
+var HAS_NATIVE_BUFFER_FROM = (function() {
+    try {
+        if (typeof Buffer.from !== 'function') {
+            return false;
+        }
+        if (typeof Uint8Array !== 'undefined' && Buffer.from === Uint8Array.from) {
+            return false;
+        }
+        var probe = Buffer.from('ok', 'utf8');
+        return Boolean(Buffer.isBuffer(probe) && probe.length === 2 && probe.toString('utf8') === 'ok');
+    } catch (eBufFrom) {
+        return false;
+    }
+})();
+var HAS_NATIVE_BUFFER_ALLOC = (function() {
+    try {
+        if (typeof Buffer.alloc !== 'function') {
+            return false;
+        }
+        var probe = Buffer.alloc(2);
+        return Boolean(Buffer.isBuffer(probe) && probe.length === 2 && probe[0] === 0 && probe[1] === 0);
+    } catch (eBufAlloc) {
+        return false;
+    }
+})();
+var HAS_NATIVE_BUFFER_ALLOC_UNSAFE = (function() {
+    try {
+        if (typeof Buffer.allocUnsafe !== 'function') {
+            return false;
+        }
+        var probe = Buffer.allocUnsafe(2);
+        return Boolean(Buffer.isBuffer(probe) && probe.length === 2);
+    } catch (eBufAllocU) {
+        return false;
+    }
+})();
+
+function allocBufferZero(len) {
+    var n = Math.max(0, Number(len) || 0);
+    if (HAS_NATIVE_BUFFER_ALLOC) {
+        return Buffer.alloc(n);
+    }
+    var b = new Buffer(n);
+    if (n > 0 && typeof b.fill === 'function') {
+        b.fill(0);
+    }
+    return b;
+}
+
+function allocBufferUnsafeSafe(len) {
+    var n = Math.max(0, Number(len) || 0);
+    if (HAS_NATIVE_BUFFER_ALLOC_UNSAFE) {
+        return Buffer.allocUnsafe(n);
+    }
+    return new Buffer(n);
+}
+
+function allocBufferEncoding(str, enc) {
+    var text = String(str || '');
+    var encoding = enc || 'utf8';
+    if (HAS_NATIVE_BUFFER_FROM) {
+        return Buffer.from(text, encoding);
+    }
+    return new Buffer(text, encoding);
+}
+
+function allocBufferUtf8(str) {
+    return allocBufferEncoding(str, 'utf8');
+}
+
+function allocBufferFromBytes(src) {
+    if (src === null || src === undefined) {
+        return allocBufferZero(0);
+    }
+    if (typeof src === 'string') {
+        return allocBufferUtf8(src);
+    }
+    if (HAS_NATIVE_BUFFER_FROM) {
+        return Buffer.from(src);
+    }
+    return new Buffer(src);
+}
+
 function ensureDirSyncSafe(dirPath) {
     if (!dirPath) {
         return false;
@@ -1874,7 +1959,7 @@ function decodeSubtitleBufferSmart(rawBuf, langHint) {
         return rawBuf.slice(2).toString('utf16le');
     }
     if (rawBuf.length >= 2 && rawBuf[0] === 0xFE && rawBuf[1] === 0xFF) {
-        var swapped = Buffer.alloc(rawBuf.length - 2);
+        var swapped = allocBufferZero(rawBuf.length - 2);
         for (var bi = 2; bi + 1 < rawBuf.length; bi += 2) {
             swapped[bi - 2] = rawBuf[bi + 1];
             swapped[bi - 1] = rawBuf[bi];
@@ -1911,6 +1996,7 @@ function decodeSubtitleBufferSmart(rawBuf, langHint) {
 var catalogSearchIndexStore = {};
 var CATALOG_INDEX_MAX_PROFILES = 1;
 var CATALOG_INDEX_MAX_ITEMS_PER_KIND = 45000;
+var CATALOG_INDEX_DISK_MAX_ITEMS_PER_KIND = 350000;
 var CATALOG_PREWARM_MAX_RSS_BYTES = 160 * 1024 * 1024;
 
 function shouldPauseCatalogPrewarmForTvMemory(opts) {
@@ -1925,6 +2011,207 @@ function shouldPauseCatalogPrewarmForTvMemory(opts) {
         return { pause: true, reason: 'active_live_stream' };
     }
     return { pause: false, reason: '' };
+}
+
+function getCatalogDiskIndexPath(profileId, kind) {
+    var safeProf = String(profileId || 'default').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 64) || 'default';
+    var safeKind = String(kind || 'vod').replace(/[^a-z]/g, '') || 'vod';
+    return path.join(CATALOG_CACHE_DIR, 'vortixtv_idx_' + safeProf + '_' + safeKind + '.tsv');
+}
+
+function getCatalogDiskMetaPath(profileId, kind) {
+    return getCatalogDiskIndexPath(profileId, kind) + '.meta.json';
+}
+
+var CATALOG_DISK_META_TTL_MS = 6 * 3600 * 1000;
+
+function writeCatalogDiskMeta(profileId, kind, sig, count, complete) {
+    if (!complete || !sig || !(count > 0)) return;
+    try {
+        ensureDirSyncSafe(CATALOG_CACHE_DIR);
+        var metaPath = getCatalogDiskMetaPath(profileId, kind);
+        var tmpPath = metaPath + '.tmp';
+        fs.writeFileSync(tmpPath, JSON.stringify({
+            sig: String(sig),
+            count: Number(count) || 0,
+            complete: true,
+            updatedAt: Date.now()
+        }), 'utf8');
+        fs.renameSync(tmpPath, metaPath);
+    } catch (eMetaW) {}
+}
+
+function tryHydrateBucketKindFromDisk(bucket, profileId, kind, expectedSig) {
+    if (!bucket || !expectedSig) return false;
+    if (bucket[kind + 'Done'] && !bucket[kind + 'Partial'] && getBucketKindCount(bucket, kind) > 0) {
+        return true;
+    }
+    var diskPath = getCatalogDiskIndexPath(profileId, kind);
+    var metaPath = getCatalogDiskMetaPath(profileId, kind);
+    try {
+        if (!fs.existsSync(metaPath) || !fs.existsSync(diskPath)) {
+            return false;
+        }
+        var raw = fs.readFileSync(metaPath, 'utf8');
+        var meta = JSON.parse(raw || '{}');
+        if (!meta || !meta.complete || String(meta.sig || '') !== String(expectedSig)) {
+            return false;
+        }
+        var age = Date.now() - (Number(meta.updatedAt) || 0);
+        if (age < 0 || age > CATALOG_DISK_META_TTL_MS) {
+            return false;
+        }
+        var cnt = Number(meta.count) || 0;
+        if (cnt <= 0) return false;
+        bucket.sig = String(expectedSig);
+        bucket[kind] = [];
+        bucket[kind + 'DiskPath'] = diskPath;
+        bucket[kind + 'Count'] = cnt;
+        bucket[kind + 'Done'] = true;
+        bucket[kind + 'Partial'] = false;
+        if (!bucket.updatedAt || Number(meta.updatedAt) > bucket.updatedAt) {
+            bucket.updatedAt = Number(meta.updatedAt) || Date.now();
+        }
+        if (bucket.status === 'idle') {
+            bucket.status = 'ready';
+        }
+        return true;
+    } catch (eMetaR) {
+        return false;
+    }
+}
+
+function clearBucketKindDiskFile(bucket, kind, profileId) {
+    if (!bucket) return;
+    var pKey = kind + 'DiskPath';
+    var oldPath = bucket[pKey];
+    bucket[pKey] = '';
+    bucket[kind + 'Count'] = 0;
+    if (oldPath) {
+        try {
+            if (fs.existsSync(oldPath)) {
+                fs.unlinkSync(oldPath);
+            }
+        } catch (eUnl) {}
+        try {
+            var oldMeta = oldPath + '.meta.json';
+            if (fs.existsSync(oldMeta)) {
+                fs.unlinkSync(oldMeta);
+            }
+        } catch (eUnlM) {}
+    } else if (profileId) {
+        try {
+            var pMeta = getCatalogDiskMetaPath(profileId, kind);
+            if (fs.existsSync(pMeta)) {
+                fs.unlinkSync(pMeta);
+            }
+        } catch (eUnlM2) {}
+    }
+}
+
+function sanitizeTsvField(val) {
+    if (val === undefined || val === null) return '';
+    return String(val).replace(/[\t\r\n]+/g, ' ').trim();
+}
+
+function serializeCompactIndexRow(entry, kind) {
+    if (!entry) return '';
+    if (kind === 'vod') {
+        return [
+            sanitizeTsvField(entry.id),
+            sanitizeTsvField(entry.n),
+            sanitizeTsvField(entry.y),
+            sanitizeTsvField(entry.c),
+            sanitizeTsvField(entry.ext || 'mp4'),
+            sanitizeTsvField(entry.r),
+            String(Number(entry.ad || 0) || 0),
+            String(Number(entry.adlt || 0) ? 1 : 0),
+            sanitizeTsvField(entry.p)
+        ].join('\t');
+    }
+    if (kind === 'series') {
+        return [
+            sanitizeTsvField(entry.id),
+            sanitizeTsvField(entry.n),
+            sanitizeTsvField(entry.y),
+            sanitizeTsvField(entry.c),
+            sanitizeTsvField(entry.r),
+            sanitizeTsvField(entry.g),
+            String(Number(entry.adlt || 0) ? 1 : 0),
+            sanitizeTsvField(entry.p)
+        ].join('\t');
+    }
+    if (kind === 'live') {
+        return [
+            sanitizeTsvField(entry.id),
+            sanitizeTsvField(entry.n),
+            sanitizeTsvField(entry.num),
+            sanitizeTsvField(entry.c),
+            String(Number(entry.adlt || 0) ? 1 : 0),
+            sanitizeTsvField(entry.p)
+        ].join('\t');
+    }
+    return '';
+}
+
+function parseCompactIndexRow(line, kind) {
+    if (!line) return null;
+    var cols = line.split('\t');
+    if (cols.length < 4) return null;
+    var rawName = cols[1] || '';
+    if (!rawName) return null;
+    var nameLow = rawName.toLowerCase();
+    var nameNorm = normalizeProxySearchText(rawName);
+    if (kind === 'vod') {
+        return {
+            id: cols[0] || '',
+            n: rawName,
+            nl: nameLow,
+            nn: nameNorm,
+            y: cols[2] || '',
+            c: cols[3] || '',
+            ext: cols[4] || 'mp4',
+            r: cols[5] || '',
+            ad: Number(cols[6] || 0) || 0,
+            adlt: cols[7] === '1' ? 1 : 0,
+            p: cols[8] || ''
+        };
+    }
+    if (kind === 'series') {
+        return {
+            id: cols[0] || '',
+            n: rawName,
+            nl: nameLow,
+            nn: nameNorm,
+            y: cols[2] || '',
+            c: cols[3] || '',
+            r: cols[4] || '',
+            g: cols[5] || '',
+            adlt: cols[6] === '1' ? 1 : 0,
+            p: cols[7] || ''
+        };
+    }
+    if (kind === 'live') {
+        return {
+            id: cols[0] || '',
+            n: rawName,
+            nl: nameLow,
+            nn: nameNorm,
+            num: cols[2] || '',
+            c: cols[3] || '',
+            adlt: cols[4] === '1' ? 1 : 0,
+            p: cols[5] || ''
+        };
+    }
+    return null;
+}
+
+function getBucketKindCount(bucket, kind) {
+    if (!bucket) return 0;
+    if (bucket[kind + 'DiskPath']) {
+        return Number(bucket[kind + 'Count'] || 0);
+    }
+    return Array.isArray(bucket[kind]) ? bucket[kind].length : 0;
 }
 
 function getOrCreateCatalogIndexBucket(profileId) {
@@ -1942,6 +2229,9 @@ function getOrCreateCatalogIndexBucket(profileId) {
                 }
             }
             if (oldestKey && oldestKey !== key) {
+                clearBucketKindDiskFile(catalogSearchIndexStore[oldestKey], 'vod');
+                clearBucketKindDiskFile(catalogSearchIndexStore[oldestKey], 'series');
+                clearBucketKindDiskFile(catalogSearchIndexStore[oldestKey], 'live');
                 delete catalogSearchIndexStore[oldestKey];
             }
         }
@@ -1951,10 +2241,18 @@ function getOrCreateCatalogIndexBucket(profileId) {
             vod: [],
             series: [],
             live: [],
+            vodDiskPath: '',
+            seriesDiskPath: '',
+            liveDiskPath: '',
+            vodCount: 0,
+            seriesCount: 0,
+            liveCount: 0,
             vodDone: false,
             seriesDone: false,
+            liveDone: false,
             vodPartial: false,
             seriesPartial: false,
+            livePartial: false,
             updatedAt: 0,
             error: ''
         };
@@ -1963,8 +2261,23 @@ function getOrCreateCatalogIndexBucket(profileId) {
 }
 
 function normalizeProxySearchText(str) {
-    return String(str || '')
-        .toLowerCase()
+    var s = String(str || '').toLowerCase();
+    if (/[^\x00-\x7f]/.test(s)) {
+        if (typeof s.normalize === 'function') {
+            s = s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+        }
+        s = s.replace(/[\u00f8\u0142\u00df\u0111\u0131\u00e6\u0153]/g, function(ch) {
+            if (ch === '\u00f8') return 'o';
+            if (ch === '\u0142') return 'l';
+            if (ch === '\u00df') return 'ss';
+            if (ch === '\u0111') return 'd';
+            if (ch === '\u0131') return 'i';
+            if (ch === '\u00e6') return 'ae';
+            if (ch === '\u0153') return 'oe';
+            return ch;
+        });
+    }
+    return s
         .replace(/[\u2013\u2014\-_|/:.,!?()\[\]{}'"•]+/g, ' ')
         .replace(/\s+/g, ' ')
         .trim();
@@ -1976,6 +2289,7 @@ function normalizeCatalogIndexEntry(r, kind) {
     if (!rawName) return null;
     var nameLow = rawName.toLowerCase();
     var nameNorm = normalizeProxySearchText(rawName);
+    var isAdlt = (String(r.is_adult) === '1' || String(r.censored) === '1') ? 1 : 0;
     if (kind === 'vod') {
         var vId = String(r.stream_id !== undefined ? r.stream_id : (r.id !== undefined ? r.id : '')).trim();
         if (!vId) return null;
@@ -1994,7 +2308,8 @@ function normalizeCatalogIndexEntry(r, kind) {
             c: String(r.category_id || r.catId || ''),
             ext: String(r.container_extension || 'mp4'),
             r: String(r.rating || r.rating_5based || ''),
-            ad: Number(r.added || 0) || 0
+            ad: Number(r.added || 0) || 0,
+            adlt: isAdlt
         };
     }
     if (kind === 'series') {
@@ -2010,7 +2325,8 @@ function normalizeCatalogIndexEntry(r, kind) {
             p: String(r.cover || r.logo || r.poster || ''),
             c: String(r.category_id || r.catId || ''),
             r: String(r.rating || r.rating_5based || ''),
-            g: String(r.genre || '')
+            g: String(r.genre || ''),
+            adlt: isAdlt
         };
     }
     if (kind === 'live') {
@@ -2023,7 +2339,8 @@ function normalizeCatalogIndexEntry(r, kind) {
             nn: nameNorm,
             num: String(r.num || ''),
             p: String(r.stream_icon || r.logo || ''),
-            c: String(r.category_id || r.catId || '')
+            c: String(r.category_id || r.catId || ''),
+            adlt: isAdlt
         };
     }
     return null;
@@ -2112,43 +2429,189 @@ function createStreamingJsonArrayObjectParser(onObject) {
     };
 }
 
-function streamFetchAndIndexXtreamCatalog(targetUrl, profileId, kind, sig, userAgent, onDone, redirectDepth) {
+var activeCatalogPrewarmSeq = 0;
+var activeCatalogPrewarmAbortFn = null;
+var activeCatalogPrewarmNextTimer = null;
+var activeCatalogPrewarmProfileId = '';
+
+function cancelActiveCatalogPrewarm(targetProfileId) {
+    var filterPid = String(targetProfileId || '').trim();
+    if (filterPid && activeCatalogPrewarmProfileId && activeCatalogPrewarmProfileId !== filterPid) {
+        return false;
+    }
+    var hadActive = Boolean(activeCatalogPrewarmAbortFn || activeCatalogPrewarmNextTimer);
+    activeCatalogPrewarmSeq++;
+    if (activeCatalogPrewarmNextTimer) {
+        clearTimeout(activeCatalogPrewarmNextTimer);
+        activeCatalogPrewarmNextTimer = null;
+    }
+    if (typeof activeCatalogPrewarmAbortFn === 'function') {
+        var abortFn = activeCatalogPrewarmAbortFn;
+        activeCatalogPrewarmAbortFn = null;
+        try { abortFn(); } catch (eCanc) {}
+    }
+    if (activeCatalogPrewarmProfileId) {
+        var b = catalogSearchIndexStore[activeCatalogPrewarmProfileId];
+        if (b && b.status === 'warming') {
+            var bothComplete = Boolean(b.vodDone && !b.vodPartial && b.seriesDone && !b.seriesPartial);
+            var hasAnyItems = (getBucketKindCount(b, 'vod') > 0 || getBucketKindCount(b, 'series') > 0);
+            b.status = bothComplete ? 'ready' : (hasAnyItems ? 'incomplete' : 'idle');
+        }
+    }
+    activeCatalogPrewarmProfileId = '';
+    return hadActive;
+}
+
+function streamFetchAndIndexXtreamCatalog(targetUrl, profileId, kind, sig, userAgent, onDone, redirectDepth, prewarmSeq, startOnDisk) {
     var depth = redirectDepth || 0;
+    var seqToken = (typeof prewarmSeq === 'number') ? prewarmSeq : activeCatalogPrewarmSeq;
     var doneCalled = false;
     var idleTimer = null;
     var hardTimer = null;
     var reqObj = null;
     var bucket = getOrCreateCatalogIndexBucket(profileId);
     var collected = [];
+    var totalCount = 0;
     var rawBytes = 0;
-    var MAX_STREAM_RAW_BYTES = 96 * 1024 * 1024; // 96 MB streamed safely with strict TV RSS cap
+    var MAX_STREAM_RAW_BYTES = 320 * 1024 * 1024; // 320 MB streamed safely via disk-spill compact TSV
+    var spilledToDisk = false;
+    var diskSpillFailed = false;
+    var diskPath = '';
+    var diskStream = null;
+    var diskWriteBuf = [];
+    var forceDiskStart = Boolean(startOnDisk);
 
-    function finish(err, count, wasPartial) {
+    function flushDiskWriteBuf() {
+        if (!diskStream || diskWriteBuf.length === 0) return;
+        try {
+            diskStream.write(diskWriteBuf.join('\n') + '\n');
+        } catch (eFlushW) {
+            diskSpillFailed = true;
+        }
+        diskWriteBuf.length = 0;
+    }
+
+    function spillCollectedToDisk() {
+        if (spilledToDisk || diskSpillFailed) return spilledToDisk;
+        try {
+            ensureDirSyncSafe(CATALOG_CACHE_DIR);
+            diskPath = getCatalogDiskIndexPath(profileId, kind);
+            diskStream = fs.createWriteStream(diskPath, { encoding: 'utf8', flags: 'w' });
+            diskStream.on('error', function() {
+                diskSpillFailed = true;
+            });
+            var lines = [];
+            for (var si = 0; si < collected.length; si++) {
+                var rowLine = serializeCompactIndexRow(collected[si], kind);
+                if (rowLine) lines.push(rowLine);
+                if (lines.length >= 1000) {
+                    diskStream.write(lines.join('\n') + '\n');
+                    lines.length = 0;
+                }
+            }
+            if (lines.length > 0) {
+                diskStream.write(lines.join('\n') + '\n');
+                lines.length = 0;
+            }
+            // Immediately release all in-memory objects so TV RAM stays flat!
+            collected.length = 0;
+            spilledToDisk = true;
+            if (!sig || !bucket.sig || bucket.sig === sig) {
+                bucket[kind] = [];
+                bucket[kind + 'DiskPath'] = diskPath;
+                bucket[kind + 'Count'] = totalCount;
+                bucket.updatedAt = Date.now();
+            }
+            return true;
+        } catch (eSpill) {
+            diskSpillFailed = true;
+            diskPath = '';
+            diskStream = null;
+            return false;
+        }
+    }
+
+    function myAbortFn() {
+        finish(new Error('Cancelled'), totalCount, true, true);
+    }
+
+    function finalizeBucketAndCallback(err, count, wasPartial, wasCancelled) {
+        var isPartialDone = Boolean(wasPartial || err);
+        if (totalCount > 0 && (!sig || !bucket.sig || bucket.sig === sig)) {
+            if (spilledToDisk && diskPath) {
+                bucket[kind] = [];
+                bucket[kind + 'DiskPath'] = diskPath;
+                bucket[kind + 'Count'] = totalCount;
+                if (!isPartialDone && !wasCancelled && sig) {
+                    writeCatalogDiskMeta(profileId, kind, sig, totalCount, true);
+                }
+            } else {
+                bucket[kind] = collected;
+                bucket[kind + 'DiskPath'] = '';
+                bucket[kind + 'Count'] = collected.length;
+            }
+            bucket.updatedAt = Date.now();
+        }
+        if (kind === 'vod') {
+            bucket.vodDone = !wasCancelled;
+            bucket.vodPartial = isPartialDone;
+        }
+        if (kind === 'series') {
+            bucket.seriesDone = !wasCancelled;
+            bucket.seriesPartial = isPartialDone;
+        }
+        if (typeof onDone === 'function') {
+            onDone(err, count || totalCount);
+        }
+    }
+
+    function finish(err, count, wasPartial, wasCancelled) {
         if (doneCalled) return;
         doneCalled = true;
+        if (activeCatalogPrewarmAbortFn === myAbortFn) {
+            activeCatalogPrewarmAbortFn = null;
+        }
         if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
         if (hardTimer) { clearTimeout(hardTimer); hardTimer = null; }
         if (reqObj) {
             try { reqObj.abort(); } catch (eAb) {}
             reqObj = null;
         }
-        if (collected.length > 0) {
-            bucket[kind] = collected;
-            bucket.updatedAt = Date.now();
+        if (spilledToDisk && diskStream) {
+            flushDiskWriteBuf();
+            var sRef = diskStream;
+            diskStream = null;
+            var finalized = false;
+            var doneOnce = function() {
+                if (finalized) return;
+                finalized = true;
+                finalizeBucketAndCallback(err, count, wasPartial, wasCancelled);
+            };
+            var safetyTimer = setTimeout(doneOnce, 2000);
+            try {
+                sRef.once('finish', function() {
+                    clearTimeout(safetyTimer);
+                    doneOnce();
+                });
+                sRef.once('error', function() {
+                    clearTimeout(safetyTimer);
+                    doneOnce();
+                });
+                sRef.end();
+            } catch (eEndS) {
+                clearTimeout(safetyTimer);
+                doneOnce();
+            }
+            return;
         }
-        var isPartialDone = Boolean(wasPartial || err);
-        if (kind === 'vod') {
-            bucket.vodDone = true;
-            bucket.vodPartial = isPartialDone;
-        }
-        if (kind === 'series') {
-            bucket.seriesDone = true;
-            bucket.seriesPartial = isPartialDone;
-        }
-        if (typeof onDone === 'function') {
-            onDone(err, count || collected.length);
-        }
+        finalizeBucketAndCallback(err, count, wasPartial, wasCancelled);
     }
+
+    if (seqToken !== activeCatalogPrewarmSeq) {
+        finish(new Error('Cancelled'), 0, true, true);
+        return;
+    }
+    activeCatalogPrewarmAbortFn = myAbortFn;
 
     var parsedTarget = null;
     try {
@@ -2175,15 +2638,20 @@ function streamFetchAndIndexXtreamCatalog(targetUrl, profileId, kind, sig, userA
     function armIdleTimer() {
         if (idleTimer) clearTimeout(idleTimer);
         idleTimer = setTimeout(function() {
-            finish(new Error('Catalog stream idle timeout'), collected.length);
-        }, 20000);
+            finish(new Error('Catalog stream idle timeout'), totalCount);
+        }, 25000);
     }
     armIdleTimer();
     hardTimer = setTimeout(function() {
-        finish(null, collected.length, true);
-    }, 90000);
+        finish(null, totalCount, true);
+    }, 180000);
 
     reqObj = lib.request(reqOpts, function(upRes) {
+        if (doneCalled || seqToken !== activeCatalogPrewarmSeq) {
+            try { upRes.resume(); } catch (eRCanc) {}
+            finish(new Error('Cancelled'), totalCount, true, true);
+            return;
+        }
         armIdleTimer();
         var status = upRes.statusCode || 0;
         if ((status === 301 || status === 302 || status === 303 || status === 307 || status === 308) && upRes.headers && upRes.headers.location && depth < 3) {
@@ -2191,9 +2659,12 @@ function streamFetchAndIndexXtreamCatalog(targetUrl, profileId, kind, sig, userA
             try { upRes.resume(); } catch (eR) {}
             if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
             if (hardTimer) { clearTimeout(hardTimer); hardTimer = null; }
+            if (activeCatalogPrewarmAbortFn === myAbortFn) {
+                activeCatalogPrewarmAbortFn = null;
+            }
             reqObj = null;
             doneCalled = true;
-            streamFetchAndIndexXtreamCatalog(nextUrl, profileId, kind, sig, userAgent, onDone, depth + 1);
+            streamFetchAndIndexXtreamCatalog(nextUrl, profileId, kind, sig, userAgent, onDone, depth + 1, seqToken, forceDiskStart);
             return;
         }
         if (status < 200 || status >= 400) {
@@ -2209,51 +2680,87 @@ function streamFetchAndIndexXtreamCatalog(targetUrl, profileId, kind, sig, userA
             readStream = upRes.pipe(zlib.createInflate());
         }
         var parser = createStreamingJsonArrayObjectParser(function(obj) {
-            if (doneCalled || collected.length >= CATALOG_INDEX_MAX_ITEMS_PER_KIND) {
+            var itemLimit = spilledToDisk ? CATALOG_INDEX_DISK_MAX_ITEMS_PER_KIND : (diskSpillFailed ? CATALOG_INDEX_MAX_ITEMS_PER_KIND : CATALOG_INDEX_DISK_MAX_ITEMS_PER_KIND);
+            if (doneCalled || seqToken !== activeCatalogPrewarmSeq || totalCount >= itemLimit) {
                 return;
             }
             var norm = normalizeCatalogIndexEntry(obj, kind);
-            if (norm) {
+            if (!norm) return;
+            totalCount++;
+            if (!spilledToDisk && forceDiskStart && !diskSpillFailed) {
+                spillCollectedToDisk();
+            }
+            if (!spilledToDisk) {
                 collected.push(norm);
-                if (collected.length === 1000 || (collected.length % 2000) === 0) {
+                if (collected.length >= CATALOG_INDEX_MAX_ITEMS_PER_KIND && !diskSpillFailed) {
+                    spillCollectedToDisk();
+                } else if (collected.length === 250 || collected.length === 1000 || (collected.length % 2000) === 0) {
                     if (!sig || !bucket.sig || bucket.sig === sig) {
                         bucket[kind] = collected;
+                        bucket[kind + 'Count'] = totalCount;
                         bucket.updatedAt = Date.now();
                     }
                     try {
                         var memNow = (process && typeof process.memoryUsage === 'function') ? process.memoryUsage() : null;
-                        var memCheck = shouldPauseCatalogPrewarmForTvMemory({
-                            rssBytes: memNow ? memNow.rss : 0,
-                            activeLiveStreams: activeLiveStreamAbortFns.length,
-                            force: true
-                        });
-                        if (memCheck.pause) {
-                            finish(null, collected.length, true);
+                        var rssNow = memNow ? memNow.rss : 0;
+                        // Spill proactively to disk before hitting TV RSS ceiling so streaming never truncates!
+                        if (rssNow >= Math.floor(CATALOG_PREWARM_MAX_RSS_BYTES * 0.78) && !diskSpillFailed) {
+                            spillCollectedToDisk();
+                        } else if (diskSpillFailed) {
+                            var memCheck = shouldPauseCatalogPrewarmForTvMemory({
+                                rssBytes: rssNow,
+                                activeLiveStreams: activeLiveStreamAbortFns.length,
+                                force: true
+                            });
+                            if (memCheck.pause) {
+                                finish(null, totalCount, true);
+                            }
                         }
                     } catch (eMemChk) {}
+                }
+            } else {
+                var tsvLine = serializeCompactIndexRow(norm, kind);
+                if (tsvLine) {
+                    diskWriteBuf.push(tsvLine);
+                    if (diskWriteBuf.length >= 256) {
+                        flushDiskWriteBuf();
+                    }
+                }
+                if ((totalCount % 3000) === 0) {
+                    flushDiskWriteBuf();
+                    if (!sig || !bucket.sig || bucket.sig === sig) {
+                        bucket[kind + 'Count'] = totalCount;
+                        bucket.updatedAt = Date.now();
+                    }
                 }
             }
         });
         readStream.on('data', function(chunk) {
             if (doneCalled) return;
+            if (seqToken !== activeCatalogPrewarmSeq) {
+                finish(new Error('Cancelled'), totalCount, true, true);
+                return;
+            }
             armIdleTimer();
             rawBytes += chunk.length;
             parser.write(chunk);
-            if (rawBytes >= MAX_STREAM_RAW_BYTES || collected.length >= CATALOG_INDEX_MAX_ITEMS_PER_KIND) {
-                finish(null, collected.length, true);
+            var activeCap = (!spilledToDisk && diskSpillFailed) ? CATALOG_INDEX_MAX_ITEMS_PER_KIND : CATALOG_INDEX_DISK_MAX_ITEMS_PER_KIND;
+            if (rawBytes >= MAX_STREAM_RAW_BYTES || totalCount >= activeCap) {
+                finish(null, totalCount, true);
             }
         });
         readStream.on('end', function() {
             if (doneCalled) return;
             parser.end();
-            finish(null, collected.length, collected.length >= CATALOG_INDEX_MAX_ITEMS_PER_KIND);
+            var activeCapEnd = (!spilledToDisk && diskSpillFailed) ? CATALOG_INDEX_MAX_ITEMS_PER_KIND : CATALOG_INDEX_DISK_MAX_ITEMS_PER_KIND;
+            finish(null, totalCount, totalCount >= activeCapEnd);
         });
         readStream.on('error', function(eRead) {
-            finish(eRead, collected.length);
+            finish(eRead, totalCount);
         });
     });
     reqObj.on('error', function(eReq) {
-        finish(eReq, collected.length);
+        finish(eReq, totalCount);
     });
     reqObj.end();
 }
@@ -2264,77 +2771,270 @@ function indexProxyCatalogItems(profileId, kind, rawRows, sig) {
         bucket.vod = [];
         bucket.series = [];
         bucket.live = [];
+        clearBucketKindDiskFile(bucket, 'vod');
+        clearBucketKindDiskFile(bucket, 'series');
+        clearBucketKindDiskFile(bucket, 'live');
         bucket.vodDone = false;
         bucket.seriesDone = false;
+        bucket.liveDone = false;
+        bucket.vodPartial = false;
+        bucket.seriesPartial = false;
+        bucket.livePartial = false;
     }
     if (sig) {
         bucket.sig = String(sig);
     }
     var arr = Array.isArray(rawRows) ? rawRows : [];
-    var out = [];
-    var maxLen = Math.min(arr.length, CATALOG_INDEX_MAX_ITEMS_PER_KIND);
-    for (var i = 0; i < maxLen; i++) {
-        var norm = normalizeCatalogIndexEntry(arr[i], kind);
-        if (norm) {
-            out.push(norm);
+    var useDisk = (arr.length > CATALOG_INDEX_MAX_ITEMS_PER_KIND) && (kind === 'vod' || kind === 'series' || kind === 'live');
+    var indexedCount = 0;
+    var wasTruncated = false;
+
+    if (useDisk) {
+        try {
+            ensureDirSyncSafe(CATALOG_CACHE_DIR);
+            var dPath = getCatalogDiskIndexPath(profileId, kind);
+            var maxDiskLen = Math.min(arr.length, CATALOG_INDEX_DISK_MAX_ITEMS_PER_KIND);
+            var fd = fs.openSync(dPath, 'w');
+            var chunkLines = [];
+            for (var di = 0; di < maxDiskLen; di++) {
+                var dNorm = normalizeCatalogIndexEntry(arr[di], kind);
+                if (dNorm) {
+                    var dLine = serializeCompactIndexRow(dNorm, kind);
+                    if (dLine) {
+                        chunkLines.push(dLine);
+                        indexedCount++;
+                    }
+                    if (chunkLines.length >= 2000) {
+                        fs.writeSync(fd, chunkLines.join('\n') + '\n', null, 'utf8');
+                        chunkLines.length = 0;
+                    }
+                }
+            }
+            if (chunkLines.length > 0) {
+                fs.writeSync(fd, chunkLines.join('\n') + '\n', null, 'utf8');
+                chunkLines.length = 0;
+            }
+            fs.closeSync(fd);
+            bucket[kind] = [];
+            bucket[kind + 'DiskPath'] = dPath;
+            bucket[kind + 'Count'] = indexedCount;
+            wasTruncated = arr.length > CATALOG_INDEX_DISK_MAX_ITEMS_PER_KIND;
+            if (!wasTruncated && sig && indexedCount > 0) {
+                writeCatalogDiskMeta(profileId, kind, sig, indexedCount, true);
+            }
+        } catch (eDiskIdx) {
+            useDisk = false;
+            indexedCount = 0;
         }
     }
-    if (kind === 'vod' || kind === 'series' || kind === 'live') {
-        bucket[kind] = out;
-        if (kind === 'vod') {
-            bucket.vodDone = true;
-            bucket.vodPartial = arr.length > CATALOG_INDEX_MAX_ITEMS_PER_KIND;
+
+    if (!useDisk) {
+        clearBucketKindDiskFile(bucket, kind);
+        var out = [];
+        var maxLen = Math.min(arr.length, CATALOG_INDEX_MAX_ITEMS_PER_KIND);
+        for (var i = 0; i < maxLen; i++) {
+            var norm = normalizeCatalogIndexEntry(arr[i], kind);
+            if (norm) {
+                out.push(norm);
+            }
         }
-        if (kind === 'series') {
-            bucket.seriesDone = true;
-            bucket.seriesPartial = arr.length > CATALOG_INDEX_MAX_ITEMS_PER_KIND;
+        indexedCount = out.length;
+        wasTruncated = arr.length > CATALOG_INDEX_MAX_ITEMS_PER_KIND;
+        if (kind === 'vod' || kind === 'series' || kind === 'live') {
+            bucket[kind] = out;
+            bucket[kind + 'Count'] = out.length;
         }
+    }
+
+    if (kind === 'vod') {
+        bucket.vodDone = true;
+        bucket.vodPartial = wasTruncated;
+    }
+    if (kind === 'series') {
+        bucket.seriesDone = true;
+        bucket.seriesPartial = wasTruncated;
+    }
+    if (kind === 'live') {
+        bucket.liveDone = true;
+        bucket.livePartial = wasTruncated;
     }
     bucket.updatedAt = Date.now();
-    if (bucket.vod.length > 0 || bucket.series.length > 0 || bucket.live.length > 0) {
+    if (getBucketKindCount(bucket, 'vod') > 0 || getBucketKindCount(bucket, 'series') > 0 || getBucketKindCount(bucket, 'live') > 0) {
         bucket.status = 'ready';
     }
     return {
         ok: true,
         profileId: String(profileId || 'default'),
         kind: kind,
-        indexed: out.length,
-        counts: { vod: bucket.vod.length, series: bucket.series.length, live: bucket.live.length }
+        indexed: indexedCount,
+        diskBacked: Boolean(useDisk),
+        counts: {
+            vod: getBucketKindCount(bucket, 'vod'),
+            series: getBucketKindCount(bucket, 'series'),
+            live: getBucketKindCount(bucket, 'live')
+        }
     };
 }
 
-function scoreAndSearchBucketList(list, tokens, fullQuery, limit, rawQuery) {
-    if (!Array.isArray(list) || list.length === 0 || tokens.length === 0) {
-        return [];
+function matchesProxyCompactAtWordBoundary(hayRaw, hayNorm, qCompact) {
+    if (!qCompact || qCompact.length < 4) {
+        return false;
     }
-    var qRaw = rawQuery || fullQuery;
-    var matches = [];
-    var maxPool = Math.max(limit * 4, 240);
-    for (var i = 0; i < list.length; i++) {
-        var entry = list[i];
-        var hayRaw = entry.nl || '';
-        var hayNorm = entry.nn || normalizeProxySearchText(hayRaw);
-        var allHit = true;
-        for (var ti = 0; ti < tokens.length; ti++) {
-            var tok = tokens[ti];
-            if (hayRaw.indexOf(tok) === -1 && hayNorm.indexOf(tok) === -1) {
+    if (hayRaw) {
+        var joinStripped = String(hayRaw).replace(/[-'._\u2019]+/g, '');
+        var ji = joinStripped.indexOf(qCompact);
+        while (ji !== -1) {
+            if (ji === 0 || /[\s|/:,!?()\[\]{}]/.test(joinStripped.charAt(ji - 1))) {
+                return true;
+            }
+            ji = joinStripped.indexOf(qCompact, ji + 1);
+        }
+    }
+    if (!hayNorm) {
+        return false;
+    }
+    var words = hayNorm.split(' ');
+    for (var wi = 0; wi < words.length; wi++) {
+        if (!words[wi]) continue;
+        var acc = words[wi];
+        if (acc.indexOf(qCompact) === 0) {
+            return true;
+        }
+        var allPrefixSingles = (words[wi].length === 1);
+        for (var wj = wi + 1; wj < words.length && (wj - wi) < 6; wj++) {
+            if (!words[wj]) continue;
+            var spanLen = (wj - wi) + 1;
+            if (spanLen > 2 && !allPrefixSingles) {
+                break;
+            }
+            acc += words[wj];
+            if (acc.length >= qCompact.length) {
+                if (acc.indexOf(qCompact) === 0) {
+                    if (spanLen <= 2 || words[wj].length === 1) {
+                        return true;
+                    }
+                }
+                break;
+            }
+            if (words[wj].length !== 1) {
+                allPrefixSingles = false;
+            }
+        }
+    }
+    return false;
+}
+
+function isProxyAsciiAlnumCode(c) {
+    return (c >= 97 && c <= 122) || (c >= 48 && c <= 57);
+}
+
+function hasProxyBoundedCompoundCandidate(hayNorm, qCompact) {
+    var qLen = qCompact.length;
+    if (qLen < 4 || !hayNorm) {
+        return false;
+    }
+    var hLen = hayNorm.length;
+    if (hLen < qLen) {
+        return false;
+    }
+    var q0 = qCompact.charAt(0);
+    var pos = hayNorm.indexOf(q0);
+    while (pos !== -1) {
+        if (pos === 0 || !isProxyAsciiAlnumCode(hayNorm.charCodeAt(pos - 1))) {
+            var qi = 1;
+            var pi = pos + 1;
+            while (qi < qLen && pi < hLen) {
+                var pc = hayNorm.charCodeAt(pi);
+                if (pc === qCompact.charCodeAt(qi)) {
+                    qi++;
+                    pi++;
+                } else if (!isProxyAsciiAlnumCode(pc)) {
+                    pi++;
+                } else {
+                    break;
+                }
+            }
+            if (qi === qLen) {
+                return true;
+            }
+        }
+        pos = hayNorm.indexOf(q0, pos + 1);
+    }
+    return false;
+}
+
+function scoreProxyEntry(entry, normTokens, normFullQuery, qRaw, qCompact) {
+    var hayRaw = (typeof entry.nl === 'string' && entry.nl) ? entry.nl : String(entry.n || entry.name || '').toLowerCase();
+    var hayNorm = (typeof entry.nn === 'string' && entry.nn) ? entry.nn : normalizeProxySearchText(hayRaw);
+    var tokLen = normTokens.length;
+    var tok0 = normTokens[0];
+    var allHit = true;
+    if (tokLen === 1) {
+        if (hayNorm.indexOf(tok0) === -1 && (hayRaw === hayNorm || hayRaw.indexOf(tok0) === -1)) {
+            allHit = false;
+        }
+    } else {
+        for (var ti = 0; ti < tokLen; ti++) {
+            var tok = normTokens[ti];
+            if (hayNorm.indexOf(tok) === -1 && (hayRaw === hayNorm || hayRaw.indexOf(tok) === -1)) {
                 allHit = false;
                 break;
             }
         }
-        if (!allHit) continue;
-        var score = 25;
-        if (hayRaw === qRaw || hayNorm === fullQuery) {
+    }
+    var score = 0;
+    if (allHit) {
+        var paddedNorm = ' ' + hayNorm;
+        var allWordPrefix = true;
+        for (var pi = 0; pi < tokLen; pi++) {
+            if (paddedNorm.indexOf(' ' + normTokens[pi]) === -1) {
+                allWordPrefix = false;
+                break;
+            }
+        }
+        score = allWordPrefix ? 45 : 25;
+        if (hayRaw === qRaw || hayNorm === normFullQuery) {
             score = 100;
-        } else if (hayRaw.indexOf(qRaw) === 0 || hayNorm.indexOf(fullQuery) === 0) {
+        } else if (hayRaw.indexOf(qRaw) === 0 || hayNorm.indexOf(normFullQuery) === 0) {
             score = 80;
-        } else if ((' ' + hayNorm + ' ').indexOf(' ' + fullQuery + ' ') !== -1) {
+        } else if ((paddedNorm + ' ').indexOf(' ' + normFullQuery + ' ') !== -1) {
             score = 65;
-        } else if (hayRaw.indexOf(qRaw) !== -1 || hayNorm.indexOf(fullQuery) !== -1) {
+        } else if (paddedNorm.indexOf(' ' + normFullQuery) !== -1) {
+            score = 58;
+        } else if (hayRaw.indexOf(qRaw) !== -1 || hayNorm.indexOf(normFullQuery) !== -1) {
             score = 50;
-        } else if (hayNorm.indexOf(tokens[0]) === 0) {
+        } else if (hayNorm.indexOf(tok0) === 0) {
             score = 40;
         }
+    } else if (qCompact.length >= 4 && hayNorm.indexOf(' ') !== -1 && hasProxyBoundedCompoundCandidate(hayNorm, qCompact)) {
+        if (matchesProxyCompactAtWordBoundary(hayRaw, hayNorm, qCompact)) {
+            score = 48;
+        }
+    }
+    return score;
+}
+
+function scoreAndSearchBucketList(list, tokens, fullQuery, limit, rawQuery) {
+    if (!Array.isArray(list) || list.length === 0 || !Array.isArray(tokens) || tokens.length === 0) {
+        return [];
+    }
+    var normFullQuery = String(fullQuery || '').replace(/[\u200B-\u200D\uFEFF\u00AD]/g, '').trim().toLowerCase();
+    var qRaw = String(rawQuery || normFullQuery || '').replace(/[\u200B-\u200D\uFEFF\u00AD]/g, '').trim().toLowerCase();
+    var normTokens = [];
+    for (var nti = 0; nti < tokens.length; nti++) {
+        var nt = String(tokens[nti] || '').replace(/[\u200B-\u200D\uFEFF\u00AD]/g, '').trim().toLowerCase();
+        if (nt) normTokens.push(nt);
+    }
+    if (normTokens.length === 0) {
+        return [];
+    }
+    var qCompact = (normFullQuery && normFullQuery.length >= 4) ? normFullQuery.replace(/\s+/g, '') : '';
+    var matches = [];
+    var maxPool = Math.max(limit * 4, 240);
+    for (var i = 0; i < list.length; i++) {
+        var entry = list[i];
+        var score = scoreProxyEntry(entry, normTokens, normFullQuery, qRaw, qCompact);
+        if (score <= 0) continue;
         matches.push({ item: entry, score: score });
         if (matches.length > maxPool * 2) {
             matches.sort(function(a, b) {
@@ -2355,45 +3055,165 @@ function scoreAndSearchBucketList(list, tokens, fullQuery, limit, rawQuery) {
     return out;
 }
 
-function searchProxyCatalogIndex(profileId, query, scope, limit) {
+function scoreAndSearchDiskIndexFile(filePath, kind, tokens, fullQuery, limit, rawQuery, cb) {
+    if (!filePath || !Array.isArray(tokens) || tokens.length === 0) {
+        cb([]);
+        return;
+    }
+    var normFullQuery = String(fullQuery || '').replace(/[\u200B-\u200D\uFEFF\u00AD]/g, '').trim().toLowerCase();
+    var qRaw = String(rawQuery || normFullQuery || '').replace(/[\u200B-\u200D\uFEFF\u00AD]/g, '').trim().toLowerCase();
+    var normTokens = [];
+    for (var nti = 0; nti < tokens.length; nti++) {
+        var nt = String(tokens[nti] || '').replace(/[\u200B-\u200D\uFEFF\u00AD]/g, '').trim().toLowerCase();
+        if (nt) normTokens.push(nt);
+    }
+    if (normTokens.length === 0) {
+        cb([]);
+        return;
+    }
+    var qCompact = (normFullQuery && normFullQuery.length >= 4) ? normFullQuery.replace(/\s+/g, '') : '';
+    var tok0 = normTokens[0];
+    var q0Char = qCompact ? qCompact.charAt(0) : '';
+    var matches = [];
+    var maxPool = Math.max(limit * 4, 240);
+    var leftover = '';
+    var done = false;
+
+    function finishDiskSearch() {
+        if (done) return;
+        done = true;
+        matches.sort(function(a, b) {
+            if (b.score !== a.score) return b.score - a.score;
+            return a.item.n.length - b.item.n.length;
+        });
+        var out = [];
+        for (var j = 0; j < matches.length && out.length < limit; j++) {
+            out.push(matches[j].item);
+        }
+        cb(out);
+    }
+
+    function processLine(line) {
+        if (!line) return;
+        var t1 = line.indexOf('\t');
+        if (t1 === -1) return;
+        var t2 = line.indexOf('\t', t1 + 1);
+        if (t2 === -1) return;
+        var nameLow = line.slice(t1 + 1, t2).toLowerCase();
+        if (!nameLow) return;
+        // Ultra-fast zero-alloc reject for 99.9% of non-matching rows
+        var fastMayMatch = (nameLow.indexOf(tok0) !== -1);
+        if (!fastMayMatch) {
+            if (/[^\x00-\x7f]/.test(nameLow)) {
+                fastMayMatch = true;
+            } else if (qCompact.length >= 4 && nameLow.indexOf(q0Char) !== -1 && /[\s\-_'./:|]/.test(nameLow)) {
+                fastMayMatch = true;
+            }
+        }
+        if (!fastMayMatch) return;
+        var entry = parseCompactIndexRow(line, kind);
+        if (!entry) return;
+        var sc = scoreProxyEntry(entry, normTokens, normFullQuery, qRaw, qCompact);
+        if (sc <= 0) return;
+        matches.push({ item: entry, score: sc });
+        if (matches.length > maxPool * 2) {
+            matches.sort(function(a, b) {
+                if (b.score !== a.score) return b.score - a.score;
+                return a.item.n.length - b.item.n.length;
+            });
+            matches.length = maxPool;
+        }
+    }
+
+    var rs = null;
+    try {
+        rs = fs.createReadStream(filePath, { encoding: 'utf8', highWaterMark: 131072 });
+    } catch (eOpenDisk) {
+        finishDiskSearch();
+        return;
+    }
+    rs.on('data', function(chunk) {
+        var text = leftover + chunk;
+        var start = 0;
+        var nlIdx = text.indexOf('\n');
+        while (nlIdx !== -1) {
+            processLine(text.slice(start, nlIdx));
+            start = nlIdx + 1;
+            nlIdx = text.indexOf('\n', start);
+        }
+        leftover = text.slice(start);
+    });
+    rs.on('end', function() {
+        if (leftover) {
+            processLine(leftover);
+            leftover = '';
+        }
+        finishDiskSearch();
+    });
+    rs.on('error', function() {
+        finishDiskSearch();
+    });
+}
+
+function buildProxyCatalogSearchMeta(bucket, effScope) {
+    var vodCount = getBucketKindCount(bucket, 'vod');
+    var seriesCount = getBucketKindCount(bucket, 'series');
+    var liveCount = getBucketKindCount(bucket, 'live');
+    var vodDone = Boolean(bucket.vodDone === true);
+    var seriesDone = Boolean(bucket.seriesDone === true);
+    var liveDone = Boolean(bucket.liveDone === true);
+    var vodReady = Boolean(vodDone || vodCount > 0);
+    var seriesReady = Boolean(seriesDone || seriesCount > 0);
+    var liveReady = Boolean(liveDone || liveCount > 0);
+    var vodPartial = Boolean(bucket.vodPartial || !vodDone);
+    var seriesPartial = Boolean(bucket.seriesPartial || !seriesDone);
+    var livePartial = Boolean(bucket.livePartial || !liveDone);
+    var isPartial = (effScope === 'vod') ? vodPartial :
+        (effScope === 'series') ? seriesPartial :
+        (effScope === 'live') ? livePartial :
+        Boolean(vodPartial || seriesPartial);
+    var isReady = (effScope === 'vod') ? vodReady :
+        (effScope === 'series') ? seriesReady :
+        (effScope === 'live') ? liveReady :
+        Boolean(bucket.status === 'ready' || vodReady || seriesReady || liveReady);
+    return {
+        isReady: isReady,
+        isPartial: isPartial,
+        counts: { vod: vodCount, series: seriesCount, live: liveCount }
+    };
+}
+
+function searchProxyCatalogIndex(profileId, query, scope, limit, expectedSig) {
     var key = String(profileId || 'default').trim() || 'default';
     var bucket = catalogSearchIndexStore[key];
-    var qRaw = String(query || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    var qRaw = String(query || '').replace(/[\u200B-\u200D\uFEFF\u00AD]/g, '').trim().toLowerCase().replace(/\s+/g, ' ');
     var qNorm = normalizeProxySearchText(qRaw) || qRaw;
     var effScope = String(scope || 'all').trim().toLowerCase();
-    var effLimit = Math.max(1, Math.min(80, parseInt(limit, 10) || 40));
-    if (!bucket) {
+    var effLimit = Math.max(1, Math.min(150, parseInt(limit, 10) || 40));
+    var reqSig = String(expectedSig || '').trim();
+    if (!bucket || (reqSig && bucket.sig && bucket.sig !== reqSig)) {
         return {
             ok: true,
             ready: false,
             partial: false,
-            status: 'idle',
+            status: bucket ? 'stale' : 'idle',
             vod: [],
             series: [],
             live: [],
             counts: { vod: 0, series: 0, live: 0 }
         };
     }
-    var vodReady = Boolean(bucket.vod.length > 0 || bucket.vodDone === true);
-    var seriesReady = Boolean(bucket.series.length > 0 || bucket.seriesDone === true);
-    var vodPartial = Boolean(bucket.vodPartial);
-    var seriesPartial = Boolean(bucket.seriesPartial);
-    var isPartial = (effScope === 'vod') ? vodPartial :
-        (effScope === 'series') ? seriesPartial :
-        Boolean(vodPartial || seriesPartial);
-    var isReady = (effScope === 'vod') ? vodReady :
-        (effScope === 'series') ? seriesReady :
-        Boolean(bucket.status === 'ready' || vodReady || seriesReady || bucket.live.length > 0);
+    var meta = buildProxyCatalogSearchMeta(bucket, effScope);
     if (!qNorm) {
         return {
             ok: true,
-            ready: isReady,
-            partial: isPartial,
+            ready: meta.isReady,
+            partial: meta.isPartial,
             status: bucket.status,
             vod: [],
             series: [],
             live: [],
-            counts: { vod: bucket.vod.length, series: bucket.series.length, live: bucket.live.length }
+            counts: meta.counts
         };
     }
     var tokens = qNorm.split(' ').filter(Boolean);
@@ -2402,14 +3222,110 @@ function searchProxyCatalogIndex(profileId, query, scope, limit) {
     var liveOut = (effScope === 'all' || effScope === 'live') ? scoreAndSearchBucketList(bucket.live, tokens, qNorm, effLimit, qRaw) : [];
     return {
         ok: true,
-        ready: isReady,
-        partial: isPartial,
+        ready: meta.isReady,
+        partial: meta.isPartial,
         status: bucket.status,
         vod: vodOut,
         series: seriesOut,
         live: liveOut,
-        counts: { vod: bucket.vod.length, series: bucket.series.length, live: bucket.live.length }
+        counts: meta.counts
     };
+}
+
+function searchProxyCatalogIndexAsync(profileId, query, scope, limit, expectedSig, cb) {
+    var key = String(profileId || 'default').trim() || 'default';
+    var bucket = catalogSearchIndexStore[key];
+    var qRaw = String(query || '').replace(/[\u200B-\u200D\uFEFF\u00AD]/g, '').trim().toLowerCase().replace(/\s+/g, ' ');
+    var qNorm = normalizeProxySearchText(qRaw) || qRaw;
+    var effScope = String(scope || 'all').trim().toLowerCase();
+    var effLimit = Math.max(1, Math.min(150, parseInt(limit, 10) || 40));
+    var reqSig = String(expectedSig || '').trim();
+    if (!bucket && reqSig) {
+        var hydratedBucket = getOrCreateCatalogIndexBucket(key);
+        var hVod = (effScope === 'all' || effScope === 'vod') ? tryHydrateBucketKindFromDisk(hydratedBucket, key, 'vod', reqSig) : false;
+        var hSer = (effScope === 'all' || effScope === 'series') ? tryHydrateBucketKindFromDisk(hydratedBucket, key, 'series', reqSig) : false;
+        var hLive = (effScope === 'all' || effScope === 'live') ? tryHydrateBucketKindFromDisk(hydratedBucket, key, 'live', reqSig) : false;
+        if (hVod || hSer || hLive) {
+            bucket = hydratedBucket;
+        } else {
+            delete catalogSearchIndexStore[key];
+            bucket = null;
+        }
+    } else if (bucket && reqSig && (!bucket.sig || bucket.sig === reqSig)) {
+        if ((effScope === 'all' || effScope === 'vod') && !bucket.vodDone) {
+            tryHydrateBucketKindFromDisk(bucket, key, 'vod', reqSig);
+        }
+        if ((effScope === 'all' || effScope === 'series') && !bucket.seriesDone) {
+            tryHydrateBucketKindFromDisk(bucket, key, 'series', reqSig);
+        }
+    }
+    if (!bucket || (reqSig && bucket.sig && bucket.sig !== reqSig)) {
+        cb({
+            ok: true,
+            ready: false,
+            partial: false,
+            status: bucket ? 'stale' : 'idle',
+            vod: [],
+            series: [],
+            live: [],
+            counts: { vod: 0, series: 0, live: 0 }
+        });
+        return;
+    }
+    var meta = buildProxyCatalogSearchMeta(bucket, effScope);
+    if (!qNorm) {
+        cb({
+            ok: true,
+            ready: meta.isReady,
+            partial: meta.isPartial,
+            status: bucket.status,
+            vod: [],
+            series: [],
+            live: [],
+            counts: meta.counts
+        });
+        return;
+    }
+    var tokens = qNorm.split(' ').filter(Boolean);
+    var needVod = (effScope === 'all' || effScope === 'vod');
+    var needSeries = (effScope === 'all' || effScope === 'series');
+    var needLive = (effScope === 'all' || effScope === 'live');
+    var pending = 0;
+    var vodOut = [];
+    var seriesOut = [];
+    var liveOut = [];
+
+    function maybeDone() {
+        if (pending > 0) return;
+        cb({
+            ok: true,
+            ready: meta.isReady,
+            partial: meta.isPartial,
+            status: bucket.status,
+            vod: vodOut,
+            series: seriesOut,
+            live: liveOut,
+            counts: meta.counts
+        });
+    }
+
+    function runKindSearch(kind, assignFn) {
+        if (bucket[kind + 'DiskPath']) {
+            pending++;
+            scoreAndSearchDiskIndexFile(bucket[kind + 'DiskPath'], kind, tokens, qNorm, effLimit, qRaw, function(items) {
+                assignFn(items);
+                pending--;
+                maybeDone();
+            });
+        } else {
+            assignFn(scoreAndSearchBucketList(bucket[kind], tokens, qNorm, effLimit, qRaw));
+        }
+    }
+
+    if (needVod) runKindSearch('vod', function(arr) { vodOut = arr; });
+    if (needSeries) runKindSearch('series', function(arr) { seriesOut = arr; });
+    if (needLive) runKindSearch('live', function(arr) { liveOut = arr; });
+    maybeDone();
 }
 
 function buildXtreamCatalogPrewarmUrl(baseUrl, user, pass, action) {
@@ -2568,7 +3484,7 @@ function exportDvrFileToNas(fileName, callback) {
                 'Host': parsedPut.host
             };
             if (nasTargetConfig.username) {
-                var creds = Buffer.from(nasTargetConfig.username + ':' + (nasTargetConfig.password || ''), 'utf8').toString('base64');
+                var creds = allocBufferUtf8(nasTargetConfig.username + ':' + (nasTargetConfig.password || '')).toString('base64');
                 hdrs.Authorization = 'Basic ' + creds;
             }
             var putDone = false;
@@ -3178,7 +4094,7 @@ function fetchUrlBufferSafe(targetUrl, opts, callback, redirectsLeft) {
         }
         var mod = safeTarget.protocol === 'https:' ? https : http;
         var reqHdrs = {
-            'User-Agent': String(options.userAgent || 'VortixTV/2.3.0'),
+            'User-Agent': String(options.userAgent || 'VortixTV/2.3.1'),
             'Accept': String(options.accept || '*/*'),
             'Accept-Encoding': 'gzip, deflate'
         };
@@ -3291,187 +4207,245 @@ function buildRemoteSetupHtml(endpointUrl) {
     var safeEndpointText = escapeHtmlText(endpointUrl);
     return [
         '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">',
-        '<meta name="viewport" content="width=device-width,initial-scale=1">',
-        '<title>VortixTV v2.3.0 Companion Setup & Backup</title>',
+        '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">',
+        '<meta name="theme-color" content="#070b14">',
+        '<meta name="color-scheme" content="dark">',
+        '<meta name="apple-mobile-web-app-capable" content="yes">',
+        '<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">',
+        '<title>VortixTV v2.3.1 Companion Setup &amp; Backup</title>',
         '<style>',
-        ':root{--bg:#060a14;--panel:#0f172a;--panel2:#131d33;--line:#1e293b;--accent:#38bdf8;--brand:#2563eb;--ok:#10b981;--warn:#f59e0b;--bad:#ef4444;--text:#f8fafc;--muted:#94a3b8;}',
-        '*{box-sizing:border-box;}',
-        'body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:radial-gradient(circle at top right,#172554 0%,#060a14 55%);color:var(--text);margin:0;padding:18px 14px 48px;min-height:100vh;}',
-        '.wrap{max-width:720px;margin:0 auto;}',
-        '.hero{background:linear-gradient(135deg,#0f172a 0%,#172038 100%);border:1px solid #263554;border-radius:16px;padding:18px 20px;margin-bottom:14px;box-shadow:0 16px 38px rgba(0,0,0,0.45);}',
-        '.hero-top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;}',
-        '.brand{font-size:21px;font-weight:900;letter-spacing:-0.02em;}',
+        ':root{color-scheme:dark;--bg:#070b14;--surface:#0e1526;--surface2:#131c31;--line:rgba(148,163,184,0.16);--line-strong:rgba(148,163,184,0.28);--accent:#38bdf8;--brand:#2563eb;--brand-hover:#3b82f6;--ok:#10b981;--warn:#f59e0b;--bad:#ef4444;--text:#f8fafc;--muted:#94a3b8;}',
+        '*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}',
+        'html{background-color:#070b14;color:var(--text);min-height:100%;height:-webkit-fill-available;-webkit-text-size-adjust:100%;overscroll-behavior-y:none;}',
+        'body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",sans-serif;-webkit-font-smoothing:antialiased;background-color:#070b14;color:var(--text);margin:0;min-height:100%;min-height:100dvh;padding-top:calc(16px + env(safe-area-inset-top,0px));padding-right:calc(16px + env(safe-area-inset-right,0px));padding-bottom:calc(96px + env(safe-area-inset-bottom,0px));padding-left:calc(16px + env(safe-area-inset-left,0px));position:relative;overflow-x:hidden;}',
+        'body::before{content:"";position:fixed;top:0;right:0;bottom:0;left:0;z-index:-1;pointer-events:none;background:radial-gradient(ellipse 95% 48% at 50% -8%,rgba(37,99,235,0.24),transparent 66%),radial-gradient(ellipse 65% 40% at 100% 100%,rgba(14,165,233,0.10),transparent 60%),#070b14;}',
+        '.wrap{max-width:860px;margin:0 auto;}',
+        '.hero{padding:6px 2px 18px;margin-bottom:14px;border-bottom:1px solid var(--line);}',
+        '.hero-top{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap;}',
+        '.brand{font-size:22px;font-weight:700;letter-spacing:-0.02em;color:#fff;}',
         '.brand span{color:var(--accent);}',
-        '.ver-pill{font-size:11px;font-weight:700;padding:4px 10px;border-radius:999px;background:rgba(56,189,248,0.14);color:#7dd3fc;border:1px solid rgba(56,189,248,0.35);}',
-        '.hero-sub{margin:8px 0 0;font-size:13px;color:var(--muted);line-height:1.45;}',
-        '.pin-bar{background:var(--panel);border:1px solid #2a3958;border-radius:14px;padding:14px 18px;margin-bottom:14px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;}',
-        '.pin-left{flex:1;min-width:190px;}',
-        '.pin-label{font-size:12px;font-weight:700;color:#fde047;text-transform:uppercase;letter-spacing:0.06em;margin-bottom:6px;display:block;}',
+        '.ver-meta{font-size:13px;font-weight:500;color:var(--muted);font-variant-numeric:tabular-nums;word-break:break-all;}',
+        '.hero-sub{margin:8px 0 0;font-size:14px;color:var(--muted);line-height:1.5;max-width:62ch;}',
+        '.pin-bar{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:16px 18px;margin-bottom:14px;display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;}',
+        '.pin-left{flex:1;min-width:210px;}',
+        '.pin-label{font-size:13px;font-weight:600;color:#e2e8f0;margin-bottom:8px;display:block;}',
         '.pin-controls{display:flex;align-items:center;gap:10px;}',
-        '.pin-input{width:130px;padding:9px 10px;border-radius:10px;border:1px solid #f59e0b;background:#070b14;color:#fde047;font-family:monospace;font-size:21px;font-weight:900;letter-spacing:6px;text-align:center;}',
-        '.pin-badge{font-size:12px;font-weight:700;padding:6px 12px;border-radius:999px;background:#1e293b;color:#cbd5e1;border:1px solid #334155;}',
-        '.pin-badge.ok{background:rgba(16,185,129,0.18);color:#6ee7b7;border-color:rgba(16,185,129,0.5);}',
-        '.pin-badge.err{background:rgba(239,68,68,0.18);color:#fca5a5;border-color:rgba(239,68,68,0.45);}',
-        '.tabs{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:14px;}',
-        '.tab-btn{margin:0;padding:11px 8px;border-radius:11px;border:1px solid var(--line);background:var(--panel);color:var(--muted);font-size:13px;font-weight:700;cursor:pointer;text-align:center;transition:0.15s;}',
-        '.tab-btn.active{background:linear-gradient(135deg,#2563eb,#1d4ed8);border-color:#60a5fa;color:#fff;box-shadow:0 6px 18px rgba(37,99,235,0.35);}',
+        '.pin-input{width:138px;min-height:46px;padding:10px 12px;border-radius:11px;border:1px solid rgba(245,158,11,0.55);background:#070b14;color:#fde047;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:22px;font-weight:700;letter-spacing:0.24em;text-align:center;font-variant-numeric:tabular-nums;}',
+        '.pin-input:focus{outline:none;border-color:#fbbf24;box-shadow:0 0 0 3px rgba(245,158,11,0.22);}',
+        '.pin-badge{font-size:13px;font-weight:600;color:var(--muted);display:inline-flex;align-items:center;gap:6px;white-space:nowrap;}',
+        '.pin-badge.ok{color:#34d399;}',
+        '.pin-badge.err{color:#f87171;}',
+        '.tabs{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;padding:5px;margin-bottom:16px;background:var(--surface);border:1px solid var(--line);border-radius:14px;}',
+        '.tab-btn{margin:0;min-height:44px;padding:10px 8px;border-radius:10px;border:1px solid transparent;background:transparent;color:var(--muted);font-size:13px;font-weight:600;cursor:pointer;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:background-color 0.16s ease,color 0.16s ease,transform 0.12s ease;}',
+        '.tab-btn:active{transform:scale(0.98);}',
+        '.tab-btn.active{background:var(--brand);color:#fff;box-shadow:0 4px 14px rgba(37,99,235,0.32);}',
         '.tab-panel{display:none;}',
         '.tab-panel.active{display:block;}',
-        '.card{background:var(--panel);border:1px solid var(--line);border-radius:15px;padding:18px 20px;margin-bottom:14px;box-shadow:0 12px 28px rgba(0,0,0,0.38);}',
-        '.card-hdr{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;padding-bottom:10px;border-bottom:1px solid var(--line);}',
-        '.card-hdr h3{margin:0;font-size:16px;font-weight:800;color:#e2e8f0;}',
-        '.card-tag{font-size:11px;font-weight:700;color:#93c5fd;background:rgba(37,99,235,0.2);padding:3px 9px;border-radius:999px;white-space:nowrap;flex-shrink:0;}',
-        '.card-desc{font-size:13px;color:var(--muted);margin:0 0 12px;line-height:1.45;}',
-        'label{display:block;font-size:12px;color:#cbd5e1;margin-top:11px;margin-bottom:5px;font-weight:600;}',
-        'input,select,textarea{width:100%;padding:10px 12px;border-radius:9px;border:1px solid #334155;background:#070b14;color:#fff;font-size:14px;}',
-        'input:focus,select:focus,textarea:focus{outline:none;border-color:#38bdf8;box-shadow:0 0 0 2px rgba(56,189,248,0.2);}',
-        'button{width:100%;margin-top:12px;padding:11px 14px;border:none;border-radius:9px;background:var(--brand);color:#fff;font-size:14px;font-weight:700;cursor:pointer;}',
-        'button.sec{background:#059669;}',
-        'button.amber{background:#d97706;}',
+        '.card{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:20px;margin-bottom:16px;}',
+        '.card-hdr{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:8px;padding-bottom:12px;border-bottom:1px solid var(--line);flex-wrap:wrap;}',
+        '.card-hdr h3{margin:0;font-size:17px;font-weight:700;color:#f8fafc;letter-spacing:-0.01em;}',
+        '.card-meta{font-size:12px;font-weight:500;color:var(--muted);white-space:nowrap;}',
+        '.card-desc{font-size:14px;color:var(--muted);margin:0 0 14px;line-height:1.5;}',
+        'label{display:block;font-size:13px;color:#cbd5e1;margin-top:14px;margin-bottom:6px;font-weight:600;}',
+        'input,select,textarea{width:100%;min-height:44px;padding:10px 13px;border-radius:11px;border:1px solid var(--line-strong);background:#070b14;color:#f8fafc;font-size:16px;font-family:inherit;line-height:1.4;-webkit-appearance:none;appearance:none;}',
+        'select{background-image:linear-gradient(45deg,transparent 50%,#94a3b8 50%),linear-gradient(135deg,#94a3b8 50%,transparent 50%);background-position:calc(100% - 18px) 50%,calc(100% - 12px) 50%;background-size:6px 6px,6px 6px;background-repeat:no-repeat;padding-right:34px;}',
+        'textarea{min-height:96px;resize:vertical;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;line-height:1.45;}',
+        'input[type="file"]{min-height:44px;padding:8px 10px;font-size:14px;color:#cbd5e1;background:rgba(7,11,20,0.75);}',
+        'input:focus,select:focus,textarea:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(56,189,248,0.18);}',
+        'button,.btn-link{width:100%;min-height:46px;margin-top:14px;padding:11px 16px;border:none;border-radius:11px;background:var(--brand);color:#fff;font-size:15px;font-weight:600;font-family:inherit;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px;text-decoration:none;transition:background-color 0.15s ease,transform 0.12s ease,opacity 0.15s ease;}',
+        'button:hover,.btn-link:hover{background:var(--brand-hover);}',
+        'button:active,.btn-link:active{transform:scale(0.985);}',
+        'button.sec,.btn-link.sec{background:#059669;}',
+        'button.sec:hover,.btn-link.sec:hover{background:#10b981;}',
+        'button.amber,.btn-link.amber{background:#d97706;}',
+        'button.amber:hover,.btn-link.amber:hover{background:#f59e0b;}',
         'button.danger{background:#dc2626;}',
-        'button.ghost{background:#1e293b;border:1px solid #334155;color:#e2e8f0;}',
-        'button.sm{margin-top:0;padding:8px 12px;font-size:12px;width:auto;}',
+        'button.danger:hover{background:#ef4444;}',
+        'button.ghost,.btn-link.ghost{background:var(--surface2);border:1px solid var(--line-strong);color:#e2e8f0;}',
+        'button.ghost:hover,.btn-link.ghost:hover{background:#1a2742;}',
+        'button.sm,.btn-link.sm{margin-top:0;min-height:44px;padding:9px 14px;font-size:14px;width:auto;white-space:nowrap;}',
         '.row{display:flex;gap:10px;flex-wrap:wrap;}',
-        '.row > *{flex:1;min-width:160px;}',
-        '.msg{margin-top:11px;font-size:13px;text-align:center;font-weight:600;min-height:18px;color:#cbd5e1;}',
-        '.m3u-drop{border:1px dashed #3b82f6;border-radius:10px;padding:12px;margin-top:10px;background:rgba(30,58,138,0.16);}',
-        'details.adv{margin-top:14px;border:1px solid #24324d;border-radius:10px;padding:10px 12px;background:var(--panel2);}',
-        'details.adv summary{cursor:pointer;font-size:13px;font-weight:700;color:#93c5fd;}',
-        '.dvr-list{margin-top:12px;max-height:260px;overflow-y:auto;}',
-        '.dvr-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 11px;border:1px solid #1e293b;border-radius:9px;background:#070b14;margin-bottom:8px;}',
-        '.dvr-meta{font-size:12px;color:#cbd5e1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;}',
-        '.sync-code-box{font-family:monospace;font-size:20px;font-weight:900;letter-spacing:4px;text-align:center;color:#7dd3fc;}',
-        '@media (max-width:560px){.tabs{grid-template-columns:repeat(2,1fr);}}',
+        '.row > *{flex:1;min-width:170px;}',
+        '.msg{margin-top:12px;font-size:14px;text-align:left;font-weight:500;min-height:20px;line-height:1.45;color:#cbd5e1;word-break:break-word;}',
+        '.msg.ok{color:#34d399;}',
+        '.msg.err{color:#f87171;}',
+        '.msg.busy{color:#7dd3fc;}',
+        '.m3u-drop{border:1px dashed rgba(56,189,248,0.42);border-radius:12px;padding:14px;margin-top:14px;background:rgba(15,23,42,0.55);}',
+        '.save-bar{display:none;margin-top:12px;padding:12px 14px;border-radius:12px;background:rgba(16,185,129,0.10);border:1px solid rgba(16,185,129,0.34);}',
+        '.save-bar.show{display:block;}',
+        '.save-bar-hint{font-size:13px;color:#a7f3d0;margin:0 0 10px;line-height:1.4;}',
+        '.save-bar .row{margin-top:0;}',
+        '.save-bar .row button,.save-bar .row .btn-link{margin-top:0;}',
+        'details.adv{margin-top:16px;border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:rgba(7,11,20,0.45);}',
+        'details.adv summary{cursor:pointer;font-size:14px;font-weight:600;color:#93c5fd;min-height:28px;display:flex;align-items:center;}',
+        '.dvr-list{margin-top:14px;max-height:280px;overflow-y:auto;}',
+        '.dvr-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;border:1px solid var(--line);border-radius:11px;background:#070b14;margin-bottom:8px;}',
+        '.dvr-meta{font-size:13px;color:#cbd5e1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;}',
+        '.sync-code-box{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:20px;font-weight:700;letter-spacing:0.22em;text-align:center;color:#7dd3fc;font-variant-numeric:tabular-nums;}',
+        '@media (max-width:600px){.tabs{grid-template-columns:repeat(2,1fr);}.card{padding:16px;}.pin-bar{padding:14px 16px;}.pin-controls{width:100%;}.pin-input{flex:1;max-width:160px;}.row > *{min-width:100%;}.save-bar .row > *{min-width:calc(50% - 6px);}}',
         '</style></head><body><div class="wrap">',
         '<header class="hero"><div class="hero-top">',
-        '<div class="brand">Vortix<span>TV</span> LAN Companion</div>',
-        '<span class="ver-pill">v2.3.0 &bull; ' + safeEndpointText + '</span>',
-        '</div><p class="hero-sub">Configure portals, API integrations, subtitles, cross-device sync codes, backups, and DVR recordings directly from your phone or computer.</p></header>',
+        '<div class="brand">Vortix<span>TV</span> Companion</div>',
+        '<span class="ver-meta">v2.3.1 &middot; ' + safeEndpointText + '</span>',
+        '</div><p class="hero-sub">Manage portals, API keys, subtitles, sync codes, backups, and DVR clips directly from your phone or computer.</p></header>',
         '<section class="pin-bar" aria-label="TV Pairing PIN">',
-        '<div class="pin-left"><span class="pin-label">🔑 4-Digit TV Pairing PIN (Required)</span>',
-        '<div class="pin-controls"><input id="pin" class="pin-input" maxlength="4" placeholder="0000" inputmode="numeric">',
+        '<div class="pin-left"><span class="pin-label">4-Digit TV Pairing PIN</span>',
+        '<div class="pin-controls"><input id="pin" class="pin-input" maxlength="4" placeholder="0000" inputmode="numeric" autocomplete="one-time-code">',
         '<button type="button" class="ghost sm" onclick="verifyPinAction()">Verify PIN</button></div></div>',
         '<span id="pinVerifyBadge" class="pin-badge">Enter PIN to Pair</span>',
         '</section>',
         '<nav class="tabs" role="tablist">',
-        '<button type="button" id="tab-btn-portals" class="tab-btn active" onclick="showTab(\'portals\')">📺 Portals &amp; M3U</button>',
-        '<button type="button" id="tab-btn-integrations" class="tab-btn" onclick="showTab(\'integrations\')">🎬 APIs &amp; Subs</button>',
-        '<button type="button" id="tab-btn-sync" class="tab-btn" onclick="showTab(\'sync\')">🔄 Sync &amp; Backup</button>',
-        '<button type="button" id="tab-btn-media" class="tab-btn" onclick="showTab(\'media\')">📼 Favs &amp; DVR</button>',
+        '<button type="button" id="tab-btn-portals" class="tab-btn active" onclick="showTab(\'portals\')">Portals &amp; M3U</button>',
+        '<button type="button" id="tab-btn-integrations" class="tab-btn" onclick="showTab(\'integrations\')">APIs &amp; Subs</button>',
+        '<button type="button" id="tab-btn-sync" class="tab-btn" onclick="showTab(\'sync\')">Sync &amp; Backup</button>',
+        '<button type="button" id="tab-btn-media" class="tab-btn" onclick="showTab(\'media\')">Favs &amp; DVR</button>',
         '</nav>',
         '<section id="sec-portals" class="tab-panel active"><div class="card">',
-        '<div class="card-hdr"><h3>Provider Credentials &amp; Playlist</h3><span class="card-tag">Stalker / Xtream / M3U</span></div>',
-        '<p class="card-desc">Push a new Stalker MAC portal, Xtream Codes account, or M3U/M3U8 playlist straight to your TV.</p>',
-        '<label>Profile Name</label><input id="name" placeholder="Living Room TV" value="Living Room 4K">',
-        '<label>Provider Type</label><select id="type" onchange="syncType()"><option value="stalker">Stalker MAC Portal</option><option value="xtream">Xtream Codes API</option><option value="m3u">M3U / M3U8 Playlist</option></select>',
+        '<div class="card-hdr"><h3>Provider Credentials &amp; Playlist</h3><span class="card-meta">Stalker / Xtream / M3U</span></div>',
+        '<p class="card-desc">Push a Stalker MAC portal, Xtream Codes account, or M3U/M3U8 playlist straight to your TV.</p>',
+        '<label for="name">Profile Name</label><input id="name" placeholder="Living Room TV" value="Living Room 4K">',
+        '<label for="type">Provider Type</label><select id="type" onchange="syncType()"><option value="stalker">Stalker MAC Portal</option><option value="xtream">Xtream Codes API</option><option value="m3u">M3U / M3U8 Playlist</option></select>',
         '<div id="grp-stalker">',
-        '<label>Stalker Portal URL</label><input id="portal" placeholder="http://example.com/stalker_portal/c/">',
-        '<label>Stalker MAC Address</label><input id="mac" placeholder="00:1A:79:XX:XX:XX">',
+        '<label for="portal">Stalker Portal URL</label><input id="portal" placeholder="http://example.com/stalker_portal/c/">',
+        '<label for="mac">Stalker MAC Address</label><input id="mac" placeholder="00:1A:79:XX:XX:XX">',
         '</div>',
         '<div id="grp-xtream" style="display:none">',
-        '<label>Xtream Server URL</label><input id="xtreamUrl" placeholder="http://server.example.com:8080">',
-        '<label>Xtream Username</label><input id="xtreamUser" placeholder="username">',
-        '<label>Xtream Password</label><input id="xtreamPass" type="password" placeholder="password">',
+        '<label for="xtreamUrl">Xtream Server URL</label><input id="xtreamUrl" placeholder="http://server.example.com:8080">',
+        '<label for="xtreamUser">Xtream Username</label><input id="xtreamUser" placeholder="username">',
+        '<label for="xtreamPass">Xtream Password</label><input id="xtreamPass" type="password" placeholder="password">',
         '</div>',
         '<div id="grp-m3u" style="display:none">',
-        '<label>M3U Playlist URL</label><input id="m3uUrl" placeholder="https://example.com/playlist.m3u8">',
+        '<label for="m3uUrl">M3U Playlist URL</label><input id="m3uUrl" placeholder="https://example.com/playlist.m3u8">',
         '<div class="m3u-drop">',
-        '<label style="margin-top:0;color:#93c5fd;">📂 Or Upload .M3U / .M3U8 File from Device</label>',
+        '<label for="m3uFile" style="margin-top:0;color:#93c5fd;">Or Upload .M3U / .M3U8 File from Device</label>',
         '<input id="m3uFile" type="file" accept=".m3u,.m3u8,audio/x-mpegurl,application/vnd.apple.mpegurl,text/plain" onchange="handleM3uFileSelect()">',
-        '<div id="m3uFileInfo" style="font-size:12px;color:#cbd5e1;margin-top:6px;">No local playlist file selected</div>',
+        '<div id="m3uFileInfo" style="font-size:13px;color:#cbd5e1;margin-top:8px;">No local playlist file selected</div>',
         '</div></div>',
         '<details class="adv"><summary>Advanced XMLTV EPG &amp; Custom HTTP Headers</summary>',
-        '<label>Custom XMLTV EPG URL (Optional)</label><input id="epgUrl" placeholder="http://example.com/epg.xml.gz">',
-        '<label>EPG Time-Shift Offset (Hours)</label><select id="epgOffsetHours"><option value="-4">-4h</option><option value="-3">-3h</option><option value="-2">-2h</option><option value="-1">-1h</option><option value="0" selected>0h (Auto UTC)</option><option value="1">+1h</option><option value="2">+2h</option><option value="3">+3h</option><option value="4">+4h</option></select>',
+        '<label for="epgUrl">Custom XMLTV EPG URL (Optional)</label><input id="epgUrl" placeholder="http://example.com/epg.xml.gz">',
+        '<label for="epgOffsetHours">EPG Time-Shift Offset (Hours)</label><select id="epgOffsetHours"><option value="-4">-4h</option><option value="-3">-3h</option><option value="-2">-2h</option><option value="-1">-1h</option><option value="0" selected>0h (Auto UTC)</option><option value="1">+1h</option><option value="2">+2h</option><option value="3">+3h</option><option value="4">+4h</option></select>',
         '<div class="row">',
-        '<div><label>User-Agent Override</label><input id="userAgent" placeholder="Default / VLC / TiviMate"></div>',
-        '<div><label>HTTP Referer Override</label><input id="httpReferer" placeholder="https://example.com/"></div>',
+        '<div><label for="userAgent">User-Agent Override</label><input id="userAgent" placeholder="Default / VLC / TiviMate"></div>',
+        '<div><label for="httpReferer">HTTP Referer Override</label><input id="httpReferer" placeholder="https://example.com/"></div>',
         '</div></details>',
-        '<button id="sendBtn" onclick="pushCfg()">🚀 Push Profile / M3U to TV Now</button>',
+        '<button type="button" id="sendBtn" onclick="pushCfg()">Push Profile / M3U to TV</button>',
         '<div id="status" class="msg"></div>',
         '</div></section>',
         '<section id="sec-integrations" class="tab-panel">',
-        '<div class="card"><div class="card-hdr"><h3>TMDB, Trakt &amp; OpenSubtitles Keys</h3><span class="card-tag">Privacy Local</span></div>',
+        '<div class="card"><div class="card-hdr"><h3>TMDB, Trakt &amp; OpenSubtitles Keys</h3><span class="card-meta">Stored locally on TV</span></div>',
         '<p class="card-desc">Paste optional personal API tokens from your phone keyboard so you never have to type long keys on the TV remote.</p>',
-        '<label>TMDB API Key (Movies &amp; Series Posters / Cast / Trailers)</label><input id="tmdbKey" placeholder="Optional TMDB v3 API Key">',
+        '<label for="tmdbKey">TMDB API Key (Posters, Cast &amp; Trailers)</label><input id="tmdbKey" placeholder="Optional TMDB v3 API Key">',
         '<div class="row">',
-        '<div><label>Trakt Username</label><input id="traktUser" placeholder="username"></div>',
-        '<div><label>Trakt Access Token</label><input id="traktToken" type="password" placeholder="Optional OAuth token"></div>',
+        '<div><label for="traktUser">Trakt Username</label><input id="traktUser" placeholder="username"></div>',
+        '<div><label for="traktToken">Trakt Access Token</label><input id="traktToken" type="password" placeholder="Optional OAuth token"></div>',
         '</div>',
-        '<label>OpenSubtitles API Key (Optional — Free Keyless Search Built-In)</label><input id="openSubKey" type="password" placeholder="Optional OpenSubtitles.com REST API key">',
+        '<label for="openSubKey">OpenSubtitles API Key (Optional — Keyless Search Built-In)</label><input id="openSubKey" type="password" placeholder="Optional OpenSubtitles.com REST API key">',
         '<div class="row">',
-        '<div><label>OpenSubtitles Username (Optional)</label><input id="openSubUser" placeholder="OpenSubtitles username"></div>',
-        '<div><label>OpenSubtitles Password (Optional)</label><input id="openSubPass" type="password" placeholder="OpenSubtitles password"></div>',
+        '<div><label for="openSubUser">OpenSubtitles Username (Optional)</label><input id="openSubUser" placeholder="OpenSubtitles username"></div>',
+        '<div><label for="openSubPass">OpenSubtitles Password (Optional)</label><input id="openSubPass" type="password" placeholder="OpenSubtitles password"></div>',
         '</div>',
-        '<button class="sec" onclick="pushIntegrations()">💾 Save Integrations to TV</button>',
+        '<button type="button" class="sec" onclick="pushIntegrations()">Save Integrations to TV</button>',
         '<div id="integrationsStatus" class="msg"></div></div>',
-        '<div class="card"><div class="card-hdr"><h3>External Subtitle Upload (.SRT / .VTT)</h3><span class="card-tag">Max 5 MB</span></div>',
+        '<div class="card"><div class="card-hdr"><h3>External Subtitle Upload (.SRT / .VTT)</h3><span class="card-meta">Max 5 MB</span></div>',
         '<p class="card-desc">Send a local .SRT or .VTT subtitle file straight to the active TV video player.</p>',
-        '<label>Subtitle Track Label (Optional)</label><input id="subName" placeholder="e.g. English (External)">',
-        '<div class="m3u-drop"><label style="margin-top:0;color:#93c5fd;">📄 Choose .SRT or .VTT File</label>',
+        '<label for="subName">Subtitle Track Label (Optional)</label><input id="subName" placeholder="e.g. English (External)">',
+        '<div class="m3u-drop"><label for="subFile" style="margin-top:0;color:#93c5fd;">Choose .SRT or .VTT File</label>',
         '<input id="subFile" type="file" accept=".srt,.vtt,text/vtt,application/x-subrip,text/plain" onchange="handleSubFileSelect()">',
-        '<div id="subFileInfo" style="font-size:12px;color:#cbd5e1;margin-top:6px;">No subtitle file selected</div></div>',
-        '<div class="row"><button id="sendSubBtn" onclick="pushSubtitle()">💬 Send Subtitle to TV</button>',
-        '<button class="danger" onclick="clearRemoteSubtitle()" style="max-width:140px;">✕ Clear</button></div>',
+        '<div id="subFileInfo" style="font-size:13px;color:#cbd5e1;margin-top:8px;">No subtitle file selected</div></div>',
+        '<div class="row"><button type="button" id="sendSubBtn" onclick="pushSubtitle()">Send Subtitle to TV</button>',
+        '<button type="button" class="danger" onclick="clearRemoteSubtitle()">Clear Subtitle</button></div>',
         '<div id="subStatus" class="msg"></div></div></section>',
         '<section id="sec-sync" class="tab-panel">',
-        '<div class="card"><div class="card-hdr"><h3>Cross-Device Sync Code</h3><span class="card-tag">VTX1 / 6-Digit</span></div>',
-        '<p class="card-desc">Transfer profiles, favorites, custom groups, keymaps, aspect presets, and watchlist rules with a short 6-digit LAN code or portable VTX1 string.</p>',
-        '<div class="row"><div><label>6-Digit LAN Sync Code</label><input id="syncLanCode" class="sync-code-box" maxlength="6" placeholder="123456" inputmode="numeric"></div>',
-        '<div style="display:flex;align-items:flex-end;gap:8px;"><button class="ghost" onclick="pullLanSyncCode()">⬇ Pull Code</button><button class="sec" onclick="pushLanSyncCode()">⬆ Push to TV</button></div></div>',
-        '<label>Portable Sync Code Payload (VTX1:...)</label><textarea id="syncCodeInput" rows="3" placeholder="VTX1:..."></textarea>',
-        '<div id="syncCodeStatus" class="msg"></div></div>',
-        '<div class="card"><div class="card-hdr"><h3>Full .JSON Backup &amp; Restore</h3><span class="card-tag">Profiles &amp; Data</span></div>',
-        '<p class="card-desc">Download all TV profiles, favorites, watch history &amp; settings as JSON, or restore from a saved backup file.</p>',
-        '<div class="row"><button class="sec" onclick="downloadBackup()">⬇ Download .JSON Backup</button><button class="amber" onclick="restoreBackup()">⬆ Restore Backup to TV</button></div>',
-        '<div class="m3u-drop"><label style="margin-top:0;color:#93c5fd;">📄 Upload .JSON Backup File (Max 5 MB)</label>',
-        '<input id="backupFile" type="file" accept=".json,application/json" onchange="handleBackupFileSelect()">',
-        '<div id="backupFileInfo" style="font-size:12px;color:#cbd5e1;margin-top:6px;">No backup file selected (or paste JSON below)</div></div>',
-        '<label>Backup JSON Payload</label><textarea id="backupJson" rows="4" placeholder=\'{"version":2,"profiles":[...]}\'></textarea>',
-        '<div id="backupStatus" class="msg"></div></div></section>',
+        '<div class="card"><div class="card-hdr"><h3>Full .JSON Backup &amp; Restore</h3><span class="card-meta">Profiles, Favorites &amp; Settings</span></div>',
+        '<p class="card-desc">Save all TV profiles, favorites, watch history, and settings as a .JSON file, or restore a previous backup onto your TV.</p>',
+        '<div class="row"><button type="button" id="btnDownloadBackup" class="sec" onclick="downloadBackup()">Download .JSON Backup</button><button type="button" class="amber" onclick="restoreBackup()">Restore Backup to TV</button></div>',
+        '<div id="backupSaveBar" class="save-bar"><p id="backupSaveHint" class="save-bar-hint">Backup ready — tap Save .JSON File if your browser did not open the download prompt automatically.</p>',
+        '<div class="row"><a id="backupDirectLink" class="btn-link sec" href="#" download="vortixtv-backup.json">Save .JSON File</a><button type="button" class="ghost" onclick="copyBackupJson()">Copy JSON</button></div></div>',
+        '<div id="backupStatus" class="msg"></div>',
+        '<div class="m3u-drop"><label for="backupFile" style="margin-top:0;color:#93c5fd;">Upload .JSON Backup File (Max 5 MB)</label>',
+        '<input id="backupFile" type="file" accept=".json,application/json,text/plain" onchange="handleBackupFileSelect()">',
+        '<div id="backupFileInfo" style="font-size:13px;color:#cbd5e1;margin-top:8px;">No backup file selected (or paste JSON below)</div></div>',
+        '<label for="backupJson">Backup JSON Payload</label><textarea id="backupJson" rows="4" placeholder=\'{"version":2,"profiles":[...]}\'></textarea>',
+        '</div>',
+        '<div class="card"><div class="card-hdr"><h3>Cross-Device Sync Code</h3><span class="card-meta">VTX1 / 6-Digit</span></div>',
+        '<p class="card-desc">Transfer profiles, favorites, custom groups, keymaps, and watchlist rules with a 6-digit LAN code or portable VTX1 string.</p>',
+        '<div class="row"><div><label for="syncLanCode">6-Digit LAN Sync Code</label><input id="syncLanCode" class="sync-code-box" maxlength="6" placeholder="123456" inputmode="numeric"></div>',
+        '<div style="display:flex;align-items:flex-end;gap:8px;"><button type="button" class="ghost" onclick="pullLanSyncCode()">Pull Code</button><button type="button" class="sec" onclick="pushLanSyncCode()">Push to TV</button></div></div>',
+        '<label for="syncCodeInput">Portable Sync Code Payload (VTX1:...)</label><textarea id="syncCodeInput" rows="3" placeholder="VTX1:..."></textarea>',
+        '<div id="syncCodeStatus" class="msg"></div></div></section>',
         '<section id="sec-media" class="tab-panel"><div class="card">',
-        '<div class="card-hdr"><h3>Favorites .M3U &amp; DVR Recordings</h3><span class="card-tag">LAN Export</span></div>',
+        '<div class="card-hdr"><h3>Favorites .M3U &amp; DVR Recordings</h3><span class="card-meta">LAN Export</span></div>',
         '<p class="card-desc">Export your TV Favorites list as .M3U or download and manage recorded .TS DVR clips stored on the TV.</p>',
-        '<div class="row"><button class="sec" onclick="downloadFavoritesM3u()">⬇ Download Favorites .M3U</button><button onclick="refreshDvrList()">🔄 Load DVR Clips</button></div>',
+        '<div class="row"><button type="button" class="sec" onclick="downloadFavoritesM3u()">Download Favorites .M3U</button><button type="button" onclick="refreshDvrList()">Load DVR Clips</button></div>',
+        '<div id="favSaveBar" class="save-bar"><p id="favSaveHint" class="save-bar-hint">Favorites ready — tap Save .M3U File if your browser did not open the download prompt automatically.</p>',
+        '<div class="row"><a id="favDirectLink" class="btn-link sec" href="#" download="vortixtv-favorites.m3u">Save .M3U File</a></div></div>',
         '<div id="dvrList" class="dvr-list"></div><div id="lanMediaStatus" class="msg"></div>',
         '</div></section></div>',
         '<script>',
         'var uploadedM3uName="";var uploadedM3uRaw="";var uploadedSubName="";var uploadedSubRaw="";var uploadedBackupRaw="";',
+        'function setMsg(el,txt,kind){if(!el)return;el.textContent=txt;el.className="msg"+(kind?(" "+kind):"");}',
+        'function getPinVal(){var p=document.getElementById("pin");return p?String(p.value||"").trim():"";}',
+        'function fetchWithTimeout(url,opts,ms){var o=opts||{};o.cache="no-store";var timer=null;var ctrl=(typeof AbortController!=="undefined")?new AbortController():null;if(ctrl){o.signal=ctrl.signal;}return new Promise(function(resolve,reject){timer=setTimeout(function(){if(ctrl){try{ctrl.abort();}catch(e){}}reject(new Error("Connection timed out — check that TV is awake on the same Wi-Fi"));},ms||12000);fetch(url,o).then(function(r){clearTimeout(timer);resolve(r);},function(err){clearTimeout(timer);reject(err);});});}',
+        'function parseErrResp(r){return r.text().then(function(t){try{var j=JSON.parse(t);if(j&&j.error)return j.error;}catch(e){}return "HTTP "+r.status;});}',
         'function showTab(name){var tabs=["portals","integrations","sync","media"];for(var i=0;i<tabs.length;i++){var t=tabs[i];var btn=document.getElementById("tab-btn-"+t);var pan=document.getElementById("sec-"+t);if(btn)btn.className="tab-btn"+(t===name?" active":"");if(pan)pan.className="tab-panel"+(t===name?" active":"");}}',
-        'function verifyPinAction(){var pin=document.getElementById("pin").value;var b=document.getElementById("pinVerifyBadge");if(!pin){b.className="pin-badge err";b.textContent="Enter 4-Digit PIN";return;}b.textContent="Checking...";fetch("/remote-setup",{method:"POST",headers:{"Content-Type":"application/json","X-Vortix-Pin":pin},body:JSON.stringify({action:"verify_pin",pin:pin})}).then(function(r){return r.json();}).then(function(d){if(d.ok){b.className="pin-badge ok";b.textContent="Paired with TV ✓";}else{b.className="pin-badge err";b.textContent="✕ "+(d.error||"Invalid PIN");}}).catch(function(e){b.className="pin-badge err";b.textContent="✕ "+e.message;});}',
-        'function pushIntegrations(){var pin=document.getElementById("pin").value;var st=document.getElementById("integrationsStatus");st.textContent="⏳ Sending API keys to TV...";fetch("/remote-setup",{method:"POST",headers:{"Content-Type":"application/json","X-Vortix-Pin":pin},body:JSON.stringify({action:"save_integrations",pin:pin,tmdbApiKey:document.getElementById("tmdbKey").value,traktUser:document.getElementById("traktUser").value,traktToken:document.getElementById("traktToken").value,openSubApiKey:document.getElementById("openSubKey").value,openSubUser:document.getElementById("openSubUser").value,openSubPass:document.getElementById("openSubPass").value})}).then(function(r){return r.json();}).then(function(d){st.textContent=d.ok?"✓ API keys queued for TV! Settings will update automatically.":"✕ "+(d.error||"Failed");}).catch(function(e){st.textContent="✕ "+e.message;});}',
-        'function pushLanSyncCode(){var pin=document.getElementById("pin").value;var raw=String(document.getElementById("syncCodeInput").value||"").trim();var code=String(document.getElementById("syncLanCode").value||"").trim();var st=document.getElementById("syncCodeStatus");if(!raw&&!code){st.textContent="⚠ Paste a VTX1:... sync code or enter a 6-digit code.";return;}st.textContent="⏳ Pushing sync code to TV...";fetch("/remote-setup",{method:"POST",headers:{"Content-Type":"application/json","X-Vortix-Pin":pin},body:JSON.stringify({action:"push_sync_code",pin:pin,code:code,payload:raw})}).then(function(r){return r.json();}).then(function(d){if(d.ok){if(d.code)document.getElementById("syncLanCode").value=d.code;st.textContent="✓ Sync code sent to TV ("+(d.code||"VTX1")+")!";}else{st.textContent="✕ "+(d.error||"Failed");}}).catch(function(e){st.textContent="✕ "+e.message;});}',
-        'function pullLanSyncCode(){var pin=document.getElementById("pin").value;var code=String(document.getElementById("syncLanCode").value||"").trim();var st=document.getElementById("syncCodeStatus");st.textContent="⏳ Fetching sync payload...";fetch("/remote-setup",{method:"POST",headers:{"Content-Type":"application/json","X-Vortix-Pin":pin},body:JSON.stringify({action:"pull_sync_code",pin:pin,code:code})}).then(function(r){return r.json();}).then(function(d){if(d.ok){if(d.code)document.getElementById("syncLanCode").value=d.code;if(d.payload)document.getElementById("syncCodeInput").value=d.payload;st.textContent="✓ Sync payload loaded"+(d.code?" (Code: "+d.code+")":"")+".";}else{st.textContent="✕ "+(d.error||"Not found");}}).catch(function(e){st.textContent="✕ "+e.message;});}',
+        'function verifyPinAction(){var pin=getPinVal();var b=document.getElementById("pinVerifyBadge");if(!pin){b.className="pin-badge err";b.textContent="Enter 4-Digit PIN";return;}b.className="pin-badge";b.textContent="Checking...";fetchWithTimeout("/remote-setup",{method:"POST",headers:{"Content-Type":"application/json","X-Vortix-Pin":pin},body:JSON.stringify({action:"verify_pin",pin:pin})},10000).then(function(r){return r.json();}).then(function(d){if(d.ok){b.className="pin-badge ok";b.textContent="Paired with TV ✓";}else{b.className="pin-badge err";b.textContent="✕ "+(d.error||"Invalid PIN");}}).catch(function(e){b.className="pin-badge err";b.textContent="✕ "+e.message;});}',
+        'function pushIntegrations(){var pin=getPinVal();var st=document.getElementById("integrationsStatus");if(!pin){setMsg(st,"Enter the 4-digit TV Pairing PIN above first.","err");return;}setMsg(st,"Sending API keys to TV...","busy");fetchWithTimeout("/remote-setup",{method:"POST",headers:{"Content-Type":"application/json","X-Vortix-Pin":pin},body:JSON.stringify({action:"save_integrations",pin:pin,tmdbApiKey:document.getElementById("tmdbKey").value,traktUser:document.getElementById("traktUser").value,traktToken:document.getElementById("traktToken").value,openSubApiKey:document.getElementById("openSubKey").value,openSubUser:document.getElementById("openSubUser").value,openSubPass:document.getElementById("openSubPass").value})},12000).then(function(r){return r.json();}).then(function(d){setMsg(st,d.ok?"✓ API keys queued for TV! Settings will update automatically.":"✕ "+(d.error||"Failed"),d.ok?"ok":"err");}).catch(function(e){setMsg(st,"✕ "+e.message,"err");});}',
+        'function pushLanSyncCode(){var pin=getPinVal();var raw=String(document.getElementById("syncCodeInput").value||"").trim();var code=String(document.getElementById("syncLanCode").value||"").trim();var st=document.getElementById("syncCodeStatus");if(!pin){setMsg(st,"Enter the 4-digit TV Pairing PIN above first.","err");return;}if(!raw&&!code){setMsg(st,"Paste a VTX1:... sync code or enter a 6-digit code.","err");return;}setMsg(st,"Pushing sync code to TV...","busy");fetchWithTimeout("/remote-setup",{method:"POST",headers:{"Content-Type":"application/json","X-Vortix-Pin":pin},body:JSON.stringify({action:"push_sync_code",pin:pin,code:code,payload:raw})},12000).then(function(r){return r.json();}).then(function(d){if(d.ok){if(d.code)document.getElementById("syncLanCode").value=d.code;setMsg(st,"✓ Sync code sent to TV ("+(d.code||"VTX1")+")!","ok");}else{setMsg(st,"✕ "+(d.error||"Failed"),"err");}}).catch(function(e){setMsg(st,"✕ "+e.message,"err");});}',
+        'function pullLanSyncCode(){var pin=getPinVal();var code=String(document.getElementById("syncLanCode").value||"").trim();var st=document.getElementById("syncCodeStatus");if(!pin){setMsg(st,"Enter the 4-digit TV Pairing PIN above first.","err");return;}setMsg(st,"Fetching sync payload...","busy");fetchWithTimeout("/remote-setup",{method:"POST",headers:{"Content-Type":"application/json","X-Vortix-Pin":pin},body:JSON.stringify({action:"pull_sync_code",pin:pin,code:code})},12000).then(function(r){return r.json();}).then(function(d){if(d.ok){if(d.code)document.getElementById("syncLanCode").value=d.code;if(d.payload)document.getElementById("syncCodeInput").value=d.payload;setMsg(st,"✓ Sync payload loaded"+(d.code?" (Code: "+d.code+")":"")+".","ok");}else{setMsg(st,"✕ "+(d.error||"Not found"),"err");}}).catch(function(e){setMsg(st,"✕ "+e.message,"err");});}',
         'function syncType(){var t=document.getElementById("type").value;document.getElementById("grp-stalker").style.display=(t==="stalker"?"block":"none");document.getElementById("grp-xtream").style.display=(t==="xtream"?"block":"none");document.getElementById("grp-m3u").style.display=(t==="m3u"?"block":"none");}',
-        'function handleM3uFileSelect(){var inp=document.getElementById("m3uFile");var info=document.getElementById("m3uFileInfo");var f=inp&&inp.files?inp.files[0]:null;uploadedM3uName="";uploadedM3uRaw="";if(!f){if(info)info.textContent="No local playlist file selected";return;}if(!/\\.(m3u8?|txt)$/i.test(f.name)){if(info)info.textContent="⚠ Please choose a .m3u or .m3u8 file";return;}if(f.size>22020096){if(info)info.textContent="⚠ File exceeds 21 MB limit";return;}if(info)info.textContent="Reading "+f.name+"...";var r=new FileReader();r.onload=function(){var txt=String(r.result||"");if(!/#ext/i.test(txt)&&!/^https?:\\/\\//im.test(txt)){if(info)info.textContent="⚠ Invalid M3U/M3U8 content";return;}uploadedM3uName=f.name;uploadedM3uRaw=txt;if(info)info.textContent="✓ Ready: "+f.name+" ("+Math.round(txt.length/1024)+" KB)";};r.readAsText(f);}',
-        'function handleSubFileSelect(){var inp=document.getElementById("subFile");var info=document.getElementById("subFileInfo");var f=inp&&inp.files?inp.files[0]:null;uploadedSubName="";uploadedSubRaw="";if(!f){if(info)info.textContent="No subtitle file selected";return;}if(!/\\.(srt|vtt)$/i.test(f.name)){if(info)info.textContent="⚠ Please choose a .srt or .vtt file";return;}if(f.size>5242880){if(info)info.textContent="⚠ Subtitle file exceeds 5 MB limit";return;}if(info)info.textContent="Reading "+f.name+"...";var r=new FileReader();r.onload=function(){var txt=String(r.result||"");var cues=txt.match(/-->/g);if(!cues||cues.length===0){if(info)info.textContent="⚠ Invalid subtitle file (no cue timestamps found)";return;}uploadedSubName=f.name;uploadedSubRaw=txt;var lbl=document.getElementById("subName");if(lbl&&!lbl.value){lbl.value=f.name.replace(/\\.(srt|vtt)$/i,"");}if(info)info.textContent="✓ Ready: "+f.name+" ("+Math.max(1,Math.round(txt.length/1024))+" KB • ~"+cues.length+" cues)";};r.readAsText(f);}',
-        'function handleBackupFileSelect(){var inp=document.getElementById("backupFile");var info=document.getElementById("backupFileInfo");var f=inp&&inp.files?inp.files[0]:null;uploadedBackupRaw="";if(!f){if(info)info.textContent="No backup file selected (or paste JSON below)";return;}if(!/\\.json$/i.test(f.name)&&f.type!=="application/json"){if(info)info.textContent="⚠ Please select a .json backup file";return;}if(f.size>5242880){if(info)info.textContent="⚠ Backup file exceeds 5 MB limit";return;}if(info)info.textContent="Reading "+f.name+"...";var r=new FileReader();r.onload=function(){var txt=String(r.result||"");try{var parsed=JSON.parse(txt);if(!parsed||typeof parsed!=="object"||(!parsed.storage&&!Array.isArray(parsed.profiles))){throw new Error("Missing storage/profiles");}}catch(ex){if(info)info.textContent="⚠ Invalid VortixTV backup JSON: "+ex.message;return;}uploadedBackupRaw=txt;var ta=document.getElementById("backupJson");if(ta){ta.value=txt;}var pLen=Array.isArray(parsed.profiles)?parsed.profiles.length:0;if(info)info.textContent="✓ Ready: "+f.name+" ("+pLen+" profile(s))";};r.readAsText(f);}',
-        'function pushSubtitle(){var pin=document.getElementById("pin").value;var st=document.getElementById("subStatus");if(!uploadedSubRaw){st.textContent="⚠ Choose a valid .srt or .vtt file first.";return;}st.textContent="⏳ Uploading "+uploadedSubName+"...";fetch("/remote-setup",{method:"POST",headers:{"Content-Type":"application/json","X-Vortix-Pin":pin},body:JSON.stringify({action:"upload_subtitle",pin:pin,name:document.getElementById("subName").value,fileName:uploadedSubName,rawText:uploadedSubRaw})}).then(function(r){return r.json();}).then(function(d){st.textContent=d.ok?"✓ Subtitle sent to TV ("+d.fileName+")! Open Audio/Subs or play a video to display.":"✕ "+(d.error||"Upload failed");}).catch(function(e){st.textContent="✕ "+e.message;});}',
-        'function clearRemoteSubtitle(){var pin=document.getElementById("pin").value;var st=document.getElementById("subStatus");fetch("/remote-setup",{method:"POST",headers:{"Content-Type":"application/json","X-Vortix-Pin":pin},body:JSON.stringify({action:"clear_subtitle",pin:pin})}).then(function(r){return r.json();}).then(function(d){if(d.ok){uploadedSubName="";uploadedSubRaw="";var inp=document.getElementById("subFile");if(inp)inp.value="";var info=document.getElementById("subFileInfo");if(info)info.textContent="No subtitle file selected";st.textContent="✓ Cleared external subtitle on TV.";}else{st.textContent="✕ "+(d.error||"Clear failed");}}).catch(function(e){st.textContent="✕ "+e.message;});}',
+        'function handleM3uFileSelect(){var inp=document.getElementById("m3uFile");var info=document.getElementById("m3uFileInfo");var f=inp&&inp.files?inp.files[0]:null;uploadedM3uName="";uploadedM3uRaw="";if(!f){if(info)info.textContent="No local playlist file selected";return;}if(!/\\.(m3u8?|txt)$/i.test(f.name)){if(info)info.textContent="Please choose a .m3u or .m3u8 file";return;}if(f.size>22020096){if(info)info.textContent="File exceeds 21 MB limit";return;}if(info)info.textContent="Reading "+f.name+"...";var r=new FileReader();r.onload=function(){var txt=String(r.result||"");if(!/#ext/i.test(txt)&&!/^https?:\\/\\//im.test(txt)){if(info)info.textContent="Invalid M3U/M3U8 content";return;}uploadedM3uName=f.name;uploadedM3uRaw=txt;if(info)info.textContent="✓ Ready: "+f.name+" ("+Math.round(txt.length/1024)+" KB)";};r.readAsText(f);}',
+        'function handleSubFileSelect(){var inp=document.getElementById("subFile");var info=document.getElementById("subFileInfo");var f=inp&&inp.files?inp.files[0]:null;uploadedSubName="";uploadedSubRaw="";if(!f){if(info)info.textContent="No subtitle file selected";return;}if(!/\\.(srt|vtt)$/i.test(f.name)){if(info)info.textContent="Please choose a .srt or .vtt file";return;}if(f.size>5242880){if(info)info.textContent="Subtitle file exceeds 5 MB limit";return;}if(info)info.textContent="Reading "+f.name+"...";var r=new FileReader();r.onload=function(){var txt=String(r.result||"");var cues=txt.match(/-->/g);if(!cues||cues.length===0){if(info)info.textContent="Invalid subtitle file (no cue timestamps found)";return;}uploadedSubName=f.name;uploadedSubRaw=txt;var lbl=document.getElementById("subName");if(lbl&&!lbl.value){lbl.value=f.name.replace(/\\.(srt|vtt)$/i,"");}if(info)info.textContent="✓ Ready: "+f.name+" ("+Math.max(1,Math.round(txt.length/1024))+" KB • ~"+cues.length+" cues)";};r.readAsText(f);}',
+        'function handleBackupFileSelect(){var inp=document.getElementById("backupFile");var info=document.getElementById("backupFileInfo");var f=inp&&inp.files?inp.files[0]:null;uploadedBackupRaw="";if(!f){if(info)info.textContent="No backup file selected (or paste JSON below)";return;}if(!/\\.json$/i.test(f.name)&&f.type!=="application/json"&&f.type!=="text/plain"){if(info)info.textContent="Please select a .json backup file";return;}if(f.size>5242880){if(info)info.textContent="Backup file exceeds 5 MB limit";return;}if(info)info.textContent="Reading "+f.name+"...";var r=new FileReader();r.onload=function(){var txt=String(r.result||"");try{var parsed=JSON.parse(txt);if(!parsed||typeof parsed!=="object"||(!parsed.storage&&!Array.isArray(parsed.profiles))){throw new Error("Missing storage/profiles");}}catch(ex){if(info)info.textContent="Invalid VortixTV backup JSON: "+ex.message;return;}uploadedBackupRaw=txt;var ta=document.getElementById("backupJson");if(ta){ta.value=txt;}var pLen=Array.isArray(parsed.profiles)?parsed.profiles.length:0;if(info)info.textContent="✓ Ready: "+f.name+" ("+pLen+" profile(s))";};r.readAsText(f);}',
+        'function pushSubtitle(){var pin=getPinVal();var st=document.getElementById("subStatus");if(!pin){setMsg(st,"Enter the 4-digit TV Pairing PIN above first.","err");return;}if(!uploadedSubRaw){setMsg(st,"Choose a valid .srt or .vtt file first.","err");return;}setMsg(st,"Uploading "+uploadedSubName+"...","busy");fetchWithTimeout("/remote-setup",{method:"POST",headers:{"Content-Type":"application/json","X-Vortix-Pin":pin},body:JSON.stringify({action:"upload_subtitle",pin:pin,name:document.getElementById("subName").value,fileName:uploadedSubName,rawText:uploadedSubRaw})},15000).then(function(r){return r.json();}).then(function(d){setMsg(st,d.ok?"✓ Subtitle sent to TV ("+d.fileName+")! Open Audio/Subs or play a video to display.":"✕ "+(d.error||"Upload failed"),d.ok?"ok":"err");}).catch(function(e){setMsg(st,"✕ "+e.message,"err");});}',
+        'function clearRemoteSubtitle(){var pin=getPinVal();var st=document.getElementById("subStatus");if(!pin){setMsg(st,"Enter the 4-digit TV Pairing PIN above first.","err");return;}fetchWithTimeout("/remote-setup",{method:"POST",headers:{"Content-Type":"application/json","X-Vortix-Pin":pin},body:JSON.stringify({action:"clear_subtitle",pin:pin})},10000).then(function(r){return r.json();}).then(function(d){if(d.ok){uploadedSubName="";uploadedSubRaw="";var inp=document.getElementById("subFile");if(inp)inp.value="";var info=document.getElementById("subFileInfo");if(info)info.textContent="No subtitle file selected";setMsg(st,"✓ Cleared external subtitle on TV.","ok");}else{setMsg(st,"✕ "+(d.error||"Clear failed"),"err");}}).catch(function(e){setMsg(st,"✕ "+e.message,"err");});}',
         'function pushCfg(){',
-        'var pin=document.getElementById("pin").value;var pType=document.getElementById("type").value;var st=document.getElementById("status");var uaVal=document.getElementById("userAgent").value;var refVal=document.getElementById("httpReferer").value;',
-        'if(pType==="m3u"&&uploadedM3uRaw){st.textContent="⏳ Uploading "+uploadedM3uName+"...";fetch("/remote-setup",{method:"POST",headers:{"Content-Type":"application/json","X-Vortix-Pin":pin},body:JSON.stringify({action:"upload_m3u",pin:pin,name:document.getElementById("name").value,fileName:uploadedM3uName,rawText:uploadedM3uRaw,epgUrl:document.getElementById("epgUrl").value,epgOffsetHours:Number(document.getElementById("epgOffsetHours").value)||0,userAgent:uaVal,httpReferer:refVal})}).then(function(r){return r.json();}).then(function(d){st.textContent=d.ok?"✓ Uploaded M3U playlist to TV! Loading catalog...":"✕ "+(d.error||"Upload failed");});return;}',
+        'var pin=getPinVal();var pType=document.getElementById("type").value;var st=document.getElementById("status");var uaVal=document.getElementById("userAgent").value;var refVal=document.getElementById("httpReferer").value;',
+        'if(!pin){setMsg(st,"Enter the 4-digit TV Pairing PIN above first.","err");return;}',
+        'if(pType==="m3u"&&uploadedM3uRaw){setMsg(st,"Uploading "+uploadedM3uName+"...","busy");fetchWithTimeout("/remote-setup",{method:"POST",headers:{"Content-Type":"application/json","X-Vortix-Pin":pin},body:JSON.stringify({action:"upload_m3u",pin:pin,name:document.getElementById("name").value,fileName:uploadedM3uName,rawText:uploadedM3uRaw,epgUrl:document.getElementById("epgUrl").value,epgOffsetHours:Number(document.getElementById("epgOffsetHours").value)||0,userAgent:uaVal,httpReferer:refVal})},25000).then(function(r){return r.json();}).then(function(d){setMsg(st,d.ok?"✓ Uploaded M3U playlist to TV! Loading catalog...":"✕ "+(d.error||"Upload failed"),d.ok?"ok":"err");}).catch(function(e){setMsg(st,"✕ "+e.message,"err");});return;}',
+        'setMsg(st,"Sending profile to TV...","busy");',
         'var payload={pin:pin,name:document.getElementById("name").value,type:pType,portal:document.getElementById("portal").value,mac:document.getElementById("mac").value,xtreamUrl:document.getElementById("xtreamUrl").value,xtreamUser:document.getElementById("xtreamUser").value,xtreamPass:document.getElementById("xtreamPass").value,m3uUrl:document.getElementById("m3uUrl").value,epgUrl:document.getElementById("epgUrl").value,epgOffsetHours:Number(document.getElementById("epgOffsetHours").value)||0,userAgent:uaVal,httpReferer:refVal};',
-        'fetch("/remote-setup",{method:"POST",headers:{"Content-Type":"application/json","X-Vortix-Pin":pin},body:JSON.stringify(payload)}).then(function(r){return r.json();}).then(function(d){st.textContent=d.ok?"✓ Sent to TV! Settings will apply automatically.":"✕ "+(d.error||"Failed");});',
+        'fetchWithTimeout("/remote-setup",{method:"POST",headers:{"Content-Type":"application/json","X-Vortix-Pin":pin},body:JSON.stringify(payload)},12000).then(function(r){return r.json();}).then(function(d){setMsg(st,d.ok?"✓ Sent to TV! Settings will apply automatically.":"✕ "+(d.error||"Failed"),d.ok?"ok":"err");}).catch(function(e){setMsg(st,"✕ "+e.message,"err");});',
         '}',
+        'function triggerNativeUrlDownload(dlUrl,fname){var isIos=/iPad|iPhone|iPod/i.test(navigator.userAgent||"")||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);if(isIos){try{window.location.assign(dlUrl);return;}catch(eIos){}}try{var a=document.createElement("a");a.href=dlUrl;if(fname){a.setAttribute("download",fname);}a.style.display="none";document.body.appendChild(a);a.click();document.body.removeChild(a);}catch(e){try{window.location.assign(dlUrl);}catch(e2){window.location.href=dlUrl;}}}',
+        'function copyBackupJson(){var ta=document.getElementById("backupJson");var st=document.getElementById("backupStatus");var txt=ta?String(ta.value||"").trim():"";if(!txt){setMsg(st,"Fetch a backup first before copying.","err");return;}if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(txt).then(function(){setMsg(st,"✓ Backup JSON copied to clipboard!","ok");}).catch(function(){fallbackCopyTa(ta,st);});}else{fallbackCopyTa(ta,st);}}',
+        'function fallbackCopyTa(ta,st){try{ta.focus();ta.select();if(ta.setSelectionRange){ta.setSelectionRange(0,ta.value.length);}var ok=document.execCommand("copy");setMsg(st,ok?"✓ Backup JSON copied to clipboard!":"Select the text in Backup JSON Payload and copy manually.",ok?"ok":"err");}catch(e){setMsg(st,"Select the text in Backup JSON Payload and copy manually.","err");}}',
         'function downloadBackup(){',
-        'var pin=document.getElementById("pin").value;var st=document.getElementById("backupStatus");st.textContent="⏳ Fetching TV backup...";',
-        'fetch("/lan-download?type=backup",{headers:{"X-Vortix-Pin":pin}}).then(function(r){if(!r.ok){return r.json().then(function(e){throw new Error(e.error||("HTTP "+r.status));});}return r.text();}).then(function(txt){',
-        'document.getElementById("backupJson").value=txt;var fname="vortixtv-backup-"+(new Date().toISOString().slice(0,10))+".json";',
-        'triggerBlobDownload(new Blob([txt],{type:"application/json"}),fname);',
-        'var sumTxt="";try{var p=JSON.parse(txt);var pc=Array.isArray(p.profiles)?p.profiles.length:0;var sk=p.storage?Object.keys(p.storage).length:0;sumTxt=" ("+pc+" profiles, "+sk+" keys)";}catch(e){}st.textContent="✓ Backup downloaded: "+fname+sumTxt;',
-        '}).catch(function(e){st.textContent="✕ "+e.message;});}',
+        'var pin=getPinVal();var st=document.getElementById("backupStatus");var bar=document.getElementById("backupSaveBar");var hint=document.getElementById("backupSaveHint");var link=document.getElementById("backupDirectLink");',
+        'if(!pin){setMsg(st,"Enter the 4-digit TV Pairing PIN above first.","err");return;}',
+        'var fname="vortixtv-backup-"+(new Date().toISOString().slice(0,10))+".json";',
+        'var directUrl="/lan-download?type=backup&pin="+encodeURIComponent(pin)+"&dl=1&ts="+Date.now();',
+        'if(link){link.href=directUrl;link.setAttribute("download",fname);}',
+        'if(bar){bar.className="save-bar";}',
+        'setMsg(st,"Fetching TV backup...","busy");',
+        'fetchWithTimeout("/remote-setup",{method:"POST",headers:{"Content-Type":"application/json","X-Vortix-Pin":pin},body:JSON.stringify({action:"export_backup",pin:pin})},20000).then(function(r){if(!r.ok){return parseErrResp(r).then(function(msg){throw new Error(msg);});}return r.json();}).then(function(d){',
+        'if(!d||!d.ok){throw new Error((d&&d.error)||"Backup fetch failed");}',
+        'if(!d.hasBackup||!d.backup||d.backup==="{}"){if(bar){bar.className="save-bar";}setMsg(st,"✕ No TV configuration backup stored yet. On your TV, open Settings -> System & Remote -> Export Backup first.","err");return;}',
+        'var txt=(typeof d.backup==="string")?d.backup:JSON.stringify(d.backup);',
+        'document.getElementById("backupJson").value=txt;uploadedBackupRaw=txt;',
+        'if(hint){hint.textContent="Backup ready — tap Save .JSON File if your browser did not open the download prompt automatically.";}',
+        'if(bar){bar.className="save-bar show";}',
+        'var sumTxt="";if(d.summary){var pc=Number(d.summary.profileCount)||0;var sk=Number(d.summary.storageKeys)||0;sumTxt=" ("+pc+" profile"+(pc===1?"":"s")+", "+sk+" keys)";}',
+        'setMsg(st,"✓ Backup ready: "+fname+sumTxt,"ok");',
+        'triggerNativeUrlDownload(directUrl,fname);',
+        '}).catch(function(e){',
+        'var errMsg=e&&e.message?e.message:"Download request failed";',
+        'var isAuthErr=/pin|locked|attempt|unauthor/i.test(errMsg);',
+        'setMsg(st,"✕ "+errMsg,"err");',
+        'if(!isAuthErr&&bar&&link){if(hint){hint.textContent="Background preview timed out — tap Save .JSON File to download directly from your TV.";}bar.className="save-bar show";}',
+        '});}',
         'function restoreBackup(){',
-        'var pin=document.getElementById("pin").value;var raw=(document.getElementById("backupJson").value||uploadedBackupRaw||"").trim();var st=document.getElementById("backupStatus");',
-        'if(!raw){st.textContent="⚠ Select a .json backup file or paste JSON first.";return;}',
-        'fetch("/remote-setup",{method:"POST",headers:{"Content-Type":"application/json","X-Vortix-Pin":pin},body:JSON.stringify({action:"import_backup",pin:pin,backup:raw})}).then(function(r){return r.json();}).then(function(d){',
-        'var sumInfo=(d.summary&&d.summary.profileCount)?" ("+d.summary.profileCount+" profiles)":"";st.textContent=d.ok?"✓ Restore queued"+sumInfo+"! TV is applying configuration...":"✕ "+(d.error||"Restore failed");',
-        '}).catch(function(e){st.textContent="✕ "+e.message;});}',
-        'function triggerBlobDownload(blob,fname){var u=URL.createObjectURL(blob);var a=document.createElement("a");a.href=u;a.download=fname;document.body.appendChild(a);a.click();document.body.removeChild(a);setTimeout(function(){URL.revokeObjectURL(u);},2000);}',
-        'function downloadFavoritesM3u(){var pin=document.getElementById("pin").value;var ms=document.getElementById("lanMediaStatus");fetch("/lan-download?type=favorites",{headers:{"X-Vortix-Pin":pin}}).then(function(r){if(!r.ok){return r.json().then(function(e){throw new Error(e.error||("HTTP "+r.status));});}return r.blob();}).then(function(b){triggerBlobDownload(b,"vortixtv-favorites.m3u");ms.textContent="✓ Favorites .M3U downloaded!";}).catch(function(e){ms.textContent="✕ "+e.message;});}',
-        'function refreshDvrList(){var pin=document.getElementById("pin").value;var box=document.getElementById("dvrList");var ms=document.getElementById("lanMediaStatus");fetch("/remote-setup",{method:"POST",headers:{"Content-Type":"application/json","X-Vortix-Pin":pin},body:JSON.stringify({action:"list_dvr",pin:pin})}).then(function(r){return r.json();}).then(function(d){if(!d.ok){ms.textContent="✕ "+(d.error||"Failed");return;}var list=d.recordings||[];box.innerHTML="";if(list.length===0){ms.textContent="No DVR clips recorded on TV yet.";return;}ms.textContent="✓ Found "+list.length+" DVR recording(s).";list.forEach(function(rec){var row=document.createElement("div");row.className="dvr-row";var meta=document.createElement("div");meta.className="dvr-meta";meta.textContent=(rec.isRecording?"🔴 ":"📼 ")+rec.title+" ("+(rec.sizeBytes/1048576).toFixed(1)+" MB)";var dl=document.createElement("button");dl.className="sec sm";dl.textContent="⬇ .TS";dl.onclick=function(){downloadDvrClip(rec.fileName);};var del=document.createElement("button");del.className="danger sm";del.textContent="✕";del.onclick=function(){deleteDvrClip(rec.fileName);};row.appendChild(meta);row.appendChild(dl);row.appendChild(del);box.appendChild(row);});});}',
-        'function downloadDvrClip(fname){var pin=document.getElementById("pin").value;var ms=document.getElementById("lanMediaStatus");ms.textContent="⏳ Downloading "+fname+"...";fetch("/lan-download?type=dvr&file="+encodeURIComponent(fname),{headers:{"X-Vortix-Pin":pin}}).then(function(r){if(!r.ok){return r.json().then(function(e){throw new Error(e.error||("HTTP "+r.status));});}return r.blob();}).then(function(b){triggerBlobDownload(b,fname);ms.textContent="✓ Downloaded "+fname;syncType();}).catch(function(e){ms.textContent="✕ "+e.message;});}',
-        'function deleteDvrClip(fname){var pin=document.getElementById("pin").value;var ms=document.getElementById("lanMediaStatus");fetch("/remote-setup",{method:"POST",headers:{"Content-Type":"application/json","X-Vortix-Pin":pin},body:JSON.stringify({action:"delete_dvr",pin:pin,fileName:fname})}).then(function(r){return r.json();}).then(function(d){if(d.ok){ms.textContent="✕ Deleted "+fname;refreshDvrList();}else{ms.textContent="✕ "+(d.error||"Delete failed");}});}',
+        'var pin=getPinVal();var raw=(document.getElementById("backupJson").value||uploadedBackupRaw||"").trim();var st=document.getElementById("backupStatus");',
+        'if(!pin){setMsg(st,"Enter the 4-digit TV Pairing PIN above first.","err");return;}',
+        'if(!raw){setMsg(st,"Select a .json backup file or paste JSON first.","err");return;}',
+        'setMsg(st,"Sending backup to TV...","busy");',
+        'fetchWithTimeout("/remote-setup",{method:"POST",headers:{"Content-Type":"application/json","X-Vortix-Pin":pin},body:JSON.stringify({action:"import_backup",pin:pin,backup:raw})},15000).then(function(r){return r.json();}).then(function(d){',
+        'var sumInfo=(d.summary&&d.summary.profileCount)?" ("+d.summary.profileCount+" profiles)":"";setMsg(st,d.ok?"✓ Restore queued"+sumInfo+"! TV is applying configuration...":"✕ "+(d.error||"Restore failed"),d.ok?"ok":"err");',
+        '}).catch(function(e){setMsg(st,"✕ "+e.message,"err");});}',
+        'function triggerBlobDownload(blob,fname){var u=URL.createObjectURL(blob);var a=document.createElement("a");a.href=u;a.download=fname;document.body.appendChild(a);a.click();document.body.removeChild(a);setTimeout(function(){URL.revokeObjectURL(u);},15000);}',
+        'function downloadFavoritesM3u(){var pin=getPinVal();var ms=document.getElementById("lanMediaStatus");var bar=document.getElementById("favSaveBar");var hint=document.getElementById("favSaveHint");var link=document.getElementById("favDirectLink");if(!pin){setMsg(ms,"Enter the 4-digit TV Pairing PIN above first.","err");return;}var dlUrl="/lan-download?type=favorites&pin="+encodeURIComponent(pin)+"&dl=1&ts="+Date.now();if(link){link.href=dlUrl;link.setAttribute("download","vortixtv-favorites.m3u");}if(bar){bar.className="save-bar";}setMsg(ms,"Fetching Favorites .M3U...","busy");fetchWithTimeout("/lan-download?type=favorites&pin="+encodeURIComponent(pin),{},20000).then(function(r){if(!r.ok){return parseErrResp(r).then(function(msg){throw new Error(msg);});}return r.text();}).then(function(){if(hint){hint.textContent="Favorites ready — tap Save .M3U File if your browser did not open the download prompt automatically.";}if(bar){bar.className="save-bar show";}setMsg(ms,"✓ Downloading vortixtv-favorites.m3u...","ok");triggerNativeUrlDownload(dlUrl,"vortixtv-favorites.m3u");}).catch(function(e){var errMsg=e&&e.message?e.message:"Download request failed";var isAuthErr=/pin|locked|attempt|unauthor|no favorites/i.test(errMsg);setMsg(ms,"✕ "+errMsg,"err");if(!isAuthErr&&bar&&link){if(hint){hint.textContent="Background preview timed out — tap Save .M3U File to download directly from your TV.";}bar.className="save-bar show";}});}',
+        'function refreshDvrList(){var pin=getPinVal();var box=document.getElementById("dvrList");var ms=document.getElementById("lanMediaStatus");if(!pin){setMsg(ms,"Enter the 4-digit TV Pairing PIN above first.","err");return;}setMsg(ms,"Loading DVR clips...","busy");fetchWithTimeout("/remote-setup",{method:"POST",headers:{"Content-Type":"application/json","X-Vortix-Pin":pin},body:JSON.stringify({action:"list_dvr",pin:pin})},12000).then(function(r){return r.json();}).then(function(d){if(!d.ok){setMsg(ms,"✕ "+(d.error||"Failed"),"err");return;}var list=d.recordings||[];box.innerHTML="";if(list.length===0){setMsg(ms,"No DVR clips recorded on TV yet.","");return;}setMsg(ms,"✓ Found "+list.length+" DVR recording(s).","ok");list.forEach(function(rec){var row=document.createElement("div");row.className="dvr-row";var meta=document.createElement("div");meta.className="dvr-meta";meta.textContent=(rec.isRecording?"[REC] ":"")+rec.title+" ("+(rec.sizeBytes/1048576).toFixed(1)+" MB)";var dl=document.createElement("button");dl.type="button";dl.className="sec sm";dl.textContent="Download .TS";dl.onclick=function(){downloadDvrClip(rec.fileName);};var del=document.createElement("button");del.type="button";del.className="danger sm";del.textContent="Delete";del.onclick=function(){deleteDvrClip(rec.fileName);};row.appendChild(meta);row.appendChild(dl);row.appendChild(del);box.appendChild(row);});}).catch(function(e){setMsg(ms,"✕ "+e.message,"err");});}',
+        'function downloadDvrClip(fname){var pin=getPinVal();var ms=document.getElementById("lanMediaStatus");if(!pin){setMsg(ms,"Enter the 4-digit TV Pairing PIN above first.","err");return;}var dlUrl="/lan-download?type=dvr&file="+encodeURIComponent(fname)+"&pin="+encodeURIComponent(pin)+"&dl=1";setMsg(ms,"✓ Starting download: "+fname,"ok");triggerNativeUrlDownload(dlUrl,fname);}',
+        'function deleteDvrClip(fname){var pin=getPinVal();var ms=document.getElementById("lanMediaStatus");if(!pin){setMsg(ms,"Enter the 4-digit TV Pairing PIN above first.","err");return;}fetchWithTimeout("/remote-setup",{method:"POST",headers:{"Content-Type":"application/json","X-Vortix-Pin":pin},body:JSON.stringify({action:"delete_dvr",pin:pin,fileName:fname})},12000).then(function(r){return r.json();}).then(function(d){if(d.ok){setMsg(ms,"✓ Deleted "+fname,"ok");refreshDvrList();}else{setMsg(ms,"✕ "+(d.error||"Delete failed"),"err");}}).catch(function(e){setMsg(ms,"✕ "+e.message,"err");});}',
         '</script></body></html>'
     ].join('');
 }
@@ -3493,7 +4467,7 @@ function getStreamKey(u) {
 function sniffStreamPayload(firstChunk, contentType, streamUrl) {
     var ct = String(contentType || '').toLowerCase().split(';')[0].trim();
     var u = String(streamUrl || '').toLowerCase().split('?')[0];
-    var buf = Buffer.isBuffer(firstChunk) ? firstChunk : (firstChunk ? Buffer.from(firstChunk) : null);
+    var buf = Buffer.isBuffer(firstChunk) ? firstChunk : (firstChunk ? allocBufferFromBytes(firstChunk) : null);
     var headStr = buf ? buf.slice(0, 512).toString('utf8').replace(/^\uFEFF/, '').trim().toLowerCase() : '';
     var isHtml = (ct.indexOf('text/html') !== -1 || ct.indexOf('application/xhtml') !== -1) ||
         (headStr.indexOf('<!doctype html') === 0 || headStr.indexOf('<html') === 0 || headStr.indexOf('<head>') !== -1);
@@ -3925,7 +4899,7 @@ function alignAndExtractTsPackets(incomingBuf, carryState) {
     var totalLen = combined.length;
     while (i + 188 <= totalLen) {
         if (combined[i] === 0x47 && (i + 188 === totalLen || combined[i + 188] === 0x47)) {
-            var pkt = Buffer.from(combined.slice(i, i + 188));
+            var pkt = allocBufferFromBytes(combined.slice(i, i + 188));
             var pid = ((pkt[1] & 0x1F) << 8) | pkt[2];
             if (pid === 0) {
                 state.patPacket = pkt;
@@ -3944,9 +4918,9 @@ function alignAndExtractTsPackets(incomingBuf, carryState) {
             i += 1;
         }
     }
-    state.leftover = i < totalLen ? Buffer.from(combined.slice(i)) : null;
+    state.leftover = i < totalLen ? allocBufferFromBytes(combined.slice(i)) : null;
     if (state.leftover && state.leftover.length > 376) {
-        state.leftover = Buffer.from(state.leftover.slice(state.leftover.length - 188));
+        state.leftover = allocBufferFromBytes(state.leftover.slice(state.leftover.length - 188));
     }
     return {
         packets: packets,
@@ -4518,14 +5492,6 @@ function resetAllProxySessions() {
     httpsAgent = new https.Agent({ keepAlive: true, keepAliveMsecs: 30000, maxSockets: 128, maxFreeSockets: 32, rejectUnauthorized: false, lookup: safeLookup });
 }
 
-function allocBufferUtf8(str) {
-    var text = String(str || '');
-    if (typeof Buffer.from === 'function') {
-        return Buffer.from(text, 'utf8');
-    }
-    return new Buffer(text, 'utf8');
-}
-
 function safeDecodeURIComponent(str) {
     if (!str) {
         return '';
@@ -4835,7 +5801,7 @@ function createXzLzma2Decoder(dictSize, knownUncompSize, maxOutputBytes) {
                     needStateReset = true;
                 }
                 ensureDictCapacity(uLen);
-                var emitBufU = Buffer.allocUnsafe(uLen);
+                var emitBufU = allocBufferUnsafeSafe(uLen);
                 for (var ui = 0; ui < uLen; ui++) {
                     var ub = buf[inPos++];
                     dict[dictPos++] = ub;
@@ -4909,7 +5875,7 @@ function createXzLzma2Decoder(dictSize, knownUncompSize, maxOutputBytes) {
             var range = 0xffffffff >>> 0;
 
             ensureDictCapacity(uncompChunkSize);
-            var outBuf = Buffer.allocUnsafe(uncompChunkSize);
+            var outBuf = allocBufferUnsafeSafe(uncompChunkSize);
             var outIdx = 0;
             var bound = 0;
             var prob = 0;
@@ -6681,6 +7647,7 @@ function rewriteManifestTagUri(line, baseStreamUrl, fwdQuerySuffix, inheritedAut
 function rewriteM3u8Manifest(manifestText, baseStreamUrl, fwdQuerySuffix) {
     var proxyBase = 'http://127.0.0.1:' + activeListenPort + '/stream?url=';
     var suffix = fwdQuerySuffix || '';
+    var segSuffix = suffix.indexOf('hlsseg=1') === -1 ? (suffix + '&hlsseg=1') : suffix;
     var inheritedAuthQuery = extractAuthQueryFromUrlProxy(baseStreamUrl);
     var lines = String(manifestText || '').split(/\r?\n/);
     var out = [];
@@ -6699,7 +7666,7 @@ function rewriteM3u8Manifest(manifestText, baseStreamUrl, fwdQuerySuffix) {
         if (inheritedAuthQuery && !/^https?:\/\//i.test(trimmed)) {
             absSegmentUrl = appendMissingAuthQueryProxy(absSegmentUrl, inheritedAuthQuery);
         }
-        out.push(proxyBase + encodeURIComponent(absSegmentUrl) + suffix);
+        out.push(proxyBase + encodeURIComponent(absSegmentUrl) + segSuffix);
     }
     return out.join('\n');
 }
@@ -6829,7 +7796,7 @@ function probeUpstreamStream(streamUrl, redirectsLeft, doneCb, originKey, custom
                     firstByteTs = Date.now();
                 }
                 if (!firstChunkSniffed && chunk && cLen > 0) {
-                    firstChunkBuf = firstChunkBuf ? Buffer.concat([firstChunkBuf, chunk]) : Buffer.from(chunk);
+                    firstChunkBuf = firstChunkBuf ? Buffer.concat([firstChunkBuf, chunk]) : allocBufferFromBytes(chunk);
                     if (firstChunkBuf.length >= 256 || initialSniff.isPlaylist || initialSniff.isHtmlError) {
                         firstChunkSniffed = true;
                         var bodySniff = sniffStreamPayload(firstChunkBuf, resContentType, streamUrl);
@@ -6991,8 +7958,9 @@ function proxyVideoStream(streamUrl, clientReq, clientRes, redirectsLeft, origin
         var isVodPathHint = /\/(?:movie|series)\//i.test(safeTarget.path || '') || /\/(?:movie|series)\//i.test(streamUrl || '');
         var isHlsFmp4NamedSeg = !isVodPathHint && !hasRangeHeader &&
             /(?:^|[\/_\-])(?:init|seg|segment|chunk|frag|fragment|part)[_\-\d]*\.mp4(\?|$)/i.test(safeTarget.path || '');
+        var isHlsSubSegFlag = Boolean(reqQuery.hlsseg === '1' || reqQuery.hlsseg === 'true');
         var isSegmentOrSubRequest = !isExplicitLiveQuery && !isXtreamLiveTsPath && !isVodPathHint &&
-            (/\.(?:m4s|aac|vtt|ts|m3u8|key|m4a)(\?|$)/i.test(safeTarget.path || '') || isHlsFmp4NamedSeg);
+            (isHlsSubSegFlag || /\.(?:m4s|m4v|m4f|fmp4|cmfv|cmfa|cmft|aac|vtt|ts|m3u8|key|m4a)(\?|$)/i.test(safeTarget.path || '') || isHlsFmp4NamedSeg);
         var isLiveTvStream = Boolean(isExplicitLiveQuery || (!isVodStream && !isSegmentOrSubRequest));
         var isDifferentStream = Boolean(activeVideoStreamKey && activeVideoStreamKey !== streamKey);
         var isOpenEndedVodReq = Boolean(isVodStream && !isSegmentOrSubRequest && isOpenEndedVodRangeStream(clientReq.headers && clientReq.headers.range));
@@ -8079,21 +9047,36 @@ function startProxyServer(port) {
             return;
         }
 
-        if (parsedUrl.pathname === '/setup' && req.method === 'GET') {
-            var hostHdr = req.headers.host || (getLocalLanIp() + ':' + activeListenPort);
-            var htmlBody = buildRemoteSetupHtml('http://' + hostHdr + '/setup');
-            res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-            res.end(htmlBody);
+        if (parsedUrl.pathname === '/setup' && (req.method === 'GET' || req.method === 'HEAD')) {
+            try {
+                var hostHdr = req.headers.host || (getLocalLanIp() + ':' + activeListenPort);
+                var htmlBody = buildRemoteSetupHtml('http://' + hostHdr + '/setup');
+                var htmlBuf = allocBufferUtf8(htmlBody);
+                res.writeHead(200, {
+                    'Content-Type': 'text/html; charset=utf-8',
+                    'Content-Length': String(htmlBuf.length),
+                    'Cache-Control': 'no-store'
+                });
+                res.end(req.method === 'HEAD' ? '' : htmlBuf);
+            } catch (eSetup) {
+                res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+                res.end('Setup page error: ' + String((eSetup && eSetup.message) || eSetup));
+            }
             return;
         }
 
-        if (parsedUrl.pathname === '/lan-download' && req.method === 'GET') {
+        if (parsedUrl.pathname === '/lan-download' && (req.method === 'GET' || req.method === 'HEAD')) {
+            var isHeadDownload = req.method === 'HEAD';
             var dlIp = (req.socket && req.socket.remoteAddress) || 'unknown';
             var dlPin = String(req.headers['x-vortix-pin'] || (parsedUrl.query && parsedUrl.query.pin) || '').trim();
             var dlPinRes = verifyLanPairingPin(dlIp, dlPin);
             if (!dlPinRes.valid) {
-                res.writeHead(dlPinRes.locked ? 429 : 403, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-                res.end(JSON.stringify({
+                res.writeHead(dlPinRes.locked ? 429 : 403, {
+                    'Content-Type': 'application/json',
+                    'Cache-Control': 'no-store',
+                    'Connection': 'close'
+                });
+                res.end(isHeadDownload ? '' : JSON.stringify({
                     ok: false,
                     error: dlPinRes.error,
                     locked: dlPinRes.locked,
@@ -8103,21 +9086,30 @@ function startProxyServer(port) {
                 return;
             }
             var dlType = String((parsedUrl.query && parsedUrl.query.type) || '').toLowerCase();
+            var forceAttachmentStream = String((parsedUrl.query && parsedUrl.query.dl) || '') === '1';
             if (dlType === 'favorites') {
                 var sendFavoritesDownload = function(favTextVal) {
                     if (!favTextVal) {
-                        res.writeHead(404, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-                        res.end(JSON.stringify({ ok: false, error: 'No Favorites exported from TV yet. Open Favorites on TV to export.' }));
+                        res.writeHead(404, {
+                            'Content-Type': 'application/json',
+                            'Cache-Control': 'no-store',
+                            'Connection': 'close'
+                        });
+                        res.end(isHeadDownload ? '' : JSON.stringify({ ok: false, error: 'No Favorites exported from TV yet. Open Favorites on TV to export.' }));
                         return;
                     }
                     var favBuf = allocBufferUtf8(favTextVal);
-                    res.writeHead(200, {
-                        'Content-Type': 'audio/x-mpegurl; charset=utf-8',
-                        'Content-Disposition': 'attachment; filename="vortixtv-favorites.m3u"',
+                    var favHeaders = {
+                        'Content-Type': forceAttachmentStream ? 'application/octet-stream' : 'audio/x-mpegurl; charset=utf-8',
                         'Content-Length': String(favBuf.length),
+                        'X-Content-Type-Options': 'nosniff',
                         'Cache-Control': 'no-store'
-                    });
-                    res.end(favBuf);
+                    };
+                    if (forceAttachmentStream) {
+                        favHeaders['Content-Disposition'] = 'attachment; filename="vortixtv-favorites.m3u"';
+                    }
+                    res.writeHead(200, favHeaders);
+                    res.end(isHeadDownload ? '' : favBuf);
                 };
                 if (memoryFavoritesM3u) {
                     sendFavoritesDownload(memoryFavoritesM3u);
@@ -8135,19 +9127,27 @@ function startProxyServer(port) {
             if (dlType === 'backup') {
                 var sendBackupDownload = function(bkTextVal) {
                     if (!bkTextVal || bkTextVal === '{}') {
-                        res.writeHead(404, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-                        res.end(JSON.stringify({ ok: false, error: 'No TV configuration backup stored yet.' }));
+                        res.writeHead(404, {
+                            'Content-Type': 'application/json',
+                            'Cache-Control': 'no-store',
+                            'Connection': 'close'
+                        });
+                        res.end(isHeadDownload ? '' : JSON.stringify({ ok: false, error: 'No TV configuration backup stored yet. On your TV, open Settings -> System & Remote -> Export Backup first.' }));
                         return;
                     }
                     var bkDate = new Date().toISOString().slice(0, 10);
                     var bkBuf = allocBufferUtf8(bkTextVal);
-                    res.writeHead(200, {
-                        'Content-Type': 'application/json; charset=utf-8',
-                        'Content-Disposition': 'attachment; filename="vortixtv-backup-' + bkDate + '.json"',
+                    var bkHeaders = {
+                        'Content-Type': forceAttachmentStream ? 'application/octet-stream' : 'application/json; charset=utf-8',
                         'Content-Length': String(bkBuf.length),
+                        'X-Content-Type-Options': 'nosniff',
                         'Cache-Control': 'no-store'
-                    });
-                    res.end(bkBuf);
+                    };
+                    if (forceAttachmentStream) {
+                        bkHeaders['Content-Disposition'] = 'attachment; filename="vortixtv-backup-' + bkDate + '.json"';
+                    }
+                    res.writeHead(200, bkHeaders);
+                    res.end(isHeadDownload ? '' : bkBuf);
                 };
                 if (memoryBackupJson && memoryBackupJson !== '{}') {
                     sendBackupDownload(memoryBackupJson);
@@ -8165,29 +9165,45 @@ function startProxyServer(port) {
             if (dlType === 'dvr') {
                 var reqDvrFile = sanitizeDvrFileName(parsedUrl.query && parsedUrl.query.file);
                 if (!reqDvrFile) {
-                    res.writeHead(400, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-                    res.end(JSON.stringify({ ok: false, error: 'Invalid DVR file name' }));
+                    res.writeHead(400, {
+                        'Content-Type': 'application/json',
+                        'Cache-Control': 'no-store',
+                        'Connection': 'close'
+                    });
+                    res.end(isHeadDownload ? '' : JSON.stringify({ ok: false, error: 'Invalid DVR file name' }));
                     return;
                 }
                 var dvrFileFull = path.join(DVR_DIR, reqDvrFile);
                 fs.stat(dvrFileFull, function(stErr, st) {
                     if (stErr || !st || !st.isFile()) {
-                        res.writeHead(404, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-                        res.end(JSON.stringify({ ok: false, error: 'DVR clip not found' }));
+                        res.writeHead(404, {
+                            'Content-Type': 'application/json',
+                            'Cache-Control': 'no-store',
+                            'Connection': 'close'
+                        });
+                        res.end(isHeadDownload ? '' : JSON.stringify({ ok: false, error: 'DVR clip not found' }));
                         return;
                     }
-                    res.writeHead(200, {
-                        'Content-Type': 'video/mp2t',
-                        'Content-Disposition': 'attachment; filename="' + reqDvrFile + '"',
+                    var dvrHeaders = {
+                        'Content-Type': forceAttachmentStream ? 'application/octet-stream' : 'video/mp2t',
                         'Content-Length': String(st.size || 0),
+                        'X-Content-Type-Options': 'nosniff',
                         'Cache-Control': 'no-store'
-                    });
-                    pipeFileStreamSafely(dvrFileFull, null, res);
+                    };
+                    if (forceAttachmentStream) {
+                        dvrHeaders['Content-Disposition'] = 'attachment; filename="' + reqDvrFile + '"';
+                    }
+                    res.writeHead(200, dvrHeaders);
+                    if (isHeadDownload) {
+                        res.end('');
+                    } else {
+                        pipeFileStreamSafely(dvrFileFull, null, res);
+                    }
                 });
                 return;
             }
-            res.writeHead(400, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ ok: false, error: 'Unsupported download type' }));
+            res.writeHead(400, { 'Content-Type': 'application/json', 'Connection': 'close' });
+            res.end(isHeadDownload ? '' : JSON.stringify({ ok: false, error: 'Unsupported download type' }));
             return;
         }
 
@@ -8330,14 +9346,33 @@ function startProxyServer(port) {
                             return;
                         }
                         if (parsedCfg.action === 'export_backup') {
-                            var bkSummary = validateBackupPayload(memoryBackupJson || '{}');
-                            res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-                            res.end(JSON.stringify({
-                                ok: true,
-                                hasBackup: Boolean(bkSummary.ok),
-                                summary: bkSummary.ok ? bkSummary.summary : { profileCount: 0, storageKeys: 0 },
-                                backup: memoryBackupJson || '{}'
-                            }));
+                            var sendExportBackupResp = function(rawBk) {
+                                var bkPayload = rawBk || '{}';
+                                var bkSummary = validateBackupPayload(bkPayload);
+                                var expBuf = allocBufferUtf8(JSON.stringify({
+                                    ok: true,
+                                    hasBackup: Boolean(bkSummary.ok),
+                                    summary: bkSummary.ok ? bkSummary.summary : { profileCount: 0, storageKeys: 0 },
+                                    backup: bkPayload
+                                }));
+                                res.writeHead(200, {
+                                    'Content-Type': 'application/json; charset=utf-8',
+                                    'Content-Length': String(expBuf.length),
+                                    'Cache-Control': 'no-store'
+                                });
+                                res.end(expBuf);
+                            };
+                            if (memoryBackupJson && memoryBackupJson !== '{}') {
+                                sendExportBackupResp(memoryBackupJson);
+                            } else {
+                                fs.readFile(BACKUP_FILE_PATH, 'utf8', function(expBkErr, diskExpBk) {
+                                    var resolvedExpBk = (!expBkErr && diskExpBk) ? diskExpBk : '';
+                                    if (resolvedExpBk) {
+                                        memoryBackupJson = resolvedExpBk;
+                                    }
+                                    sendExportBackupResp(resolvedExpBk);
+                                });
+                            }
                             return;
                         }
                         if (parsedCfg.action === 'import_backup') {
@@ -8395,7 +9430,7 @@ function startProxyServer(port) {
                             var uploadSubText = parsedCfg.rawText;
                             if (typeof parsedCfg.rawBase64 === 'string' && parsedCfg.rawBase64.length > 0) {
                                 try {
-                                    var decodedUpBuf = Buffer.from(parsedCfg.rawBase64, 'base64');
+                                    var decodedUpBuf = allocBufferEncoding(parsedCfg.rawBase64, 'base64');
                                     uploadSubText = decodeSubtitleBufferSmart(decodedUpBuf, parsedCfg.lang || '');
                                 } catch (eB64Sub) {}
                             }
@@ -8927,7 +9962,7 @@ function startProxyServer(port) {
                     method: 'POST',
                     maxBytes: 65536,
                     timeoutMs: 8000,
-                    userAgent: 'VortixTV v2.3.0',
+                    userAgent: 'VortixTV v2.3.1',
                     headers: { 'Api-Key': apiKey, 'Content-Type': 'application/json', 'Accept': 'application/json' },
                     bodyText: JSON.stringify({ username: username, password: password })
                 }, function(lErr, lRes) {
@@ -8994,7 +10029,7 @@ function startProxyServer(port) {
                     fetchUrlBufferSafe('https://opensubtitles-v3.strem.io/subtitles/' + stremPath, {
                         maxBytes: 2097152,
                         timeoutMs: 9000,
-                        userAgent: 'VortixTV/2.3.0',
+                        userAgent: 'VortixTV/2.3.1',
                         headers: { 'Accept': 'application/json' }
                     }, function(sErr, sRes) {
                         if (sErr || !sRes || sRes.statusCode >= 400) {
@@ -9049,7 +10084,7 @@ function startProxyServer(port) {
                     fetchUrlBufferSafe(cmUrl, {
                         maxBytes: 1048576,
                         timeoutMs: 7000,
-                        userAgent: 'VortixTV/2.3.0',
+                        userAgent: 'VortixTV/2.3.1',
                         headers: { 'Accept': 'application/json' }
                     }, function(cErr, cRes) {
                         var pickedImdb = '';
@@ -9108,7 +10143,7 @@ function startProxyServer(port) {
                 fetchUrlBufferSafe(v1Url, {
                     maxBytes: 1048576,
                     timeoutMs: 7000,
-                    userAgent: 'VortixTV v2.3.0',
+                    userAgent: 'VortixTV v2.3.1',
                     headers: v1Hdrs
                 }, function(osErr, osRes) {
                     if (osErr || !osRes || osRes.statusCode >= 400) {
@@ -9170,7 +10205,7 @@ function startProxyServer(port) {
                     method: 'POST',
                     maxBytes: 262144,
                     timeoutMs: 8000,
-                    userAgent: 'VortixTV v2.3.0',
+                    userAgent: 'VortixTV v2.3.1',
                     headers: dlHeaders,
                     bodyText: JSON.stringify({ file_id: Number(dlFileId) })
                 }, function(dlLinkErr, dlLinkRes) {
@@ -9210,7 +10245,7 @@ function startProxyServer(port) {
                             res.end(JSON.stringify({ ok: false, error: 'Missing subtitle download link' }));
                             return;
                         }
-                        fetchUrlBufferSafe(String(linkJson.link), { maxBytes: 5242880, timeoutMs: 8000, userAgent: 'VortixTV v2.3.0' }, function(fErr, fRes) {
+                        fetchUrlBufferSafe(String(linkJson.link), { maxBytes: 5242880, timeoutMs: 8000, userAgent: 'VortixTV v2.3.1' }, function(fErr, fRes) {
                             if (fErr || !fRes || fRes.statusCode >= 400) {
                                 res.writeHead(502, { 'Content-Type': 'application/json' });
                                 res.end(JSON.stringify({ ok: false, error: fErr ? fErr.message : ('Download failed HTTP ' + (fRes ? fRes.statusCode : 0)) }));
@@ -9230,7 +10265,7 @@ function startProxyServer(port) {
                 res.end(JSON.stringify({ ok: false, error: 'Missing direct subtitle download URL or OpenSubtitles API key' }));
                 return;
             }
-            fetchUrlBufferSafe(dlTarget, { maxBytes: 5242880, timeoutMs: 8000, userAgent: 'VortixTV/2.3.0' }, function(sErr, sRes) {
+            fetchUrlBufferSafe(dlTarget, { maxBytes: 5242880, timeoutMs: 8000, userAgent: 'VortixTV/2.3.1' }, function(sErr, sRes) {
                 if (sErr || !sRes || sRes.statusCode >= 400) {
                     res.writeHead(502, { 'Content-Type': 'application/json' });
                     res.end(JSON.stringify({ ok: false, error: sErr ? sErr.message : ('HTTP ' + (sRes ? sRes.statusCode : 0)) }));
@@ -9317,7 +10352,7 @@ function startProxyServer(port) {
                 profile: stProf,
                 ready: Boolean(stBucket && (stBucket.status === 'ready' || stBucket.vod.length > 0 || stBucket.series.length > 0)),
                 status: stBucket ? stBucket.status : 'idle',
-                counts: stBucket ? { vod: stBucket.vod.length, series: stBucket.series.length, live: stBucket.live.length } : { vod: 0, series: 0, live: 0 },
+                counts: stBucket ? { vod: getBucketKindCount(stBucket, 'vod'), series: getBucketKindCount(stBucket, 'series'), live: getBucketKindCount(stBucket, 'live') } : { vod: 0, series: 0, live: 0 },
                 updatedAt: stBucket ? stBucket.updatedAt : 0
             }));
             return;
@@ -9333,9 +10368,11 @@ function startProxyServer(port) {
             var csQuery = String((parsedUrl.query && parsedUrl.query.q) || '');
             var csScope = String((parsedUrl.query && parsedUrl.query.scope) || 'all');
             var csLimit = (parsedUrl.query && parsedUrl.query.limit) || 40;
-            var csOut = searchProxyCatalogIndex(csProf, csQuery, csScope, csLimit);
-            res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-            res.end(JSON.stringify(csOut));
+            var csSig = String((parsedUrl.query && parsedUrl.query.sig) || '');
+            searchProxyCatalogIndexAsync(csProf, csQuery, csScope, csLimit, csSig, function(csOut) {
+                res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                res.end(JSON.stringify(csOut));
+            });
             return;
         }
 
@@ -9374,6 +10411,7 @@ function startProxyServer(port) {
                 var xUser = String((payload && payload.xtreamUser) || '').trim();
                 var xPass = String((payload && payload.xtreamPass) || '').trim();
                 var xUa = String((payload && payload.userAgent) || VLC_UA);
+                var priorityKind = (payload && payload.priorityKind === 'series') ? 'series' : 'vod';
                 var vodUrl = buildXtreamCatalogPrewarmUrl(xUrl, xUser, xPass, 'get_vod_streams');
                 var serUrl = buildXtreamCatalogPrewarmUrl(xUrl, xUser, xPass, 'get_series');
                 if (!vodUrl || !serUrl || !xUser || !xPass) {
@@ -9383,54 +10421,161 @@ function startProxyServer(port) {
                 }
                 var forcePrewarm = Boolean(payload && payload.force);
                 var preMem = (process && typeof process.memoryUsage === 'function') ? process.memoryUsage() : null;
+                var preRss = preMem ? preMem.rss : 0;
                 var preGuard = shouldPauseCatalogPrewarmForTvMemory({
-                    rssBytes: preMem ? preMem.rss : 0,
+                    rssBytes: preRss,
                     activeLiveStreams: activeLiveStreamAbortFns.length,
                     force: forcePrewarm
                 });
-                if (preGuard.pause) {
+                var startPrewarmOnDisk = Boolean(forcePrewarm && preRss >= Math.floor(CATALOG_PREWARM_MAX_RSS_BYTES * 0.78));
+                if (preGuard.pause && !(forcePrewarm && preGuard.reason === 'memory_limit')) {
                     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
                     res.end(JSON.stringify({ ok: true, status: 'deferred', reason: preGuard.reason }));
                     return;
                 }
                 var bucket = getOrCreateCatalogIndexBucket(pId);
-                var freshEnough = bucket.sig === pSig && (Date.now() - bucket.updatedAt) < 1800000;
-                if (freshEnough && (bucket.status === 'ready' || bucket.status === 'warming')) {
+                if (!bucket.sig || bucket.sig === pSig) {
+                    tryHydrateBucketKindFromDisk(bucket, pId, 'vod', pSig);
+                    tryHydrateBucketKindFromDisk(bucket, pId, 'series', pSig);
+                }
+                var sameSigFresh = bucket.sig === pSig && (Date.now() - bucket.updatedAt) < CATALOG_DISK_META_TTL_MS;
+                var vodComplete = Boolean(sameSigFresh && bucket.vodDone && !bucket.vodPartial);
+                var seriesComplete = Boolean(sameSigFresh && bucket.seriesDone && !bucket.seriesPartial);
+                if (sameSigFresh && bucket.status === 'warming') {
                     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
                     res.end(JSON.stringify({
                         ok: true,
-                        status: bucket.status,
-                        counts: { vod: bucket.vod.length, series: bucket.series.length, live: bucket.live.length }
+                        status: 'warming',
+                        counts: { vod: getBucketKindCount(bucket, 'vod'), series: getBucketKindCount(bucket, 'series'), live: getBucketKindCount(bucket, 'live') }
                     }));
                     return;
                 }
+                if (vodComplete && seriesComplete) {
+                    bucket.status = 'ready';
+                    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                    res.end(JSON.stringify({
+                        ok: true,
+                        status: 'ready',
+                        counts: { vod: getBucketKindCount(bucket, 'vod'), series: getBucketKindCount(bucket, 'series'), live: getBucketKindCount(bucket, 'live') }
+                    }));
+                    return;
+                }
+                if (bucket.sig !== pSig) {
+                    bucket.vod = [];
+                    bucket.series = [];
+                    bucket.live = [];
+                    clearBucketKindDiskFile(bucket, 'vod');
+                    clearBucketKindDiskFile(bucket, 'series');
+                    clearBucketKindDiskFile(bucket, 'live');
+                    bucket.vodDone = false;
+                    bucket.seriesDone = false;
+                    bucket.liveDone = false;
+                    bucket.vodPartial = false;
+                    bucket.seriesPartial = false;
+                    bucket.livePartial = false;
+                    vodComplete = false;
+                    seriesComplete = false;
+                } else {
+                    if (!vodComplete) {
+                        bucket.vod = [];
+                        clearBucketKindDiskFile(bucket, 'vod');
+                        bucket.vodDone = false;
+                        bucket.vodPartial = false;
+                    }
+                    if (!seriesComplete) {
+                        bucket.series = [];
+                        clearBucketKindDiskFile(bucket, 'series');
+                        bucket.seriesDone = false;
+                        bucket.seriesPartial = false;
+                    }
+                }
+                cancelActiveCatalogPrewarm();
+                var myPrewarmSeq = ++activeCatalogPrewarmSeq;
+                activeCatalogPrewarmProfileId = pId;
                 bucket.sig = pSig;
                 bucket.status = 'warming';
-                bucket.vodDone = false;
-                bucket.seriesDone = false;
                 bucket.error = '';
                 bucket.updatedAt = Date.now();
                 res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
                 res.end(JSON.stringify({ ok: true, status: 'warming' }));
 
-                // Stream VOD first, then Series sequentially so single-connection Xtream servers never throttle
-                // and 50-100MB catalogs never allocate full JSON strings in Tizen TV RAM.
-                streamFetchAndIndexXtreamCatalog(vodUrl, pId, 'vod', pSig, xUa, function() {
-                    if (bucket.vod.length > 0) {
-                        bucket.status = 'ready';
-                        bucket.updatedAt = Date.now();
+                // Queue only incomplete kind(s), prioritizing whichever tab the user is actively searching
+                var jobs = [];
+                if (priorityKind === 'series') {
+                    if (!seriesComplete) jobs.push({ kind: 'series', url: serUrl });
+                    if (!vodComplete) jobs.push({ kind: 'vod', url: vodUrl });
+                } else {
+                    if (!vodComplete) jobs.push({ kind: 'vod', url: vodUrl });
+                    if (!seriesComplete) jobs.push({ kind: 'series', url: serUrl });
+                }
+
+                function runNextPrewarmJob(idx) {
+                    if (myPrewarmSeq !== activeCatalogPrewarmSeq) {
+                        return;
                     }
-                    setTimeout(function() {
-                        streamFetchAndIndexXtreamCatalog(serUrl, pId, 'series', pSig, xUa, function() {
-                            if (bucket.vod.length > 0 || bucket.series.length > 0) {
-                                bucket.status = 'ready';
-                            } else if (bucket.status === 'warming') {
-                                bucket.status = 'error';
-                            }
-                            bucket.updatedAt = Date.now();
-                        }, 0);
-                    }, 350);
-                }, 0);
+                    if (idx >= jobs.length) {
+                        if (activeCatalogPrewarmProfileId === pId) {
+                            activeCatalogPrewarmProfileId = '';
+                        }
+                        var anyItems = (getBucketKindCount(bucket, 'vod') > 0 || getBucketKindCount(bucket, 'series') > 0);
+                        var allDoneClean = Boolean(bucket.vodDone && !bucket.vodPartial && bucket.seriesDone && !bucket.seriesPartial);
+                        if (allDoneClean) {
+                            bucket.status = 'ready';
+                        } else if (anyItems) {
+                            bucket.status = 'incomplete';
+                        } else if (bucket.status === 'warming') {
+                            bucket.status = 'error';
+                        }
+                        bucket.updatedAt = Date.now();
+                        return;
+                    }
+                    var job = jobs[idx];
+                    streamFetchAndIndexXtreamCatalog(job.url, pId, job.kind, pSig, xUa, function() {
+                        if (myPrewarmSeq !== activeCatalogPrewarmSeq) {
+                            return;
+                        }
+                        bucket.updatedAt = Date.now();
+                        if (idx + 1 >= jobs.length) {
+                            runNextPrewarmJob(idx + 1);
+                            return;
+                        }
+                        activeCatalogPrewarmNextTimer = setTimeout(function() {
+                            activeCatalogPrewarmNextTimer = null;
+                            runNextPrewarmJob(idx + 1);
+                        }, 300);
+                    }, 0, myPrewarmSeq, startPrewarmOnDisk);
+                }
+
+                runNextPrewarmJob(0);
+            });
+            return;
+        }
+
+        if (parsedUrl.pathname === '/catalog-prewarm-cancel' && req.method === 'POST') {
+            if (!isLoopback) {
+                res.writeHead(403, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ ok: false, error: 'Restricted to TV loopback' }));
+                return;
+            }
+            var cancBody = '';
+            req.on('data', function(ch) {
+                if (cancBody.length < 4096) {
+                    cancBody += ch.toString('utf8');
+                }
+            });
+            req.on('end', function() {
+                var cancPid = String((parsedUrl.query && parsedUrl.query.profile) || '');
+                if (!cancPid && cancBody) {
+                    try {
+                        var cancPayload = JSON.parse(cancBody);
+                        if (cancPayload && cancPayload.profileId) {
+                            cancPid = String(cancPayload.profileId);
+                        }
+                    } catch (eCancJson) {}
+                }
+                var cancelledNow = cancelActiveCatalogPrewarm(cancPid);
+                res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                res.end(JSON.stringify({ ok: true, cancelled: cancelledNow }));
             });
             return;
         }
@@ -9906,7 +11051,7 @@ function startProxyServer(port) {
                     var hModT = parsedTest.protocol === 'https:' ? https : http;
                     var testHdrs = { 'Host': parsedTest.host };
                     if (nasTargetConfig && nasTargetConfig.username) {
-                        var tCreds = Buffer.from(nasTargetConfig.username + ':' + (nasTargetConfig.password || ''), 'utf8').toString('base64');
+                        var tCreds = allocBufferUtf8(nasTargetConfig.username + ':' + (nasTargetConfig.password || '')).toString('base64');
                         testHdrs['Authorization'] = 'Basic ' + tCreds;
                     }
                     var tReq = hModT.request({
@@ -10492,10 +11637,10 @@ function startProxyServer(port) {
                             }
                         });
                         mRes.on('end', function() {
-                            finishRange(null, totalLen > 0 ? Buffer.concat(chunks, totalLen) : Buffer.alloc(0), cType, targetUrl, totalSize);
+                            finishRange(null, totalLen > 0 ? Buffer.concat(chunks, totalLen) : allocBufferZero(0), cType, targetUrl, totalSize);
                         });
                         mRes.on('error', function() {
-                            finishRange(null, totalLen > 0 ? Buffer.concat(chunks, totalLen) : Buffer.alloc(0), cType, targetUrl, totalSize);
+                            finishRange(null, totalLen > 0 ? Buffer.concat(chunks, totalLen) : allocBufferZero(0), cType, targetUrl, totalSize);
                         });
                     });
                     activeMetaReq = mReq;
@@ -12955,16 +14100,27 @@ module.exports = {
     decodeSubtitleBufferSmart: decodeSubtitleBufferSmart,
     indexProxyCatalogItems: indexProxyCatalogItems,
     searchProxyCatalogIndex: searchProxyCatalogIndex,
+    searchProxyCatalogIndexAsync: searchProxyCatalogIndexAsync,
+    scoreAndSearchBucketList: scoreAndSearchBucketList,
+    serializeCompactIndexRow: serializeCompactIndexRow,
+    parseCompactIndexRow: parseCompactIndexRow,
+    cancelActiveCatalogPrewarm: cancelActiveCatalogPrewarm,
     buildXtreamCatalogPrewarmUrl: buildXtreamCatalogPrewarmUrl,
     createStreamingJsonArrayObjectParser: createStreamingJsonArrayObjectParser,
     shouldPauseCatalogPrewarmForTvMemory: shouldPauseCatalogPrewarmForTvMemory,
     CATALOG_PREWARM_MAX_RSS_BYTES: CATALOG_PREWARM_MAX_RSS_BYTES,
+    CATALOG_INDEX_DISK_MAX_ITEMS_PER_KIND: CATALOG_INDEX_DISK_MAX_ITEMS_PER_KIND,
     checkDvrFreeSpaceBytes: checkDvrFreeSpaceBytes,
     pruneProxyMemory: pruneProxyMemory,
     STREAM_PIPE_HWM_BYTES: STREAM_PIPE_HWM_BYTES,
     pipeWithHighThroughputBuffer: pipeWithHighThroughputBuffer,
     computeSustainedSpeedMbps: computeSustainedSpeedMbps,
     shouldAbortPreviousVodRangeStream: shouldAbortPreviousVodRangeStream,
+    allocBufferUtf8: allocBufferUtf8,
+    allocBufferEncoding: allocBufferEncoding,
+    allocBufferFromBytes: allocBufferFromBytes,
+    allocBufferZero: allocBufferZero,
+    allocBufferUnsafeSafe: allocBufferUnsafeSafe,
     getPairingPin: function() {
         return currentPairingPin;
     },
