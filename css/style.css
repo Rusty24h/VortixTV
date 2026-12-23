@@ -1001,17 +1001,18 @@ body.guide-pip-avplay .guide-pip-frame {
     align-items: center;
     box-sizing: border-box;
     width: calc(50% - 10px);
-    padding: 9px 10px;
+    padding: 10px 10px;
     margin: 0 5px 10px 5px;
     border-radius: 9px;
-    font-size: 17px;
-    font-weight: 600;
+    font-size: 19px;
+    font-weight: 700;
+    line-height: 1.22;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    background: rgba(15, 23, 42, 0.86);
-    border: 1px solid rgba(148, 163, 184, 0.22);
-    color: #e2e8f0;
+    background: rgba(15, 23, 42, 0.90);
+    border: 1px solid rgba(148, 163, 184, 0.30);
+    color: #f1f5f9;
     cursor: pointer;
 }
 .quick-action-pill.primary-cta-pill {
@@ -1032,23 +1033,23 @@ body.guide-pip-avplay .guide-pip-frame {
     z-index: 3;
 }
 .qa-pill-icon {
-    width: 17px;
-    height: 17px;
+    width: 19px;
+    height: 19px;
     margin-right: 7px;
     flex-shrink: 0;
     display: inline-block;
     vertical-align: middle;
-    opacity: 0.92;
+    opacity: 0.95;
 }
 .quick-action-pill.full-span-pill {
-    width: calc(100% - 8px);
+    width: calc(100% - 10px);
     justify-content: center;
 }
 .quick-action-pill.toggle-more-pill {
-    width: calc(100% - 8px);
+    width: calc(100% - 10px);
     justify-content: center;
-    background: rgba(15, 23, 42, 0.65);
-    border-color: rgba(148, 163, 184, 0.24);
+    background: rgba(15, 23, 42, 0.78);
+    border-color: rgba(148, 163, 184, 0.32);
     color: var(--accent-bright, #93c5fd);
 }
 /* Bottom Help Bar */
@@ -3654,8 +3655,8 @@ body.playing-live #tracks-list.tracks-list-unfocused .item.selected {
 .epg-grid-row {
     display: flex;
     flex: 1;
-    min-height: 58px;
-    max-height: 82px;
+    min-height: 48px;
+    max-height: 76px;
     border-bottom: 1px solid rgba(255, 255, 255, 0.08);
     align-items: stretch;
 }
@@ -3670,7 +3671,7 @@ body.playing-live #tracks-list.tracks-list-unfocused .item.selected {
     padding: 0 14px;
     display: flex;
     align-items: center;
-    font-size: 21px;
+    font-size: 20px;
     font-weight: 600;
     color: #e2e8f0;
     border-right: 1px solid rgba(255, 255, 255, 0.12);
@@ -3697,7 +3698,7 @@ body.playing-live #tracks-list.tracks-list-unfocused .item.selected {
     min-width: 0;
     flex-shrink: 1;
     box-sizing: border-box;
-    padding: 6px 10px;
+    padding: 4px 10px;
     border-right: 1px solid rgba(255, 255, 255, 0.12);
     background: rgba(30, 41, 59, 0.55);
     color: #cbd5e1;
@@ -6052,7 +6053,8 @@ body.ui-font-compact .item-epg-sub { font-size: 16px; }
 body.ui-font-compact #preview-title { font-size: 25px; }
 body.ui-font-compact #preview-meta { font-size: 18px; }
 body.ui-font-compact #preview-desc { font-size: 19px; }
-body.ui-font-compact .quick-action-pill { font-size: 16px; }
+body.ui-font-compact .quick-action-pill { font-size: 16px; padding: 8px 10px; }
+body.ui-font-compact .qa-pill-icon { width: 16px; height: 16px; margin-right: 6px; }
 body.ui-font-compact .upnext-row { font-size: 15px; }
 body.ui-font-compact .poster-card-title { font-size: 15px; }
 body.ui-font-compact .poster-card-year { font-size: 13px; }
@@ -6085,10 +6087,17 @@ body.ui-font-xlarge .item-badge { font-size: 20px; }
 body.ui-font-xlarge .item-epg-sub { font-size: 20px; }
 body.ui-font-xlarge #preview-title { font-size: 32px; }
 body.ui-font-xlarge #preview-meta { font-size: 23px; }
-body.ui-font-xlarge .meta-pill { font-size: 18px; }
+body.ui-font-xlarge .meta-pill { font-size: 19px; padding: 4px 10px; }
+body.ui-font-xlarge .preview-epg-now { font-size: 22px; }
+body.ui-font-xlarge .preview-epg-now-badge { font-size: 15px; }
+body.ui-font-xlarge .preview-epg-now-rem { font-size: 19px; }
 body.ui-font-xlarge #preview-desc { font-size: 25px; line-height: 1.45; }
-body.ui-font-xlarge .quick-action-pill { font-size: 19px; padding: 8px 12px; }
+body.ui-font-xlarge .quick-action-bar { max-height: 420px; }
+body.ui-font-xlarge .quick-action-pill { font-size: 22px; padding: 12px 10px; margin: 0 5px 10px 5px; color: #f8fafc; border-color: rgba(148, 163, 184, 0.36); }
+body.ui-font-xlarge .qa-pill-icon { width: 22px; height: 22px; margin-right: 8px; }
+body.ui-font-xlarge .upnext-card-header { font-size: 18px; }
 body.ui-font-xlarge .upnext-row { font-size: 20px; }
+body.ui-font-xlarge .upnext-time-pill { font-size: 17px; }
 body.ui-font-xlarge .poster-card-title { font-size: 19px; }
 body.ui-font-xlarge .poster-card-year { font-size: 16px; }
 body.ui-font-xlarge #help-bar { font-size: 20px; }
@@ -7293,8 +7302,8 @@ body.guide-pip-active #info-col #preview-poster-wrap {
 }
 body.guide-pip-active #col-info #preview-title,
 body.guide-pip-active #info-col #preview-title {
-    font-size: 21px;
-    margin-bottom: 3px;
+    font-size: 24px;
+    margin-bottom: 4px;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -7302,9 +7311,14 @@ body.guide-pip-active #info-col #preview-title {
 }
 body.guide-pip-active #col-info #preview-meta,
 body.guide-pip-active #info-col #preview-meta {
-    font-size: 14px;
-    margin-bottom: 4px;
+    font-size: 17px;
+    margin-bottom: 5px;
     flex-shrink: 0;
+}
+body.guide-pip-active #col-info .meta-pill,
+body.guide-pip-active #info-col .meta-pill {
+    font-size: 16px;
+    padding: 3px 9px;
 }
 body.guide-pip-active #col-info #preview-discovery-chips,
 body.guide-pip-active #info-col #preview-discovery-chips {
@@ -7329,10 +7343,12 @@ body.guide-pip-active #info-col #preview-upnext-card .upnext-row:nth-child(n+3) 
 }
 body.guide-pip-active #col-info #preview-desc,
 body.guide-pip-active #info-col #preview-desc {
-    max-height: 44px;
-    margin-bottom: 4px;
-    font-size: 15px;
-    line-height: 1.3;
+    flex: 0 0 auto;
+    min-height: 0;
+    max-height: 52px;
+    margin-bottom: 6px;
+    font-size: 18px;
+    line-height: 1.35;
     overflow: hidden;
     flex-shrink: 0;
 }
@@ -7343,7 +7359,7 @@ body.guide-pip-active #info-col.tools-expanded .quick-action-bar {
     flex: 1 1 auto;
     min-height: 0;
     max-height: none;
-    margin-top: 2px;
+    margin-top: 4px;
     margin-left: -14px;
     margin-right: -16px;
     padding: 8px 11px 12px 9px;
@@ -7352,9 +7368,117 @@ body.guide-pip-active #info-col.tools-expanded .quick-action-bar {
 body.guide-pip-active #col-info .quick-action-pill,
 body.guide-pip-active #info-col .quick-action-pill {
     width: calc(50% - 10px);
-    padding: 6px 8px;
-    margin: 0 5px 8px 5px;
+    padding: 10px 10px;
+    margin: 0 5px 9px 5px;
+    font-size: 19px;
+    font-weight: 700;
+    line-height: 1.22;
+}
+body.guide-pip-active #col-info .quick-action-pill.full-span-pill,
+body.guide-pip-active #info-col .quick-action-pill.full-span-pill,
+body.guide-pip-active #col-info .quick-action-pill.toggle-more-pill,
+body.guide-pip-active #info-col .quick-action-pill.toggle-more-pill {
+    width: calc(100% - 10px);
+}
+/* Preserve UI Font Size scaling inside Details & EPG when Guide Mini-PiP is active */
+body.guide-pip-active.ui-font-compact #col-info #preview-title,
+body.guide-pip-active.ui-font-compact #info-col #preview-title {
+    font-size: 21px;
+    margin-bottom: 3px;
+}
+body.guide-pip-active.ui-font-compact #col-info #preview-meta,
+body.guide-pip-active.ui-font-compact #info-col #preview-meta {
     font-size: 15px;
+    margin-bottom: 4px;
+}
+body.guide-pip-active.ui-font-compact #col-info .meta-pill,
+body.guide-pip-active.ui-font-compact #info-col .meta-pill {
+    font-size: 14px;
+    padding: 2px 8px;
+}
+body.guide-pip-active.ui-font-compact #col-info #preview-desc,
+body.guide-pip-active.ui-font-compact #info-col #preview-desc {
+    font-size: 16px;
+    max-height: 44px;
+    line-height: 1.3;
+}
+body.guide-pip-active.ui-font-compact #col-info .quick-action-pill,
+body.guide-pip-active.ui-font-compact #info-col .quick-action-pill {
+    padding: 8px 9px;
+    margin: 0 5px 8px 5px;
+    font-size: 16px;
+}
+body.guide-pip-active.ui-font-compact #col-info .qa-pill-icon,
+body.guide-pip-active.ui-font-compact #info-col .qa-pill-icon {
+    width: 16px;
+    height: 16px;
+    margin-right: 6px;
+}
+body.guide-pip-active.ui-font-xlarge #col-info #preview-title,
+body.guide-pip-active.ui-font-xlarge #info-col #preview-title {
+    font-size: 28px;
+    margin-bottom: 5px;
+}
+body.guide-pip-active.ui-font-xlarge #col-info #preview-meta,
+body.guide-pip-active.ui-font-xlarge #info-col #preview-meta {
+    font-size: 20px;
+    margin-bottom: 6px;
+}
+body.guide-pip-active.ui-font-xlarge #col-info .meta-pill,
+body.guide-pip-active.ui-font-xlarge #info-col .meta-pill {
+    font-size: 19px;
+    padding: 4px 10px;
+}
+body.guide-pip-active.ui-font-xlarge #col-info .preview-epg-now,
+body.guide-pip-active.ui-font-xlarge #info-col .preview-epg-now {
+    font-size: 21px;
+}
+body.guide-pip-active.ui-font-xlarge #col-info .preview-epg-now-badge,
+body.guide-pip-active.ui-font-xlarge #info-col .preview-epg-now-badge {
+    font-size: 15px;
+}
+body.guide-pip-active.ui-font-xlarge #col-info .preview-epg-now-rem,
+body.guide-pip-active.ui-font-xlarge #info-col .preview-epg-now-rem {
+    font-size: 18px;
+}
+body.guide-pip-active.ui-font-xlarge #col-info #preview-upnext-card,
+body.guide-pip-active.ui-font-xlarge #info-col #preview-upnext-card {
+    max-height: 118px;
+}
+body.guide-pip-active.ui-font-xlarge #col-info .upnext-card-header,
+body.guide-pip-active.ui-font-xlarge #info-col .upnext-card-header {
+    font-size: 17px;
+}
+body.guide-pip-active.ui-font-xlarge #col-info .upnext-row,
+body.guide-pip-active.ui-font-xlarge #info-col .upnext-row {
+    font-size: 19px;
+}
+body.guide-pip-active.ui-font-xlarge #col-info .upnext-time-pill,
+body.guide-pip-active.ui-font-xlarge #info-col .upnext-time-pill {
+    font-size: 16px;
+}
+body.guide-pip-active.ui-font-xlarge #col-info #preview-desc,
+body.guide-pip-active.ui-font-xlarge #info-col #preview-desc {
+    font-size: 21px;
+    line-height: 1.38;
+    max-height: 62px;
+    margin-bottom: 6px;
+}
+body.guide-pip-active.ui-font-xlarge #col-info .quick-action-pill,
+body.guide-pip-active.ui-font-xlarge #info-col .quick-action-pill {
+    padding: 12px 10px;
+    margin: 0 5px 10px 5px;
+    font-size: 22px;
+    font-weight: 700;
+    line-height: 1.22;
+    color: #f8fafc;
+    border-color: rgba(148, 163, 184, 0.36);
+}
+body.guide-pip-active.ui-font-xlarge #col-info .qa-pill-icon,
+body.guide-pip-active.ui-font-xlarge #info-col .qa-pill-icon {
+    width: 22px;
+    height: 22px;
+    margin-right: 8px;
 }
 .stats-hud-overlay {
     position: absolute;
@@ -7895,7 +8019,18 @@ body.guide-pip-active.vod-browse-mode #col-info #preview-desc {
 }
 body.guide-pip-active.vod-browse-mode #col-info .quick-action-bar {
     flex: 0 0 auto;
-    max-height: 180px;
+    max-height: 210px;
+}
+body.guide-pip-active.vod-browse-mode.ui-font-xlarge #col-info #preview-title {
+    font-size: 30px;
+    max-height: 74px;
+}
+body.guide-pip-active.vod-browse-mode.ui-font-xlarge #col-info #preview-desc {
+    font-size: 22px;
+    max-height: 92px;
+}
+body.guide-pip-active.vod-browse-mode.ui-font-xlarge #col-info .quick-action-bar {
+    max-height: 245px;
 }
 
 /* Visually hide Mini-PiP overlays while Full-Screen VOD Details covers screen (zero teardown/re-buffer) */
@@ -8923,7 +9058,7 @@ body.rtl-ui .cat-prefix-action-btn {
     margin-bottom: 14px;
 }
 .vod-details-synopsis {
-    max-height: 132px;
+    max-height: 152px;
     font-size: 20px;
     line-height: 1.46;
     padding: 10px 14px;
