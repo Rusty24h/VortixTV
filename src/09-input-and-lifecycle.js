@@ -930,16 +930,7 @@
                 }
                 if (isImeDone && searchInput) {
                     e.preventDefault();
-                    searchInput.blur();
-                    if (searchInput.value.trim()) {
-                        saveRecentSearch(searchInput.value);
-                    }
-                    performSearch(searchInput.value);
-                    if (searchResults.length > 0) {
-                        searchFocusArea = 'results';
-                        updateSearchScopeTabsUI();
-                        renderSearchResults();
-                    }
+                    confirmSearchInputSubmission();
                     return;
                 }
                 if (searchFocusArea === 'input' && !isUp && !isDown && !isEnter) {
@@ -954,12 +945,17 @@
                             return;
                         }
                     }
+                    if (code === 16 || code === 17 || code === 18 || code === 20 || code === 91 || isLeft || isRight) {
+                        return;
+                    }
                     if (searchDebounce) {
                         clearTimeout(searchDebounce);
                     }
                     searchDebounce = setTimeout(function() {
-                        performSearch(searchInput ? searchInput.value : '');
-                    }, 220);
+                        if (searchOpen && searchInput && !isSearchUpToDateFor(searchInput.value)) {
+                            performSearch(searchInput.value);
+                        }
+                    }, 340);
                     return;
                 }
                 e.preventDefault();
@@ -1029,19 +1025,10 @@
                 } else if (isEnter) {
                     if (searchFocusArea === 'input' && searchInput) {
                         if (document.activeElement === searchInput) {
-                            searchInput.blur();
-                            if (searchInput.value.trim()) {
-                                saveRecentSearch(searchInput.value);
-                            }
-                            performSearch(searchInput.value);
-                            if (searchResults.length > 0) {
-                                searchFocusArea = 'results';
-                                updateSearchScopeTabsUI();
-                                renderSearchResults();
-                            }
+                            confirmSearchInputSubmission();
                         } else {
+                            searchAutoFocusResultsPending = false;
                             searchInput.focus();
-                            performSearch(searchInput.value);
                         }
                     } else if (searchFocusArea === 'results' && searchResults[searchIdx]) {
                         activateSearchResultItem(searchResults[searchIdx]);
@@ -2443,7 +2430,7 @@
             renderMiniZapList();
         }
         if (searchOpen && searchInput && searchInput.value.trim()) {
-            performSearch(searchInput.value);
+            performSearch(searchInput.value, { force: true });
         }
     }
     function startXmltvAutoRefreshLoop() {
@@ -2489,6 +2476,7 @@
                 }
                 if (Array.isArray(cat.liveChannels)) {
                     allChannels = cat.liveChannels;
+                    allChannelsFullLoaded = true;
                 }
                 vodCats = [];
                 seriesCats = [];
@@ -2525,6 +2513,7 @@
                         liveGenres = fresh.genres;
                         if (Array.isArray(fresh.channels) && fresh.channels.length > 0) {
                             allChannels = fresh.channels;
+                            allChannelsFullLoaded = true;
                         }
                         rebuildGenreChannelCounts();
                         if (uiVisible && getActiveContentModeId() === 'live') {
@@ -2706,7 +2695,7 @@
             applySubtitleAppearance: applySubtitleAppearance
         };
         window.__tizenIptvApp = {
-            version: '2.3.0',
+            version: '2.3.1',
             toggleStatsHud: toggleStatsHud,
             openSyncCodeModal: openSyncCodeModal,
             closeSyncCodeModal: closeSyncCodeModal,
@@ -2910,6 +2899,7 @@
             if (hasWarmLiveCacheForProfile) {
                 liveGenres = warmSnap.genres || [];
                 allChannels = warmSnap.channels || [];
+                allChannelsFullLoaded = allChannels.length > 0;
                 rebuildGenreChannelCounts();
             }
             if (typeof openHomeHub === 'function') {
@@ -2942,6 +2932,7 @@
                         }
                         if (cat && Array.isArray(cat.channels) && cat.channels.length > 0) {
                             allChannels = cat.channels;
+                            allChannelsFullLoaded = true;
                         }
                         if (typeof applyAllChannelOverridesToList === 'function') {
                             applyAllChannelOverridesToList(allChannels);

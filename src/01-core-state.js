@@ -192,6 +192,8 @@
     var homeHubPanelEl = document.getElementById('home-hub-panel');
     var liveGenres = [];
     var allChannels = [];
+    var allChannelsFullLoaded = false;
+    var searchAutoFocusResultsPending = false;
     var vodCats = [];
     var seriesCats = [];
     var rawCats = [];
@@ -3030,6 +3032,185 @@
         if (typeof syncFavoriteLiveMetaFromCatalog === 'function') {
             syncFavoriteLiveMetaFromCatalog();
         }
+        if (typeof syncRecentLiveMetaFromCatalog === 'function') {
+            syncRecentLiveMetaFromCatalog();
+        }
+    }
+
+    function hasItemDrmOrHeaderMeta(item) {
+        if (!item || typeof item !== 'object') {
+            return false;
+        }
+        if (item.drmType || item.drmLicenseUrl || item.drmCustomData || item.drmServerCert ||
+            item.clearKeyPair || item.clearKeyJwk || item.userAgent || item.authQuery ||
+            item.manifestType || item.mimeType) {
+            return true;
+        }
+        if (item.clearKeys && typeof item.clearKeys === 'object' && Object.keys(item.clearKeys).length > 0) {
+            return true;
+        }
+        if (item.streamHeaders && typeof item.streamHeaders === 'object' && Object.keys(item.streamHeaders).length > 0) {
+            return true;
+        }
+        if (item.drmHeaders && typeof item.drmHeaders === 'object' && Object.keys(item.drmHeaders).length > 0) {
+            return true;
+        }
+        if (item.drm && typeof item.drm === 'object' && Object.keys(item.drm).length > 0) {
+            return true;
+        }
+        if (item.headers && typeof item.headers === 'object' && Object.keys(item.headers).length > 0) {
+            return true;
+        }
+        return false;
+    }
+
+    function clonePlainMapES5(obj) {
+        if (!obj || typeof obj !== 'object') {
+            return null;
+        }
+        var keys = Object.keys(obj);
+        if (keys.length === 0) {
+            return null;
+        }
+        var out = {};
+        for (var i = 0; i < keys.length; i++) {
+            out[keys[i]] = obj[keys[i]];
+        }
+        return out;
+    }
+
+    function copyItemDrmAndHeaderMeta(src, dst) {
+        if (!src || !dst || typeof src !== 'object' || typeof dst !== 'object') {
+            return dst;
+        }
+        var strFields = [
+            'drmType', 'drmLicenseUrl', 'drmCustomData', 'drmServerCert',
+            'clearKeyPair', 'clearKeyJwk', 'userAgent', 'authQuery',
+            'manifestType', 'mimeType'
+        ];
+        for (var i = 0; i < strFields.length; i++) {
+            var k = strFields[i];
+            if (src[k]) {
+                dst[k] = String(src[k]);
+            }
+        }
+        var ck = clonePlainMapES5(src.clearKeys);
+        if (ck) { dst.clearKeys = ck; }
+        var sh = clonePlainMapES5(src.streamHeaders);
+        if (sh) { dst.streamHeaders = sh; }
+        var dh = clonePlainMapES5(src.drmHeaders);
+        if (dh) { dst.drmHeaders = dh; }
+        var legacyDrm = clonePlainMapES5(src.drm);
+        if (legacyDrm) { dst.drm = legacyDrm; }
+        var legacyHdr = clonePlainMapES5(src.headers);
+        if (legacyHdr) { dst.headers = legacyHdr; }
+        return dst;
+    }
+
+    function normalizeLiveCmdForMatch(rawCmd) {
+        var s = String(rawCmd || '').trim().replace(/^(?:ffrt\d*|ffmpeg|auto|solution)\s+/i, '').trim();
+        var pipeIdx = s.indexOf('|');
+        if (pipeIdx !== -1) {
+            s = s.slice(0, pipeIdx).trim();
+        }
+        return s;
+    }
+
+    function findLiveChannelInCatalog(item) {
+        if (!item || item.isVod || item.isSeries || item.isEpisode) {
+            return null;
+        }
+        var targetId = (item.id !== undefined && item.id !== null) ? String(item.id) : '';
+        var targetCmd = normalizeLiveCmdForMatch(item.cmd);
+        var byIdCh = (targetId && channelByIdMap && channelByIdMap[targetId]) ? channelByIdMap[targetId] : null;
+        if (byIdCh) {
+            if (!targetCmd || normalizeLiveCmdForMatch(byIdCh.cmd) === targetCmd || String(byIdCh.name || '') === String(item.name || '')) {
+                return byIdCh;
+            }
+        }
+        if (Array.isArray(allChannels) && allChannels.length > 0) {
+            if (targetCmd) {
+                for (var i = 0; i < allChannels.length; i++) {
+                    var c = allChannels[i];
+                    if (c && normalizeLiveCmdForMatch(c.cmd) === targetCmd) {
+                        return c;
+                    }
+                }
+            }
+            var targetName = String(item.name || '').trim();
+            if (targetName) {
+                for (var j = 0; j < allChannels.length; j++) {
+                    var c2 = allChannels[j];
+                    if (c2 && String(c2.name || '').trim() === targetName) {
+                        return c2;
+                    }
+                }
+            }
+        }
+        return byIdCh;
+    }
+
+    function resolveLiveItemWithCatalogMeta(item) {
+        if (!item || typeof item !== 'object' || item.isVod || item.isSeries || item.isEpisode || item.isCatchup) {
+            return item;
+        }
+        var catCh = findLiveChannelInCatalog(item);
+        if (!catCh) {
+            return item;
+        }
+        if (catCh === item) {
+            return item;
+        }
+        return catCh;
+    }
+
+    function syncRecentLiveMetaFromCatalog() {
+        try {
+            if (typeof getRecentItems !== 'function' || !Array.isArray(allChannels) || allChannels.length === 0) {
+                return;
+            }
+            var recList = getRecentItems(false);
+            if (!Array.isArray(recList) || recList.length === 0) {
+                return;
+            }
+            var changed = false;
+            for (var i = 0; i < recList.length; i++) {
+                var rItem = recList[i];
+                if (!rItem || rItem.isVod || rItem.isSeries) {
+                    continue;
+                }
+                var catCh = findLiveChannelInCatalog(rItem);
+                if (!catCh) {
+                    continue;
+                }
+                var catHasMeta = hasItemDrmOrHeaderMeta(catCh);
+                var recHasMeta = hasItemDrmOrHeaderMeta(rItem);
+                var needsSync = (catHasMeta && !recHasMeta) ||
+                    (catHasMeta && (
+                        String(rItem.drmType || '') !== String(catCh.drmType || '') ||
+                        String(rItem.drmLicenseUrl || '') !== String(catCh.drmLicenseUrl || '') ||
+                        String(rItem.clearKeyPair || '') !== String(catCh.clearKeyPair || '') ||
+                        String(rItem.userAgent || '') !== String(catCh.userAgent || '') ||
+                        String(rItem.authQuery || '') !== String(catCh.authQuery || '') ||
+                        String(rItem.manifestType || '') !== String(catCh.manifestType || '')
+                    )) ||
+                    (!rItem.cmd && Boolean(catCh.cmd));
+                if (needsSync) {
+                    copyItemDrmAndHeaderMeta(catCh, rItem);
+                    if (catCh.cmd) { rItem.cmd = catCh.cmd; }
+                    if (Array.isArray(catCh.cmds) && catCh.cmds.length > 0) {
+                        rItem.cmds = catCh.cmds.slice(0, 6);
+                    }
+                    if (!rItem.epgChannelId && catCh.epgChannelId) { rItem.epgChannelId = catCh.epgChannelId; }
+                    if (!rItem.tvgId && catCh.tvgId) { rItem.tvgId = catCh.tvgId; }
+                    changed = true;
+                }
+            }
+            if (changed) {
+                recLiveCache = recList;
+                safeSetStorage(getProfileScopedKey('rec_items'), JSON.stringify(recList));
+            }
+        } catch (eSyncRec) {}
     }
 
     function buildPlayableFavoriteLiveSnapshot(item) {
@@ -3061,12 +3242,7 @@
         if (Array.isArray(item.cmds) && item.cmds.length > 0) {
             snap.cmds = item.cmds.slice(0, 6);
         }
-        if (item.drm && typeof item.drm === 'object') {
-            snap.drm = item.drm;
-        }
-        if (item.headers && typeof item.headers === 'object') {
-            snap.headers = item.headers;
-        }
+        copyItemDrmAndHeaderMeta(item, snap);
         return snap;
     }
 
@@ -3121,7 +3297,10 @@
                     !existing.cmd ||
                     existing.name !== catCh.name ||
                     existing.logo !== String(catCh.logo || '') ||
-                    String(existing.genreId || '') !== String(catCh.genreId || '*');
+                    String(existing.genreId || '') !== String(catCh.genreId || '*') ||
+                    (hasItemDrmOrHeaderMeta(catCh) && !hasItemDrmOrHeaderMeta(existing)) ||
+                    String(existing.drmType || '') !== String(catCh.drmType || '') ||
+                    String(existing.drmLicenseUrl || '') !== String(catCh.drmLicenseUrl || '');
                 if (needsUpdate) {
                     var snap = buildPlayableFavoriteLiveSnapshot(catCh);
                     if (snap) {

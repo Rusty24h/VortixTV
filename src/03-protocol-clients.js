@@ -1270,6 +1270,7 @@
                     }
                     if (fresh && Array.isArray(fresh.channels) && fresh.channels.length > 0) {
                         allChannels = fresh.channels;
+                        allChannelsFullLoaded = true;
                         rebuildGenreChannelCounts();
                         if (getActiveContentModeId() === 'live') {
                             rawCats = liveGenres;
@@ -2109,7 +2110,9 @@
                     self.xtreamVodByCatCache = {};
                     self.xtreamVodByCatKeys = [];
                     self.xtreamSeriesCache = null;
-                    self.xtreamLiveSearchCache = null;
+                    if (typeof searchOpen === 'undefined' || !searchOpen) {
+                        self.xtreamLiveSearchCache = null;
+                    }
                     self.xtreamVodStreamsCache = { profileId: activeProf.id, items: items };
                 }
             };
@@ -2493,7 +2496,9 @@
                     self.xtreamSeriesByCatCache = {};
                     self.xtreamSeriesByCatKeys = [];
                     self.xtreamVodStreamsCache = null;
-                    self.xtreamLiveSearchCache = null;
+                    if (typeof searchOpen === 'undefined' || !searchOpen) {
+                        self.xtreamLiveSearchCache = null;
+                    }
                     self.xtreamSeriesCache = { profileId: activeProf.id, items: items };
                 }
             };
@@ -3230,46 +3235,38 @@
         }
         if (this.getProviderType() === 'xtream') {
             var stId = (chObj && chObj.xtreamStreamId) ? chObj.xtreamStreamId : key.replace(/^xt_live_/, '');
+            var resolveXtreamXmltvFallback = function() {
+                var syncXml = self.getLoadedXmltvCatalogSync();
+                if (syncXml) {
+                    var syncList = lookupXmltvChannelPrograms(syncXml, chObj);
+                    storeShortEpgEntry(key, syncList);
+                    return syncList;
+                }
+                var prof = getActiveProfile();
+                var hasCustomXml = Boolean(
+                    (prof && ((prof.epgUrl && String(prof.epgUrl).trim()) || (prof.extraEpgUrls && String(prof.extraEpgUrls).trim()))) ||
+                    String(localStorage.getItem('cfg_epg_url') || '').trim() ||
+                    String(localStorage.getItem('cfg_epg_extra_urls') || '').trim()
+                );
+                if (hasCustomXml && self.getEffectiveXmltvUrls().length > 0 && !(typeof isHeavyBackgroundWorkDeferredNow === 'function' && isHeavyBackgroundWorkDeferredNow())) {
+                    self.ensureXmltvLoaded().catch(function() {});
+                    return [];
+                }
+                storeShortEpgEntry(key, []);
+                return [];
+            };
             return trackShortEpg(this.xtreamRequest('get_short_epg', { stream_id: stId, limit: 10, _keepInFlight: Boolean(keepInFlight) }).then(function(res) {
                 var list = normalizeXtreamEpgListings(res && res.epg_listings);
                 if (list.length > 0) {
                     storeShortEpgEntry(key, list);
                     return list;
                 }
-                if (self.getEffectiveXmltvUrls().length === 0) {
-                    storeShortEpgEntry(key, []);
-                    return [];
-                }
-                if (typeof isHeavyBackgroundWorkDeferredNow === 'function' && isHeavyBackgroundWorkDeferredNow()) {
-                    var syncXml1 = self.getLoadedXmltvCatalogSync();
-                    return syncXml1 ? lookupXmltvChannelPrograms(syncXml1, chObj) : [];
-                }
-                return self.ensureXmltvLoaded().then(function(xmlCat) {
-                    var xmlList = xmlCat ? lookupXmltvChannelPrograms(xmlCat, chObj) : [];
-                    if (xmlCat !== null) {
-                        storeShortEpgEntry(key, xmlList);
-                    }
-                    return xmlList;
-                });
+                return resolveXtreamXmltvFallback();
             }).catch(function(err) {
                 if (err && (err.isAborted || err.name === 'AbortError' || /abort/i.test(String(err.message || '')))) {
                     return [];
                 }
-                if (self.getEffectiveXmltvUrls().length > 0) {
-                    if (typeof isHeavyBackgroundWorkDeferredNow === 'function' && isHeavyBackgroundWorkDeferredNow()) {
-                        var syncXml2 = self.getLoadedXmltvCatalogSync();
-                        return syncXml2 ? lookupXmltvChannelPrograms(syncXml2, chObj) : [];
-                    }
-                    return self.ensureXmltvLoaded().then(function(xmlCat) {
-                        var xmlList = xmlCat ? lookupXmltvChannelPrograms(xmlCat, chObj) : [];
-                        if (xmlCat !== null) {
-                            storeShortEpgEntry(key, xmlList);
-                        }
-                        return xmlList;
-                    });
-                }
-                storeShortEpgEntry(key, []);
-                return [];
+                return resolveXtreamXmltvFallback();
             }));
         }
         return trackShortEpg(this.request({

@@ -542,6 +542,8 @@
         if (chObj.origName) {
             chObj.name = chObj.origName;
             delete chObj._nameLower;
+            delete chObj._qName;
+            delete chObj._qNameSrc;
         }
         if (chObj.origNum !== undefined) {
             chObj.num = chObj.origNum;
@@ -591,6 +593,8 @@
         if (ovr) {
             chObj.name = ovr.customName ? ovr.customName : chObj.origName;
             delete chObj._nameLower;
+            delete chObj._qName;
+            delete chObj._qNameSrc;
             if (ovr.customNum) {
                 chObj.num = ovr.customNum;
             } else {
@@ -2714,6 +2718,7 @@
         if (merged.channels.length > 0) {
             liveGenres = merged.genres;
             allChannels = merged.channels;
+            allChannelsFullLoaded = true;
             applyAllChannelOverridesToList(allChannels);
             channelByIdMap = {};
             for (var ci = 0; ci < allChannels.length; ci++) {
@@ -2739,6 +2744,7 @@
         } else {
             liveGenres = [];
             allChannels = [];
+            allChannelsFullLoaded = false;
             switchMode(getModeIndexById('live'));
             showToast('Switched back to Single Active Profile');
         }

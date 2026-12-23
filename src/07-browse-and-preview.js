@@ -189,12 +189,17 @@
                     mParts.push(entry.year);
                 }
                 if (entry.rating && String(entry.rating) !== '0') {
-                    mParts.push('★ ' + entry.rating);
+                    var srNum = parseFloat(entry.rating);
+                    if (!isNaN(srNum) && isFinite(srNum) && srNum > 0) {
+                        mParts.push('★ ' + (Math.round(srNum * 10) / 10).toFixed(1));
+                    } else if (!/^\s*0+(?:\.0+)?\s*$/.test(String(entry.rating))) {
+                        mParts.push('★ ' + String(entry.rating).trim());
+                    }
                 }
                 if (entry.genre) {
                     mParts.push(entry.genre);
                 }
-                sSubText = mParts.length > 0 ? mParts.join('  •  ') : (entry.isSeries ? 'TV Series — Press OK to Browse Seasons' : 'Movie — Press OK to Play');
+                sSubText = mParts.length > 0 ? mParts.join('  •  ') : (entry.isSeries ? 'TV Series — Press OK to Browse Seasons' : 'Movie — Press OK for Details');
             }
             if (sSubText) {
                 var sSubEl = document.createElement('span');
@@ -490,6 +495,11 @@
         var list = Array.isArray(items) ? items : [];
         if (list.length === 0) {
             container._lastItemsRef = null;
+            container._lastLen = 0;
+            container._lastStart = -1;
+            container._lastEnd = -1;
+            container._lastFirstId = '';
+            container._lastLastId = '';
             updateVirtualScrollIndicator(container, 0, 0, 0);
             var emptyMsg = 'No items found';
             var canRetryEmpty = false;
@@ -574,6 +584,7 @@
         var firstId = list[start] ? ((list[start].id || list[start].catId || '') + ':' + (list[start].title || list[start].name || '')) : '';
         var lastId = list[end - 1] ? ((list[end - 1].id || list[end - 1].catId || '') + ':' + (list[end - 1].title || list[end - 1].name || '')) : '';
         var sameWindow = !container._forceRebuild &&
+            container._lastItemsRef === list &&
             container._lastLen === list.length &&
             container._lastStart === start &&
             container._lastEnd === end &&
@@ -3795,7 +3806,7 @@
                 }
                 return;
             }
-            if (typeof triggerBackgroundProxyCatalogPrewarm === 'function') {
+            if (!searchOpen && typeof triggerBackgroundProxyCatalogPrewarm === 'function') {
                 triggerBackgroundProxyCatalogPrewarm(false);
             }
         }, waitMs);
@@ -3978,6 +3989,7 @@
                 }
                 if (catalog && Array.isArray(catalog.channels) && catalog.channels.length > 0) {
                     allChannels = catalog.channels;
+                    allChannelsFullLoaded = true;
                 }
                 if (typeof applyAllChannelOverridesToList === 'function') {
                     applyAllChannelOverridesToList(allChannels);
@@ -4039,6 +4051,7 @@
                             }
                             if (catalog2 && Array.isArray(catalog2.channels) && catalog2.channels.length > 0) {
                                 allChannels = catalog2.channels;
+                                allChannelsFullLoaded = true;
                             }
                             rebuildGenreChannelCounts();
                             if (modeSwitchSeq === myModeSeq && getActiveContentModeId() === 'live') {

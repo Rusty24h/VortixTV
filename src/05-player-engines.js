@@ -163,7 +163,7 @@
             }, isLegacyTizen4Device ? 1800 : 1200);
         }
         var isLiveFastSwitch = item && !item.isVod && !item.isEpisode && !item.isCatchup;
-        var watchdogMs = computeLiveAvPlayWatchdogMs(isLiveFastSwitch, retryCount, isPlaybackHealthy, avplayConnectStartedAt, Date.now());
+        var watchdogMs = computeLiveAvPlayWatchdogMs(isLiveFastSwitch, retryCount, isPlaybackHealthy, avplayConnectStartedAt, Date.now()); if (typeof adjustAvPlayHlsWatchdogMs === 'function') { watchdogMs = adjustAvPlayHlsWatchdogMs(watchdogMs, isLiveFastSwitch, isPlaybackHealthy, streamUrl, item, typeof shaka !== 'undefined' && Boolean(shaka.Player)); }
         bufferingWatchdogIsInterval = false;
         bufferingWatchdogTimer = setTimeout(function() {
             if (activeSession !== playSessionId) {
@@ -2183,7 +2183,7 @@
             // On Samsung Tizen TVs, native AVPlay plays standard non-DRM HLS (.m3u8) directly in hardware:
             // zero JS transmuxing, zero CORS failures, ~1-2s startup instead of ~5s, and zero MSE RAM bloat.
             // Explicit DVR HLS streams (index-dvr.m3u8, /timeshift/, dvr=true) route to Shaka for sliding-window stability.
-            var isDvrHls = (typeof isLikelyDvrLiveStream === 'function') && isLikelyDvrLiveStream(streamUrl, item);
+            var isDvrHls = ((typeof isLikelyDvrLiveStream === 'function') && isLikelyDvrLiveStream(streamUrl, item)) || ((typeof hasAvPlayHeaderProtectedHls === 'function') && hasAvPlayHeaderProtectedHls(item));
             if (typeof webapis !== 'undefined' && webapis.avplay && !(item && item._preferShakaHls) && !isDvrHls) {
                 return false;
             }
@@ -5222,9 +5222,8 @@
     }
 
     function playItem(item) {
-        if (!item) {
-            return;
-        }
+        if (!item) { return; }
+        if (!item.isVod && !item.isEpisode && !item.isCatchup && typeof resolveLiveItemWithCatalogMeta === 'function') { item = resolveLiveItemWithCatalogMeta(item) || item; }
         var nowPlayTs = Date.now();
         var itemBounceKey = String(item.id || '') + '|' + String(item.cmd || '');
         if (!hasActivePlaybackError && currentPlayingItem && itemBounceKey === lastPlayItemKey && (nowPlayTs - lastPlayItemAt) < 400) {

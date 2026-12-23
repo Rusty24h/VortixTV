@@ -3772,7 +3772,11 @@
             for (var ri = 0; ri < mergedRec.length && recentItems.length < 12; ri++) {
                 var rItem = mergedRec[ri];
                 if (!rItem || !rItem.id || !rItem.name) continue;
-                var rKey = (rItem.isVod || rItem.isSeries ? 'v:' : 'l:') + String(rItem.id);
+                var isVodOrSeriesRec = Boolean(rItem.isVod || rItem.isSeries || rItem.isEpisode);
+                if (!isVodOrSeriesRec && typeof resolveLiveItemWithCatalogMeta === 'function') {
+                    rItem = resolveLiveItemWithCatalogMeta(rItem) || rItem;
+                }
+                var rKey = (isVodOrSeriesRec ? 'v:' : 'l:') + String(rItem.id);
                 if (seenRec[rKey]) continue;
                 seenRec[rKey] = true;
                 recentItems.push(rItem);
@@ -4244,12 +4248,50 @@
         }
         if (card.kind === 'media' && card.item) {
             var it = card.item;
+            var isLiveCard = !it.isVod && !it.isSeries && !it.isEpisode;
+            if (isLiveCard && typeof resolveLiveItemWithCatalogMeta === 'function') {
+                it = resolveLiveItemWithCatalogMeta(it) || it;
+            }
             closeHomeHub(false);
             if ((it.isVod || it.isSeries) && !it.isEpisode && typeof openVodDetailsModal === 'function') {
                 openVodDetailsModal(it);
                 return;
             }
             setOverlayVisible(false);
+            var needsColdM3uDrmHydration = Boolean(
+                isLiveCard &&
+                (!Array.isArray(allChannels) || allChannels.length === 0) &&
+                (typeof hasItemDrmOrHeaderMeta !== 'function' || !hasItemDrmOrHeaderMeta(it)) &&
+                api && typeof api.getProviderType === 'function' && api.getProviderType() === 'm3u' &&
+                typeof api.fetchLiveCatalog === 'function'
+            );
+            if (needsColdM3uDrmHydration) {
+                var reqHomeProfId = activeProfileId;
+                showOSD(formatOsdTitle(it), 'Loading channel metadata...');
+                api.fetchLiveCatalog(false).then(function(cat) {
+                    if (activeProfileId !== reqHomeProfId) {
+                        return;
+                    }
+                    if (cat && Array.isArray(cat.genres) && cat.genres.length > 3 && liveGenres.length <= 3) {
+                        liveGenres = cat.genres;
+                    }
+                    if (cat && Array.isArray(cat.channels) && cat.channels.length > 0 && allChannels.length === 0) {
+                        allChannels = cat.channels;
+                        allChannelsFullLoaded = true;
+                        if (typeof applyAllChannelOverridesToList === 'function') {
+                            applyAllChannelOverridesToList(allChannels);
+                        }
+                        rebuildGenreChannelCounts();
+                    }
+                    var hydratedIt = (typeof resolveLiveItemWithCatalogMeta === 'function') ? (resolveLiveItemWithCatalogMeta(it) || it) : it;
+                    playItem(hydratedIt);
+                }).catch(function() {
+                    if (activeProfileId === reqHomeProfId) {
+                        playItem(it);
+                    }
+                });
+                return;
+            }
             playItem(it);
         }
     }

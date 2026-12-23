@@ -1421,78 +1421,48 @@
         showToast('⏱ Watch History Cleared');
     }
     function pushRecentItem(item) {
-        if (item && item.isCatchup && item.channelRef) {
-            item = item.channelRef;
-        }
-        if (!item || item.isSeason) {
-            return;
-        }
+        if (item && item.isCatchup && item.channelRef) { item = item.channelRef; }
+        if (!item || item.isSeason) { return; }
         var baseKey = item.isVod ? 'rec_vod' : 'rec_items';
         var scopedKey = getProfileScopedKey(baseKey);
         var list = getRecentItems(item.isVod);
         var filtered = [];
         for (var i = 0; i < list.length; i++) {
-            if (String(list[i].id) !== String(item.id)) {
-                filtered.push(list[i]);
-            }
+            if (String(list[i].id) !== String(item.id)) { filtered.push(list[i]); }
         }
         var recentEntry = {
-            id: item.id,
-            num: item.num || 0,
-            name: item.name,
-            cmd: item.cmd,
-            directUrl: Boolean(item.directUrl),
-            useTmpLink: item.useTmpLink || 0,
-            desc: item.desc || '',
-            poster: item.poster || item.logo || '',
-            logo: item.logo || '',
-            archive: item.archive || 0,
-            genreId: item.genreId || '*',
-            censored: item.censored || 0,
-            isVod: Boolean(item.isVod),
-            isSeries: Boolean(item.isSeries),
-            isEpisode: Boolean(item.isEpisode),
-            streamType: item.streamType || '',
-            seriesNum: item.seriesNum,
-            seasonId: item.seasonId || '',
-            seriesId: item.seriesId || ''
+            id: item.id, num: item.num || 0, name: item.name, origName: item.origName || item.name || '',
+            cmd: item.cmd, directUrl: Boolean(item.directUrl), useTmpLink: item.useTmpLink || 0,
+            desc: item.desc || '', poster: item.poster || item.logo || '', logo: item.logo || '',
+            archive: item.archive || 0, archiveDuration: Number(item.archiveDuration || 0) || 0,
+            epgChannelId: String(item.epgChannelId || ''), tvgId: String(item.tvgId || ''),
+            tvgName: String(item.tvgName || ''), xtreamStreamId: String(item.xtreamStreamId || ''),
+            genreId: item.genreId || '*', censored: item.censored || 0,
+            isVod: Boolean(item.isVod), isSeries: Boolean(item.isSeries), isEpisode: Boolean(item.isEpisode),
+            streamType: item.streamType || '', seriesNum: item.seriesNum,
+            seasonId: item.seasonId || '', seriesId: item.seriesId || ''
         };
-        if (item.cmds && item.cmds.length > 1) {
-            recentEntry.cmds = item.cmds;
+        if (typeof copyItemDrmAndHeaderMeta === 'function') { copyItemDrmAndHeaderMeta(item, recentEntry); }
+        if (Array.isArray(item.cmds) && item.cmds.length > 0 && (item.cmds.length > 1 || (item.cmds[0] && typeof item.cmds[0] === 'object'))) {
+            recentEntry.cmds = item.cmds.slice(0, 6);
         }
         if (item.nextEpSnapshot) {
+            var nEp = item.nextEpSnapshot;
             recentEntry.nextEpSnapshot = {
-                id: item.nextEpSnapshot.id,
-                name: item.nextEpSnapshot.name,
-                cmd: item.nextEpSnapshot.cmd,
-                directUrl: Boolean(item.nextEpSnapshot.directUrl),
-                useTmpLink: item.nextEpSnapshot.useTmpLink || 0,
-                genreId: item.nextEpSnapshot.genreId || item.genreId || '*',
-                censored: item.nextEpSnapshot.censored || item.censored || 0,
-                desc: item.nextEpSnapshot.desc || '',
-                poster: item.nextEpSnapshot.poster || '',
-                seriesNum: item.nextEpSnapshot.seriesNum,
-                seasonId: item.nextEpSnapshot.seasonId || '',
-                seriesId: item.nextEpSnapshot.seriesId || '',
-                isEpisode: true,
-                isVod: true,
-                isSeries: true,
-                streamType: item.nextEpSnapshot.streamType || 'series'
+                id: nEp.id, name: nEp.name, cmd: nEp.cmd, directUrl: Boolean(nEp.directUrl),
+                useTmpLink: nEp.useTmpLink || 0, genreId: nEp.genreId || item.genreId || '*',
+                censored: nEp.censored || item.censored || 0, desc: nEp.desc || '',
+                poster: nEp.poster || '', seriesNum: nEp.seriesNum, seasonId: nEp.seasonId || '',
+                seriesId: nEp.seriesId || '', isEpisode: true, isVod: true, isSeries: true,
+                streamType: nEp.streamType || 'series'
             };
+            if (typeof copyItemDrmAndHeaderMeta === 'function') { copyItemDrmAndHeaderMeta(nEp, recentEntry.nextEpSnapshot); }
         }
         filtered.unshift(recentEntry);
-        if (filtered.length > 40) {
-            filtered = filtered.slice(0, 40);
-        }
-        if (item.isVod) {
-            recVodCache = filtered;
-        } else {
-            recLiveCache = filtered;
-        }
+        if (filtered.length > 40) { filtered = filtered.slice(0, 40); }
+        if (item.isVod) { recVodCache = filtered; } else { recLiveCache = filtered; }
         safeSetStorage(scopedKey, JSON.stringify(filtered));
-        if (catsListEl) {
-            catsListEl._forceRebuild = true;
-        }
+        if (catsListEl) { catsListEl._forceRebuild = true; }
     }
     function isAdultContentItem(item) {
         if (!item) {
@@ -3478,6 +3448,7 @@
         }
         liveGenres = [];
         allChannels = [];
+        allChannelsFullLoaded = false;
         vodCats = [];
         seriesCats = [];
         loadedCatSignature = '';
@@ -4116,6 +4087,8 @@
             document.body.classList.remove('vod-details-open');
         }
         if (typeof isPosterGridNavActive === 'function' && isPosterGridNavActive()) {
+            lockedPreviewItem = null;
+        } else if (lockedPreviewItem === vodDetailsItem) {
             lockedPreviewItem = null;
         }
         if (!startingPlayback) {
@@ -4884,8 +4857,16 @@
             typeEl.textContent = isSer ? tr('vod_type_series', null, 'TV SERIES') : tr('vod_type_movie', null, 'MOVIE');
         }
         if (catEl) {
-            var curCat = (typeof currentCats !== 'undefined' && currentCats[catIdx]) ? currentCats[catIdx] : null;
-            catEl.textContent = (curCat && curCat.title) ? curCat.title : (isSer ? tr('mode_series', null, 'Series') : tr('mode_vod', null, 'Movies'));
+            var resolvedCatTitle = '';
+            var catPool = isSer ? (typeof seriesCats !== 'undefined' ? seriesCats : null) : (typeof vodCats !== 'undefined' ? vodCats : null);
+            if (catPool && item.catId !== undefined && item.catId !== null) {
+                for (var ci = 0; ci < catPool.length; ci++) {
+                    if (catPool[ci] && String(catPool[ci].id) === String(item.catId) && catPool[ci].title) { resolvedCatTitle = catPool[ci].title; break; }
+                }
+            }
+            var activeModeNow = (typeof getActiveContentModeId === 'function') ? getActiveContentModeId() : '';
+            var curCat = (!resolvedCatTitle && activeModeNow === (isSer ? 'series' : 'vod') && typeof currentCats !== 'undefined' && currentCats[catIdx]) ? currentCats[catIdx] : null;
+            catEl.textContent = resolvedCatTitle || (curCat && curCat.title) || (isSer ? tr('mode_series', null, 'Series') : tr('mode_vod', null, 'Movies'));
         }
 
         // Background Live TV indicator pill

@@ -112,23 +112,92 @@
 
     function getHlsEnginePref(rawUrl) {
         var key = normalizeHlsEnginePrefKey(rawUrl);
-        return (key && hlsEnginePrefByUrlKey[key]) ? hlsEnginePrefByUrlKey[key] : '';
+        if (key && hlsEnginePrefByUrlKey[key]) {
+            return hlsEnginePrefByUrlKey[key];
+        }
+        var hm = key ? key.match(/^https?:\/\/([^\/:?#]+(?::\d+)?)/i) : null;
+        var hostKey = (hm && hm[1]) ? ('host:' + hm[1].toLowerCase()) : '';
+        return (hostKey && hlsEnginePrefByUrlKey[hostKey]) ? hlsEnginePrefByUrlKey[hostKey] : '';
     }
 
     function setHlsEnginePref(rawUrl, engine) {
         var key = normalizeHlsEnginePrefKey(rawUrl);
+        var hm = key ? key.match(/^https?:\/\/([^\/:?#]+(?::\d+)?)/i) : null;
+        var hostKey = (hm && hm[1]) ? ('host:' + hm[1].toLowerCase()) : '';
         if (!key) {
             return;
         }
         if (engine === 'shaka' || engine === 'avplay') {
             hlsEnginePrefByUrlKey[key] = engine;
+            if (hostKey) {
+                if (engine === 'shaka') {
+                    hlsEnginePrefByUrlKey[hostKey] = 'shaka';
+                } else if (hlsEnginePrefByUrlKey[hostKey] === 'shaka') {
+                    delete hlsEnginePrefByUrlKey[hostKey];
+                } else {
+                    hlsEnginePrefByUrlKey[hostKey] = 'avplay';
+                }
+            }
         } else {
             delete hlsEnginePrefByUrlKey[key];
+            if (hostKey) {
+                delete hlsEnginePrefByUrlKey[hostKey];
+            }
         }
     }
 
     function resetHlsEnginePrefs() {
         hlsEnginePrefByUrlKey = {};
+    }
+
+    function hasAvPlayHeaderProtectedHls(item) {
+        if (!item || typeof item !== 'object') {
+            return false;
+        }
+        if (item.origin && String(item.origin).trim()) {
+            return true;
+        }
+        if (item.httpReferer && String(item.httpReferer).trim()) {
+            return true;
+        }
+        if (item.streamHeaders && typeof item.streamHeaders === 'object') {
+            var keys = Object.keys(item.streamHeaders);
+            for (var i = 0; i < keys.length; i++) {
+                var low = String(keys[i] || '').toLowerCase();
+                var val = String(item.streamHeaders[keys[i]] || '').trim();
+                if (!val) {
+                    continue;
+                }
+                if (low === 'origin' || low === 'referer' || low === 'referrer') {
+                    return true;
+                }
+            }
+        }
+        if (typeof getActiveProfile === 'function') {
+            var prof = getActiveProfile();
+            if (prof && ((prof.origin && String(prof.origin).trim()) || (prof.httpReferer && String(prof.httpReferer).trim()))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    function adjustAvPlayHlsWatchdogMs(baseWatchdogMs, isLiveFastSwitch, isPlaybackHealthyVal, streamUrl, item, hasShakaFallback) {
+        var wd = Number(baseWatchdogMs) || 14000;
+        if (!isLiveFastSwitch || isPlaybackHealthyVal || !hasShakaFallback) {
+            return wd;
+        }
+        if (item && (item._triedShakaHls || item._forceAvPlay || item._preferAvPlayLegacyDrm)) {
+            return wd;
+        }
+        var rawU = normalizeHlsEnginePrefKey(streamUrl);
+        var isHls = /\.m3u8(?:$|[?#])/i.test(rawU) ||
+            /[?&](?:output|type|extension|format)=m3u8(?:&|$)/i.test(String(streamUrl || '')) ||
+            Boolean(item && (item.mimeType === 'application/vnd.apple.mpegurl' || item.manifestType === 'hls'));
+        if (!isHls) {
+            return wd;
+        }
+        return Math.min(wd, 6000);
     }
 
     function applySessionHlsEnginePref(streamUrl, item) {
@@ -2695,15 +2764,30 @@
         return arr;
     }
     function normalizeSearchComparable(str) {
-        return String(str || '')
-            .toLowerCase()
+        var s = String(str || '').toLowerCase();
+        if (/[^\x00-\x7f]/.test(s)) {
+            if (typeof s.normalize === 'function') {
+                s = s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+            }
+            s = s.replace(/[\u00f8\u0142\u00df\u0111\u0131\u00e6\u0153]/g, function(ch) {
+                if (ch === '\u00f8') return 'o';
+                if (ch === '\u0142') return 'l';
+                if (ch === '\u00df') return 'ss';
+                if (ch === '\u0111') return 'd';
+                if (ch === '\u0131') return 'i';
+                if (ch === '\u00e6') return 'ae';
+                if (ch === '\u0153') return 'oe';
+                return ch;
+            });
+        }
+        return s
             .replace(/[\u2013\u2014\-_|/:.,!?()\[\]{}'"•]+/g, ' ')
             .replace(/\s+/g, ' ')
             .trim();
     }
     var SEARCH_PUNCT_RE = /[\u2013\u2014\-_|/:.,!?()\[\]{}'"•]/;
     function scoreSearchTextMatch(query, primaryText, secondaryText) {
-        var qRaw = String(query || '').trim().toLowerCase();
+        var qRaw = String(query || '').replace(/[\u200B-\u200D\uFEFF\u00AD]/g, '').trim().toLowerCase();
         if (!qRaw) {
             return 0;
         }
@@ -2716,28 +2800,72 @@
         }
         var qHasSpace = qRaw.indexOf(' ') !== -1;
         var qHasPunct = SEARCH_PUNCT_RE.test(qRaw);
-        var pHasPunct = SEARCH_PUNCT_RE.test(pRaw);
-        var qNorm = qHasPunct ? normalizeSearchComparable(qRaw) : qRaw;
-        var pNorm = pHasPunct ? normalizeSearchComparable(pRaw) : pRaw;
-        if (!qHasSpace && !qHasPunct && !pHasPunct) {
+        var qHasNonAscii = /[^\x00-\x7f]/.test(qRaw);
+        var pHasNonAscii = /[^\x00-\x7f]/.test(pRaw);
+        if (!qHasSpace && !qHasPunct && !qHasNonAscii && !pHasNonAscii) {
             var directIdx = pRaw.indexOf(qRaw);
             if (directIdx !== -1) {
-                var prevChar = directIdx === 0 ? ' ' : pRaw.charAt(directIdx - 1);
-                var nextChar = (directIdx + qRaw.length >= pRaw.length) ? ' ' : pRaw.charAt(directIdx + qRaw.length);
-                if (prevChar === ' ' && nextChar === ' ') {
-                    return 650;
+                var bestDirectScore = 500;
+                var scanIdx = directIdx;
+                while (scanIdx !== -1) {
+                    var prevChar = scanIdx === 0 ? ' ' : pRaw.charAt(scanIdx - 1);
+                    var nextChar = (scanIdx + qRaw.length >= pRaw.length) ? ' ' : pRaw.charAt(scanIdx + qRaw.length);
+                    var prevSep = (prevChar === ' ' || SEARCH_PUNCT_RE.test(prevChar));
+                    var nextSep = (nextChar === ' ' || SEARCH_PUNCT_RE.test(nextChar));
+                    if (prevSep && nextSep) {
+                        return 650;
+                    }
+                    if (prevSep && bestDirectScore < 580) {
+                        bestDirectScore = 580;
+                    }
+                    scanIdx = pRaw.indexOf(qRaw, scanIdx + 1);
                 }
-                return 500;
+                return bestDirectScore;
             }
-            if (!secondaryText) {
-                return 0;
+            var hasCompoundCand = false;
+            if (qRaw.length >= 4 && pRaw.length >= qRaw.length) {
+                var cq0 = qRaw.charAt(0);
+                var cPos = pRaw.indexOf(cq0);
+                while (cPos !== -1) {
+                    var cPrev = cPos > 0 ? pRaw.charCodeAt(cPos - 1) : 0;
+                    if (cPos === 0 || !((cPrev >= 97 && cPrev <= 122) || (cPrev >= 48 && cPrev <= 57))) {
+                        var cqi = 1;
+                        var cpi = cPos + 1;
+                        while (cqi < qRaw.length && cpi < pRaw.length) {
+                            var cpc = pRaw.charCodeAt(cpi);
+                            if (cpc === qRaw.charCodeAt(cqi)) {
+                                cqi++;
+                                cpi++;
+                            } else if (!((cpc >= 97 && cpc <= 122) || (cpc >= 48 && cpc <= 57))) {
+                                cpi++;
+                            } else {
+                                break;
+                            }
+                        }
+                        if (cqi === qRaw.length) {
+                            hasCompoundCand = true;
+                            break;
+                        }
+                    }
+                    cPos = pRaw.indexOf(cq0, cPos + 1);
+                }
             }
-            var sFast = String(secondaryText || '').toLowerCase();
-            if (sFast.indexOf(qRaw) !== -1) {
-                return 220;
+            if (!hasCompoundCand) {
+                if (!secondaryText) {
+                    return 0;
+                }
+                var sFast = String(secondaryText || '').toLowerCase();
+                if (sFast.indexOf(qRaw) !== -1) {
+                    return 220;
+                }
+                if (!/[^\x00-\x7f]/.test(sFast)) {
+                    return 0;
+                }
             }
-            return 0;
         }
+        var pHasPunct = SEARCH_PUNCT_RE.test(pRaw);
+        var qNorm = (qHasPunct || qHasNonAscii) ? normalizeSearchComparable(qRaw) : qRaw;
+        var pNorm = (pHasPunct || pHasNonAscii) ? normalizeSearchComparable(pRaw) : pRaw;
         var tokens = (qNorm || qRaw).split(' ').filter(Boolean);
         if (tokens.length === 0) {
             return 0;
@@ -2751,23 +2879,80 @@
         if (qNorm && (' ' + pNorm + ' ').indexOf(' ' + qNorm + ' ') !== -1) {
             return 650;
         }
+        if (qNorm && (' ' + pNorm).indexOf(' ' + qNorm) !== -1) {
+            return 580;
+        }
         if (pRaw.indexOf(qRaw) !== -1 || (qNorm && pNorm.indexOf(qNorm) !== -1)) {
             return 500;
         }
         var allTokensInPrimary = true;
+        var allTokensWordPrefix = true;
+        var paddedPNorm = ' ' + pNorm;
         for (var i = 0; i < tokens.length; i++) {
             var tok = tokens[i];
             if (pRaw.indexOf(tok) === -1 && pNorm.indexOf(tok) === -1) {
                 allTokensInPrimary = false;
                 break;
             }
+            if (paddedPNorm.indexOf(' ' + tok) === -1) {
+                allTokensWordPrefix = false;
+            }
         }
         if (allTokensInPrimary) {
-            return 350;
+            return (tokens.length > 1 && !allTokensWordPrefix) ? 320 : 350;
+        }
+        if (qNorm && qNorm.length >= 4 && (pHasPunct || pNorm.indexOf(' ') !== -1)) {
+            var qCompact = qNorm.replace(/\s+/g, '');
+            if (qCompact.length >= 4) {
+                var compactMatched = false;
+                if (pRaw) {
+                    var joinStripped = pRaw.replace(/[-'._\u2019]+/g, '');
+                    var ji = joinStripped.indexOf(qCompact);
+                    while (ji !== -1) {
+                        if (ji === 0 || /[\s|/:,!?()\[\]{}]/.test(joinStripped.charAt(ji - 1))) {
+                            compactMatched = true;
+                            break;
+                        }
+                        ji = joinStripped.indexOf(qCompact, ji + 1);
+                    }
+                }
+                if (!compactMatched && pNorm) {
+                    var cWords = pNorm.split(' ');
+                    for (var wi = 0; wi < cWords.length && !compactMatched; wi++) {
+                        if (!cWords[wi]) continue;
+                        var cAcc = cWords[wi];
+                        if (cAcc.indexOf(qCompact) === 0) {
+                            compactMatched = true;
+                            break;
+                        }
+                        var allPrefixSingles = (cWords[wi].length === 1);
+                        for (var wj = wi + 1; wj < cWords.length && (wj - wi) < 6; wj++) {
+                            if (!cWords[wj]) continue;
+                            var spanLen = (wj - wi) + 1;
+                            if (spanLen > 2 && !allPrefixSingles) {
+                                break;
+                            }
+                            cAcc += cWords[wj];
+                            if (cAcc.length >= qCompact.length) {
+                                if (cAcc.indexOf(qCompact) === 0 && (spanLen <= 2 || cWords[wj].length === 1)) {
+                                    compactMatched = true;
+                                }
+                                break;
+                            }
+                            if (cWords[wj].length !== 1) {
+                                allPrefixSingles = false;
+                            }
+                        }
+                    }
+                }
+                if (compactMatched) {
+                    return 480;
+                }
+            }
         }
         if (secondaryText) {
             var sRaw = String(secondaryText || '').toLowerCase();
-            var sNorm = SEARCH_PUNCT_RE.test(sRaw) ? normalizeSearchComparable(sRaw) : sRaw;
+            var sNorm = (SEARCH_PUNCT_RE.test(sRaw) || /[^\x00-\x7f]/.test(sRaw)) ? normalizeSearchComparable(sRaw) : sRaw;
             var combinedRaw = pRaw + ' ' + sRaw;
             var combinedNorm = pNorm + ' ' + sNorm;
             if (sRaw.indexOf(qRaw) !== -1 || (qNorm && sNorm.indexOf(qNorm) !== -1)) {
@@ -2789,33 +2974,77 @@
     }
     function searchItemsInChunks(items, query, options) {
         var opts = options || {};
-        var qRaw = String(query || '').trim().toLowerCase();
+        var qRaw = String(query || '').replace(/[\u200B-\u200D\uFEFF\u00AD]/g, '').trim().toLowerCase();
         if (!qRaw || !Array.isArray(items) || items.length === 0) {
             return Promise.resolve([]);
         }
         var maxResults = Math.max(1, Number(opts.maxResults) || 30);
         var chunkSize = Math.max(200, Number(opts.chunkSize) || 1800);
         var budgetMs = Math.max(4, Number(opts.budgetMs) || 10);
+        var yieldMs = (opts.yieldMs !== undefined && Number(opts.yieldMs) >= 0) ? Number(opts.yieldMs) : 0;
         var shouldCancel = typeof opts.shouldCancel === 'function' ? opts.shouldCancel : null;
         var filterFn = typeof opts.filterFn === 'function' ? opts.filterFn : null;
         var getSecondaryText = typeof opts.getSecondaryText === 'function' ? opts.getSecondaryText : null;
         var extraScoreFn = typeof opts.extraScoreFn === 'function' ? opts.extraScoreFn : null;
-        var isSimpleQuery = (qRaw.indexOf(' ') === -1 && !SEARCH_PUNCT_RE.test(qRaw));
+        var nonAsciiRe = /[^\x00-\x7f]/;
+        var isSimpleQuery = (qRaw.indexOf(' ') === -1 && !SEARCH_PUNCT_RE.test(qRaw) && !nonAsciiRe.test(qRaw));
         var qLen = qRaw.length;
+        var qFirstChar = qRaw.charAt(0);
         var scored = [];
         var highScoreCount = 0;
         var cursor = 0;
         var total = items.length;
         var maxPool = Math.max(maxResults * 4, 120);
 
+        function isWordSepChar(ch) {
+            return !ch || ch === ' ' || SEARCH_PUNCT_RE.test(ch);
+        }
+
+        function isBoundedCompoundHit(pRaw) {
+            if (qLen < 4 || pRaw.length < qLen) {
+                return false;
+            }
+            var pos = pRaw.indexOf(qFirstChar);
+            while (pos !== -1) {
+                var prevC = pos > 0 ? pRaw.charCodeAt(pos - 1) : 0;
+                if (pos === 0 || !((prevC >= 97 && prevC <= 122) || (prevC >= 48 && prevC <= 57))) {
+                    var qi = 1;
+                    var pi = pos + 1;
+                    while (qi < qLen && pi < pRaw.length) {
+                        var pc = pRaw.charCodeAt(pi);
+                        if (pc === qRaw.charCodeAt(qi)) {
+                            qi++;
+                            pi++;
+                        } else if (!((pc >= 97 && pc <= 122) || (pc >= 48 && pc <= 57))) {
+                            pi++;
+                        } else {
+                            break;
+                        }
+                    }
+                    if (qi === qLen) {
+                        return true;
+                    }
+                }
+                pos = pRaw.indexOf(qFirstChar, pos + 1);
+            }
+            return false;
+        }
+
+        function compareScoredMatches(a, b) {
+            if (b.score !== a.score) {
+                return b.score - a.score;
+            }
+            var aLen = (a.item && a.item.name) ? a.item.name.length : 9999;
+            var bLen = (b.item && b.item.name) ? b.item.name.length : 9999;
+            if (aLen !== bLen) {
+                return aLen - bLen;
+            }
+            return a.idx - b.idx;
+        }
+
         return new Promise(function(resolve) {
             function finalizeMatches() {
-                scored.sort(function(a, b) {
-                    if (b.score !== a.score) {
-                        return b.score - a.score;
-                    }
-                    return a.idx - b.idx;
-                });
+                scored.sort(compareScoredMatches);
                 var out = [];
                 var lim = Math.min(scored.length, maxResults);
                 for (var r = 0; r < lim; r++) {
@@ -2838,10 +3067,11 @@
                         if (!filterFn || filterFn(it)) {
                             var sc = extraScoreFn ? Number(extraScoreFn(it, qRaw) || 0) : 0;
                             if (sc <= 0) {
-                                var pRaw = it._qName;
-                                if (typeof pRaw !== 'string') {
-                                    pRaw = String(it.name || '').toLowerCase();
+                                var pRaw = (typeof it._qName === 'string' && it._qNameSrc === it.name) ? it._qName : '';
+                                if (!pRaw && it.name) {
+                                    pRaw = String(it.name).toLowerCase();
                                     it._qName = pRaw;
+                                    it._qNameSrc = it.name;
                                 }
                                 if (isSimpleQuery) {
                                     var dIdx = pRaw.indexOf(qRaw);
@@ -2851,14 +3081,33 @@
                                         } else if (dIdx === 0) {
                                             sc = 800;
                                         } else {
-                                            var prevC = pRaw.charAt(dIdx - 1);
-                                            var nextC = (dIdx + qLen >= pRaw.length) ? ' ' : pRaw.charAt(dIdx + qLen);
-                                            sc = (prevC === ' ' && nextC === ' ') ? 650 : 500;
+                                            var bestSc = 500;
+                                            var sIdx = dIdx;
+                                            while (sIdx !== -1) {
+                                                var prevC = sIdx === 0 ? ' ' : pRaw.charAt(sIdx - 1);
+                                                var nextC = (sIdx + qLen >= pRaw.length) ? ' ' : pRaw.charAt(sIdx + qLen);
+                                                var prevSep = isWordSepChar(prevC);
+                                                var nextSep = isWordSepChar(nextC);
+                                                if (prevSep && nextSep) {
+                                                    bestSc = 650;
+                                                    break;
+                                                }
+                                                if (prevSep && bestSc < 580) {
+                                                    bestSc = 580;
+                                                }
+                                                sIdx = pRaw.indexOf(qRaw, sIdx + 1);
+                                            }
+                                            sc = bestSc;
                                         }
-                                    } else if (getSecondaryText && highScoreCount < maxResults) {
-                                        var secFast = getSecondaryText(it);
-                                        if (secFast && String(secFast).toLowerCase().indexOf(qRaw) !== -1) {
-                                            sc = 220;
+                                    } else {
+                                        if (nonAsciiRe.test(pRaw) || (qLen >= 4 && isBoundedCompoundHit(pRaw))) {
+                                            sc = scoreSearchTextMatch(qRaw, pRaw, '');
+                                        }
+                                        if (sc <= 0 && getSecondaryText && highScoreCount < maxResults) {
+                                            var secFast = getSecondaryText(it);
+                                            if (secFast && String(secFast).toLowerCase().indexOf(qRaw) !== -1) {
+                                                sc = 220;
+                                            }
                                         }
                                     }
                                 } else {
@@ -2877,12 +3126,7 @@
                                 }
                                 scored.push({ item: it, score: sc, idx: idx });
                                 if (scored.length > maxPool * 2) {
-                                    scored.sort(function(a, b) {
-                                        if (b.score !== a.score) {
-                                            return b.score - a.score;
-                                        }
-                                        return a.idx - b.idx;
-                                    });
+                                    scored.sort(compareScoredMatches);
                                     scored.length = maxPool;
                                 }
                             }
@@ -2900,13 +3144,364 @@
                     }
                 }
                 if (cursor < total) {
-                    setTimeout(processSlice, 0);
+                    setTimeout(processSlice, yieldMs);
                 } else {
                     finalizeMatches();
                 }
             }
             processSlice();
         });
+    }
+
+    function searchPackedIdbRowsInChunks(packedRows, query, options) {
+        var opts = options || {};
+        var qRaw = String(query || '').replace(/[\u200B-\u200D\uFEFF\u00AD]/g, '').trim().toLowerCase();
+        if (!qRaw || !Array.isArray(packedRows) || packedRows.length === 0) {
+            return Promise.resolve([]);
+        }
+        var maxResults = Math.max(1, Number(opts.maxResults) || 40);
+        var chunkSize = Math.max(200, Number(opts.chunkSize) || 1800);
+        var budgetMs = Math.max(4, Number(opts.budgetMs) || 6);
+        var yieldMs = (opts.yieldMs !== undefined && Number(opts.yieldMs) >= 0) ? Number(opts.yieldMs) : 0;
+        var shouldCancel = typeof opts.shouldCancel === 'function' ? opts.shouldCancel : null;
+        var filterRowFn = typeof opts.filterRowFn === 'function' ? opts.filterRowFn : null;
+        var unpackRowFn = typeof opts.unpackRowFn === 'function' ? opts.unpackRowFn : null;
+        var yearIdx = (opts.yearIdx !== undefined) ? Number(opts.yearIdx) : -1;
+        var descIdx = (opts.descIdx !== undefined) ? Number(opts.descIdx) : -1;
+        var nonAsciiRe = /[^\x00-\x7f]/;
+        var isSimpleQuery = (qRaw.indexOf(' ') === -1 && !SEARCH_PUNCT_RE.test(qRaw) && !nonAsciiRe.test(qRaw));
+        var qLen = qRaw.length;
+        var qFirstChar = qRaw.charAt(0);
+        var scored = [];
+        var highScoreCount = 0;
+        var cursor = 0;
+        var total = packedRows.length;
+        var maxPool = Math.max(maxResults * 4, 120);
+
+        function isWordSepChar(ch) {
+            return !ch || ch === ' ' || SEARCH_PUNCT_RE.test(ch);
+        }
+
+        function isBoundedCompoundHit(pRaw) {
+            if (qLen < 4 || pRaw.length < qLen) {
+                return false;
+            }
+            var pos = pRaw.indexOf(qFirstChar);
+            while (pos !== -1) {
+                var prevC = pos > 0 ? pRaw.charCodeAt(pos - 1) : 0;
+                if (pos === 0 || !((prevC >= 97 && prevC <= 122) || (prevC >= 48 && prevC <= 57))) {
+                    var qi = 1;
+                    var pi = pos + 1;
+                    while (qi < qLen && pi < pRaw.length) {
+                        var pc = pRaw.charCodeAt(pi);
+                        if (pc === qRaw.charCodeAt(qi)) {
+                            qi++;
+                            pi++;
+                        } else if (!((pc >= 97 && pc <= 122) || (pc >= 48 && pc <= 57))) {
+                            pi++;
+                        } else {
+                            break;
+                        }
+                    }
+                    if (qi === qLen) {
+                        return true;
+                    }
+                }
+                pos = pRaw.indexOf(qFirstChar, pos + 1);
+            }
+            return false;
+        }
+
+        function compareScoredRows(a, b) {
+            if (b.score !== a.score) {
+                return b.score - a.score;
+            }
+            if (a.nameLen !== b.nameLen) {
+                return a.nameLen - b.nameLen;
+            }
+            return a.idx - b.idx;
+        }
+
+        function getRowSecondary(row) {
+            var y = (yearIdx >= 0 && row[yearIdx]) ? String(row[yearIdx]) : '';
+            var d = (descIdx >= 0 && row[descIdx]) ? String(row[descIdx]) : '';
+            if (y && d) {
+                return y + ' ' + d;
+            }
+            return y || d || '';
+        }
+
+        return new Promise(function(resolve) {
+            function finalizeRows() {
+                scored.sort(compareScoredRows);
+                var out = [];
+                var lim = Math.min(scored.length, maxResults);
+                for (var r = 0; r < lim; r++) {
+                    var winRow = scored[r].row;
+                    var unpacked = unpackRowFn ? unpackRowFn(winRow) : winRow;
+                    if (unpacked) {
+                        out.push(unpacked);
+                    }
+                }
+                resolve(out);
+            }
+
+            function processRowSlice() {
+                if (shouldCancel && shouldCancel()) {
+                    resolve([]);
+                    return;
+                }
+                var tStart = Date.now();
+                var processedInTick = 0;
+                while (cursor < total) {
+                    var idx = cursor++;
+                    var row = packedRows[idx];
+                    if (Array.isArray(row) && row[0] && row[1]) {
+                        if (!filterRowFn || filterRowFn(row)) {
+                            var pRaw = String(row[1]).toLowerCase();
+                            var sc = 0;
+                            if (isSimpleQuery) {
+                                var dIdx = pRaw.indexOf(qRaw);
+                                if (dIdx !== -1) {
+                                    if (pRaw.length === qLen) {
+                                        sc = 1000;
+                                    } else if (dIdx === 0) {
+                                        sc = 800;
+                                    } else {
+                                        var bestSc = 500;
+                                        var sIdx = dIdx;
+                                        while (sIdx !== -1) {
+                                            var prevC = sIdx === 0 ? ' ' : pRaw.charAt(sIdx - 1);
+                                            var nextC = (sIdx + qLen >= pRaw.length) ? ' ' : pRaw.charAt(sIdx + qLen);
+                                            var prevSep = isWordSepChar(prevC);
+                                            var nextSep = isWordSepChar(nextC);
+                                            if (prevSep && nextSep) {
+                                                bestSc = 650;
+                                                break;
+                                            }
+                                            if (prevSep && bestSc < 580) {
+                                                bestSc = 580;
+                                            }
+                                            sIdx = pRaw.indexOf(qRaw, sIdx + 1);
+                                        }
+                                        sc = bestSc;
+                                    }
+                                } else {
+                                    if (nonAsciiRe.test(pRaw) || (qLen >= 4 && isBoundedCompoundHit(pRaw))) {
+                                        sc = scoreSearchTextMatch(qRaw, pRaw, '');
+                                    }
+                                    if (sc <= 0 && highScoreCount < maxResults) {
+                                        var secFast = getRowSecondary(row);
+                                        if (secFast && secFast.toLowerCase().indexOf(qRaw) !== -1) {
+                                            sc = 220;
+                                        }
+                                    }
+                                }
+                            } else {
+                                sc = scoreSearchTextMatch(qRaw, pRaw, '');
+                                if (sc <= 0 && highScoreCount < maxResults) {
+                                    var secMulti = getRowSecondary(row);
+                                    if (secMulti) {
+                                        sc = scoreSearchTextMatch(qRaw, pRaw, secMulti);
+                                    }
+                                }
+                            }
+                            if (sc > 0) {
+                                if (sc >= 800) {
+                                    highScoreCount++;
+                                }
+                                scored.push({ row: row, score: sc, nameLen: pRaw.length, idx: idx });
+                                if (scored.length > maxPool * 2) {
+                                    scored.sort(compareScoredRows);
+                                    scored.length = maxPool;
+                                }
+                            }
+                        }
+                    }
+                    processedInTick++;
+                    if ((processedInTick & 31) === 0 && (Date.now() - tStart) >= budgetMs) {
+                        break;
+                    }
+                    if (processedInTick >= chunkSize) {
+                        processedInTick = 0;
+                        if ((Date.now() - tStart) >= budgetMs) {
+                            break;
+                        }
+                    }
+                }
+                if (cursor < total) {
+                    setTimeout(processRowSlice, yieldMs);
+                } else {
+                    finalizeRows();
+                }
+            }
+            processRowSlice();
+        });
+    }
+
+    function normalizeSearchInputQuery(raw) {
+        return String(raw || '').replace(/[\u200B-\u200D\uFEFF\u00AD]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+    }
+
+    function searchEpgCatalog(query, channels, epgLookupFn, options) {
+        var q = normalizeSearchInputQuery(query);
+        if (!q || !Array.isArray(channels) || typeof epgLookupFn !== 'function') {
+            return [];
+        }
+        var maxResults = (options && options.maxResults) ? Number(options.maxResults) : 35;
+        var seen = {};
+        var nowHits = [];
+        var laterHits = [];
+        for (var i = 0; i < channels.length; i++) {
+            var ch = channels[i];
+            if (!ch) {
+                continue;
+            }
+            if (options && typeof options.filterChannelFn === 'function' && !options.filterChannelFn(ch)) {
+                continue;
+            }
+            var progs = epgLookupFn(ch) || [];
+            for (var ep = 0; ep < progs.length; ep++) {
+                var pr = progs[ep];
+                if (!pr || pr.isPast) {
+                    continue;
+                }
+                var progTitle = String(pr.name || pr.title || '');
+                var progDesc = String(pr.descr || pr.description || pr.desc || '');
+                var epgScore = scoreSearchTextMatch(q, progTitle, progDesc);
+                if (epgScore <= 0) {
+                    continue;
+                }
+                var startTs = Number(pr.start_timestamp || pr.startSec || 0);
+                var dedupeKey = String(ch.id) + '|' + String(startTs || ep) + '|' + progTitle;
+                if (seen[dedupeKey]) {
+                    continue;
+                }
+                seen[dedupeKey] = true;
+                var rawRange = String(pr.timeLabel || pr.timeRange || '');
+                var startClock = rawRange ? rawRange.split(' - ')[0] : '';
+                var entry = {
+                    id: 'epg_' + ch.id + '_' + (startTs || ep),
+                    isEpgProgramResult: true,
+                    channelRef: ch,
+                    epgProg: pr,
+                    isNow: Boolean(pr.isNow),
+                    startTs: startTs,
+                    _matchScore: epgScore,
+                    name: progTitle,
+                    display: '📅 [' + (pr.isNow ? 'ON NOW' : (startClock || 'SOON')) + ' • ' + ch.name + '] ' + progTitle,
+                    searchSubtitle: (pr.isNow ? 'ON NOW' : (rawRange || startClock || 'Upcoming')) + '  •  ' + ch.name + (progDesc ? (' — ' + progDesc) : '')
+                };
+                if (pr.isNow) {
+                    nowHits.push(entry);
+                } else {
+                    laterHits.push(entry);
+                }
+            }
+        }
+        nowHits.sort(function(a, b) {
+            if ((b._matchScore || 0) !== (a._matchScore || 0)) {
+                return (b._matchScore || 0) - (a._matchScore || 0);
+            }
+            return (a.startTs || 0) - (b.startTs || 0);
+        });
+        laterHits.sort(function(a, b) {
+            if ((b._matchScore || 0) !== (a._matchScore || 0)) {
+                return (b._matchScore || 0) - (a._matchScore || 0);
+            }
+            return (a.startTs || 0) - (b.startTs || 0);
+        });
+        return nowHits.concat(laterHits).slice(0, maxResults);
+    }
+
+    function mergeGlobalSearchBuckets(buckets, query, scope) {
+        var b = buckets || {};
+        var cats = Array.isArray(b.cats) ? b.cats : [];
+        var live = Array.isArray(b.live) ? b.live : [];
+        var epg = Array.isArray(b.epg) ? b.epg : [];
+        var vod = Array.isArray(b.vod) ? b.vod : [];
+        var series = Array.isArray(b.series) ? b.series : [];
+        var cleanScope = String(scope || 'all').toLowerCase();
+        if (cleanScope === 'epg') {
+            return cats.concat(epg);
+        }
+        var q = String(query || '').trim().toLowerCase();
+        var strongEpg = [];
+        var weakEpg = [];
+        for (var i = 0; i < epg.length; i++) {
+            var item = epg[i];
+            if (!item) {
+                continue;
+            }
+            var progTitle = String(item.name || (item.epgProg && (item.epgProg.name || item.epgProg.title)) || '');
+            var titleScore = q ? scoreSearchTextMatch(q, progTitle, '') : 0;
+            if (titleScore >= 400) {
+                strongEpg.push(item);
+            } else {
+                weakEpg.push(item);
+            }
+        }
+        return cats.concat(live).concat(strongEpg).concat(vod).concat(series).concat(weakEpg);
+    }
+
+    function selectStalkerCandidateGenreIds(genres, query, maxGenres) {
+        var list = Array.isArray(genres) ? genres : [];
+        var q = String(query || '').trim().toLowerCase();
+        if (!q || list.length === 0) {
+            return [];
+        }
+        var noiseRe = /^(?:hd|fhd|uhd|sd|4k|8k|hevc|h265|h264|raw|vip|tv|live|news|plus|channel|stream|backup|low|high|lq|hq|the|and|for)$/;
+        var rawTokens = q.split(/[^a-z0-9]+/);
+        var tokens = [];
+        for (var t = 0; t < rawTokens.length; t++) {
+            var tk = rawTokens[t];
+            if (tk && tk.length >= 3 && !noiseRe.test(tk) && tokens.indexOf(tk) === -1) {
+                tokens.push(tk);
+            }
+        }
+        var scored = [];
+        for (var i = 0; i < list.length; i++) {
+            var g = list[i];
+            if (!g || !g.id || g.id === '*' || g.id === 'fav' || g.id === 'rec' || g.id === 'cont') {
+                continue;
+            }
+            if (!window._parentalUnlocked && isAdultContentItem(g)) {
+                continue;
+            }
+            var title = String(g.title || g.name || '');
+            if (!title) {
+                continue;
+            }
+            var score = scoreSearchTextMatch(q, title, '');
+            if (score <= 0 && tokens.length > 0) {
+                var lowTitle = title.toLowerCase();
+                var hitCount = 0;
+                for (var ti = 0; ti < tokens.length; ti++) {
+                    if (lowTitle.indexOf(tokens[ti]) !== -1) {
+                        hitCount++;
+                        score += (tokens[ti].length >= 5 ? 180 : 120);
+                    }
+                }
+                if (hitCount >= 2) {
+                    score += hitCount * 140;
+                }
+            }
+            if (score > 0) {
+                scored.push({ id: String(g.id), score: score, idx: i });
+            }
+        }
+        scored.sort(function(a, b) {
+            if (b.score !== a.score) {
+                return b.score - a.score;
+            }
+            return a.idx - b.idx;
+        });
+        var cap = maxGenres || 3;
+        var out = [];
+        for (var k = 0; k < scored.length && out.length < cap; k++) {
+            out.push(scored[k].id);
+        }
+        return out;
     }
 
     function filterAndPaginateLocalList(allList, categoryId, page, searchQuery, sortBy) {
@@ -2955,10 +3550,11 @@
                 if (searchSource === list && catId !== '*' && !isNewVirtualCat && String(sit.genreId) !== catId) {
                     continue;
                 }
-                var sitName = sit._qName;
-                if (typeof sitName !== 'string') {
-                    sitName = String(sit.name || '').toLowerCase();
+                var sitName = (typeof sit._qName === 'string' && sit._qNameSrc === sit.name) ? sit._qName : '';
+                if (!sitName && sit.name) {
+                    sitName = String(sit.name).toLowerCase();
                     sit._qName = sitName;
+                    sit._qNameSrc = sit.name;
                 }
                 var sc = 0;
                 if (isSimpleQ && sitName.indexOf(q) !== -1) {
