@@ -194,9 +194,120 @@ var pendingRemoteSubtitle = null;
 var memoryExternalSubtitle = null;
 var pendingRemoteIntegrations = null;
 var pendingRemoteSyncCode = null;
+var pendingRemoteControlCommands = [];
+var REMOTE_CONTROL_MAX_QUEUE = 20;
+var REMOTE_CONTROL_CMD_TTL_MS = 30000;
+var REMOTE_CONTROL_ALLOWED_KEYS = [
+    'up', 'down', 'left', 'right', 'ok', 'back',
+    'home', 'epg', 'playpause', 'mute',
+    'ch_up', 'ch_down', 'vol_up', 'vol_down',
+    'ambient', 'search_open'
+];
+var tvRemoteStateSnapshot = {
+    ts: 0,
+    nowPlaying: null,
+    ambientActive: false,
+    isPaused: false,
+    isMuted: false,
+    channels: []
+};
 var lanSyncCodeStore = {};
 var latestTvSyncCodePayload = '';
 var LAN_SYNC_CODE_TTL_MS = 24 * 60 * 60 * 1000;
+
+function pruneExpiredRemoteControlCommands(nowMs) {
+    var now = typeof nowMs === 'number' ? nowMs : Date.now();
+    var kept = [];
+    for (var i = 0; i < pendingRemoteControlCommands.length; i++) {
+        var c = pendingRemoteControlCommands[i];
+        if (c && (now - (Number(c.ts) || 0)) <= REMOTE_CONTROL_CMD_TTL_MS) {
+            kept.push(c);
+        }
+    }
+    pendingRemoteControlCommands = kept;
+    return pendingRemoteControlCommands;
+}
+
+function validateLanRemoteCommand(body) {
+    if (!body || typeof body !== 'object') {
+        return { ok: false, error: 'Missing remote command payload' };
+    }
+    var action = String(body.action || '').trim().toLowerCase();
+    var nowTs = Date.now();
+    var cmdId = 'rc_' + nowTs + '_' + Math.floor(Math.random() * 100000);
+    if (action === 'key') {
+        var k = String(body.key || '').trim().toLowerCase();
+        if (REMOTE_CONTROL_ALLOWED_KEYS.indexOf(k) === -1) {
+            return { ok: false, error: 'Unsupported remote key' };
+        }
+        return { ok: true, command: { id: cmdId, action: 'key', key: k, ts: nowTs } };
+    }
+    if (action === 'search') {
+        var q = String(body.query || '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 120);
+        if (!q) {
+            return { ok: false, error: 'Search query is empty' };
+        }
+        return { ok: true, command: { id: cmdId, action: 'search', query: q, ts: nowTs } };
+    }
+    if (action === 'tune') {
+        var cid = String(body.channelId || '').trim().slice(0, 120);
+        var cname = String(body.channelName || '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 120);
+        if (!cid && !cname) {
+            return { ok: false, error: 'Channel ID or name is required' };
+        }
+        var modeVal = String(body.mode || 'live').trim().toLowerCase();
+        if (modeVal !== 'live' && modeVal !== 'vod' && modeVal !== 'series') {
+            modeVal = 'live';
+        }
+        return { ok: true, command: { id: cmdId, action: 'tune', channelId: cid, channelName: cname, mode: modeVal, ts: nowTs } };
+    }
+    if (action === 'ambient') {
+        var ambMode = String(body.mode || 'toggle').trim().toLowerCase();
+        if (ambMode !== 'toggle' && ambMode !== 'on' && ambMode !== 'off' && ambMode !== 'radio') {
+            ambMode = 'toggle';
+        }
+        return { ok: true, command: { id: cmdId, action: 'ambient', mode: ambMode, ts: nowTs } };
+    }
+    return { ok: false, error: 'Unsupported remote action' };
+}
+
+function sanitizeTvRemoteStateSnapshot(body) {
+    var src = (body && typeof body === 'object') ? body : {};
+    var np = null;
+    if (src.nowPlaying && typeof src.nowPlaying === 'object') {
+        np = {
+            id: String(src.nowPlaying.id || '').slice(0, 120),
+            title: String(src.nowPlaying.title || '').slice(0, 120),
+            subtitle: String(src.nowPlaying.subtitle || '').slice(0, 160),
+            mode: String(src.nowPlaying.mode || 'live').slice(0, 16),
+            isRadio: Boolean(src.nowPlaying.isRadio)
+        };
+    }
+    var rawChs = Array.isArray(src.channels) ? src.channels : [];
+    var outChs = [];
+    for (var i = 0; i < rawChs.length && outChs.length < 40; i++) {
+        var ch = rawChs[i];
+        if (!ch || typeof ch !== 'object') continue;
+        var cname = String(ch.name || '').trim().slice(0, 96);
+        var cid = String(ch.id || '').trim().slice(0, 120);
+        if (!cname && !cid) continue;
+        outChs.push({
+            id: cid,
+            name: cname,
+            num: String(ch.num || '').slice(0, 16),
+            isFav: Boolean(ch.isFav),
+            isRecent: Boolean(ch.isRecent)
+        });
+    }
+    return {
+        ts: Date.now(),
+        nowPlaying: np,
+        ambientActive: Boolean(src.ambientActive),
+        isPaused: Boolean(src.isPaused),
+        isMuted: Boolean(src.isMuted),
+        channels: outChs
+    };
+}
 var MAG_UA = 'Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 (KHTML, like Gecko) MAG200 stbapp ver: 2 rev: 250 Safari/533.3';
 var VLC_UA = 'VLC/3.0.20 LibVLC/3.0.20';
 var OTT_NAV_UA = 'OTT Navigator/1.6.7.4 (Linux;Android 11) ExoPlayerLib/2.15.1';
@@ -4094,7 +4205,7 @@ function fetchUrlBufferSafe(targetUrl, opts, callback, redirectsLeft) {
         }
         var mod = safeTarget.protocol === 'https:' ? https : http;
         var reqHdrs = {
-            'User-Agent': String(options.userAgent || 'VortixTV/2.3.1'),
+            'User-Agent': String(options.userAgent || 'VortixTV/2.3.2'),
             'Accept': String(options.accept || '*/*'),
             'Accept-Encoding': 'gzip, deflate'
         };
@@ -4212,7 +4323,7 @@ function buildRemoteSetupHtml(endpointUrl) {
         '<meta name="color-scheme" content="dark">',
         '<meta name="apple-mobile-web-app-capable" content="yes">',
         '<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">',
-        '<title>VortixTV v2.3.1 Companion Setup &amp; Backup</title>',
+        '<title>VortixTV v2.3.2 Companion Setup &amp; Backup</title>',
         '<style>',
         ':root{color-scheme:dark;--bg:#070b14;--surface:#0e1526;--surface2:#131c31;--line:rgba(148,163,184,0.16);--line-strong:rgba(148,163,184,0.28);--accent:#38bdf8;--brand:#2563eb;--brand-hover:#3b82f6;--ok:#10b981;--warn:#f59e0b;--bad:#ef4444;--text:#f8fafc;--muted:#94a3b8;}',
         '*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}',
@@ -4235,8 +4346,8 @@ function buildRemoteSetupHtml(endpointUrl) {
         '.pin-badge{font-size:13px;font-weight:600;color:var(--muted);display:inline-flex;align-items:center;gap:6px;white-space:nowrap;}',
         '.pin-badge.ok{color:#34d399;}',
         '.pin-badge.err{color:#f87171;}',
-        '.tabs{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;padding:5px;margin-bottom:16px;background:var(--surface);border:1px solid var(--line);border-radius:14px;}',
-        '.tab-btn{margin:0;min-height:44px;padding:10px 8px;border-radius:10px;border:1px solid transparent;background:transparent;color:var(--muted);font-size:13px;font-weight:600;cursor:pointer;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:background-color 0.16s ease,color 0.16s ease,transform 0.12s ease;}',
+        '.tabs{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;padding:5px;margin-bottom:16px;background:var(--surface);border:1px solid var(--line);border-radius:14px;}',
+        '.tab-btn{margin:0;min-height:44px;padding:10px 6px;border-radius:10px;border:1px solid transparent;background:transparent;color:var(--muted);font-size:13px;font-weight:600;cursor:pointer;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:background-color 0.16s ease,color 0.16s ease,transform 0.12s ease;}',
         '.tab-btn:active{transform:scale(0.98);}',
         '.tab-btn.active{background:var(--brand);color:#fff;box-shadow:0 4px 14px rgba(37,99,235,0.32);}',
         '.tab-panel{display:none;}',
@@ -4282,12 +4393,36 @@ function buildRemoteSetupHtml(endpointUrl) {
         '.dvr-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;border:1px solid var(--line);border-radius:11px;background:#070b14;margin-bottom:8px;}',
         '.dvr-meta{font-size:13px;color:#cbd5e1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;}',
         '.sync-code-box{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:20px;font-weight:700;letter-spacing:0.22em;text-align:center;color:#7dd3fc;font-variant-numeric:tabular-nums;}',
-        '@media (max-width:600px){.tabs{grid-template-columns:repeat(2,1fr);}.card{padding:16px;}.pin-bar{padding:14px 16px;}.pin-controls{width:100%;}.pin-input{flex:1;max-width:160px;}.row > *{min-width:100%;}.save-bar .row > *{min-width:calc(50% - 6px);}}',
+        '.rc-now-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 15px;border-radius:13px;background:linear-gradient(145deg,rgba(37,99,235,0.16),rgba(15,23,42,0.85));border:1px solid rgba(56,189,248,0.28);margin-bottom:14px;}',
+        '.rc-now-info{min-width:0;flex:1;}',
+        '.rc-now-kicker{font-size:11px;font-weight:700;letter-spacing:0.09em;text-transform:uppercase;color:#7dd3fc;margin-bottom:3px;}',
+        '.rc-now-title{font-size:16px;font-weight:700;color:#f8fafc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
+        '.rc-now-sub{font-size:13px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px;}',
+        '.rc-search-row{display:flex;gap:8px;margin-top:8px;}',
+        '.rc-search-row input{flex:1;min-width:0;}',
+        '.rc-search-row button{margin-top:0;width:auto;min-width:118px;}',
+        '.rc-top-strip{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:14px;}',
+        '.rc-top-strip button{margin-top:0;min-height:44px;font-size:13px;padding:9px 8px;}',
+        '.rc-dpad-wrap{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;max-width:276px;margin:6px auto 14px;}',
+        '.rc-dpad-btn{margin-top:0;min-height:60px;border-radius:16px;font-size:20px;font-weight:700;background:var(--surface2);border:1px solid var(--line-strong);color:#f8fafc;}',
+        '.rc-dpad-btn:active{transform:scale(0.95);background:#1e3a8a;}',
+        '.rc-dpad-ok{background:linear-gradient(145deg,#3b82f6,#1d4ed8);border-color:rgba(147,197,253,0.65);font-size:17px;box-shadow:0 6px 18px rgba(37,99,235,0.42);}',
+        '.rc-dpad-empty{pointer-events:none;}',
+        '.rc-media-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:10px;}',
+        '.rc-media-grid button{margin-top:0;min-height:46px;font-size:13px;padding:8px 6px;}',
+        '.rc-rocker-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;}',
+        '.rc-rocker-grid button{margin-top:0;min-height:46px;font-size:13px;padding:8px 4px;}',
+        '.rc-ch-list{margin-top:10px;max-height:260px;overflow-y:auto;display:grid;grid-template-columns:repeat(2,1fr);gap:8px;}',
+        '.rc-ch-btn{margin-top:0;min-height:44px;padding:9px 11px;border-radius:11px;background:#070b14;border:1px solid var(--line);color:#e2e8f0;font-size:13px;font-weight:600;justify-content:flex-start;text-align:left;overflow:hidden;}',
+        '.rc-ch-btn:hover{background:#131c31;border-color:var(--accent);}',
+        '.rc-ch-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;}',
+        '.rc-ch-tag{font-size:11px;color:#fbbf24;flex-shrink:0;}',
+        '@media (max-width:600px){.tabs{grid-template-columns:repeat(3,1fr);}.card{padding:16px;}.pin-bar{padding:14px 16px;}.pin-controls{width:100%;}.pin-input{flex:1;max-width:160px;}.row > *{min-width:100%;}.save-bar .row > *{min-width:calc(50% - 6px);}.rc-ch-list{grid-template-columns:1fr;}}',
         '</style></head><body><div class="wrap">',
         '<header class="hero"><div class="hero-top">',
         '<div class="brand">Vortix<span>TV</span> Companion</div>',
-        '<span class="ver-meta">v2.3.1 &middot; ' + safeEndpointText + '</span>',
-        '</div><p class="hero-sub">Manage portals, API keys, subtitles, sync codes, backups, and DVR clips directly from your phone or computer.</p></header>',
+        '<span class="ver-meta">v2.3.2 &middot; ' + safeEndpointText + '</span>',
+        '</div><p class="hero-sub">Control your TV with a live touch remote, type instant searches, switch channels, and manage portals, subtitles, and backups over Wi-Fi.</p></header>',
         '<section class="pin-bar" aria-label="TV Pairing PIN">',
         '<div class="pin-left"><span class="pin-label">4-Digit TV Pairing PIN</span>',
         '<div class="pin-controls"><input id="pin" class="pin-input" maxlength="4" placeholder="0000" inputmode="numeric" autocomplete="one-time-code">',
@@ -4299,7 +4434,44 @@ function buildRemoteSetupHtml(endpointUrl) {
         '<button type="button" id="tab-btn-integrations" class="tab-btn" onclick="showTab(\'integrations\')">APIs &amp; Subs</button>',
         '<button type="button" id="tab-btn-sync" class="tab-btn" onclick="showTab(\'sync\')">Sync &amp; Backup</button>',
         '<button type="button" id="tab-btn-media" class="tab-btn" onclick="showTab(\'media\')">Favs &amp; DVR</button>',
+        '<button type="button" id="tab-btn-remote" class="tab-btn" onclick="showTab(\'remote\')">Remote Pad</button>',
         '</nav>',
+        '<section id="sec-remote" class="tab-panel">',
+        '<div class="card">',
+        '<div class="card-hdr"><h3>Phone Remote Control Pad</h3><span class="card-meta">Live LAN Control</span></div>',
+        '<div class="rc-now-bar"><div class="rc-now-info"><div id="rcNowKicker" class="rc-now-kicker">TV STATUS</div><div id="rcNowTitle" class="rc-now-title">Pair with PIN to sync TV status</div><div id="rcNowSub" class="rc-now-sub">Enter the 4-digit PIN shown on your TV</div></div>',
+        '<button type="button" class="ghost sm" onclick="refreshRemoteState(true)">Sync</button></div>',
+        '<label for="remoteSearchInput" style="margin-top:0;">Instant Phone Keyboard Search</label>',
+        '<div class="rc-search-row"><input id="remoteSearchInput" placeholder="Search channels, movies, or shows on TV..." onkeydown="if(event.key===\'Enter\'){event.preventDefault();sendRemoteSearch();}">',
+        '<button type="button" onclick="sendRemoteSearch()">Search TV</button></div>',
+        '<div class="rc-top-strip" style="margin-top:14px;">',
+        '<button type="button" class="ghost" onclick="sendRemoteKey(\'home\')">🏠 Home</button>',
+        '<button type="button" class="ghost" onclick="sendRemoteKey(\'epg\')">📅 TV Guide</button>',
+        '<button type="button" class="ghost" onclick="sendRemoteAmbient()">✨ Ambient</button>',
+        '</div>',
+        '<div class="rc-dpad-wrap" aria-label="TV Directional Pad">',
+        '<div class="rc-dpad-empty"></div><button type="button" class="rc-dpad-btn" aria-label="Up" onclick="sendRemoteKey(\'up\')">▲</button><div class="rc-dpad-empty"></div>',
+        '<button type="button" class="rc-dpad-btn" aria-label="Left" onclick="sendRemoteKey(\'left\')">◀</button><button type="button" class="rc-dpad-btn rc-dpad-ok" onclick="sendRemoteKey(\'ok\')">OK</button><button type="button" class="rc-dpad-btn" aria-label="Right" onclick="sendRemoteKey(\'right\')">▶</button>',
+        '<div class="rc-dpad-empty"></div><button type="button" class="rc-dpad-btn" aria-label="Down" onclick="sendRemoteKey(\'down\')">▼</button><div class="rc-dpad-empty"></div>',
+        '</div>',
+        '<div class="rc-media-grid">',
+        '<button type="button" class="ghost" onclick="sendRemoteKey(\'back\')">↩ Back</button>',
+        '<button type="button" class="sec" onclick="sendRemoteKey(\'playpause\')">⏯ Play / Pause</button>',
+        '<button type="button" class="ghost" onclick="sendRemoteKey(\'mute\')">🔇 Mute</button>',
+        '</div>',
+        '<div class="rc-rocker-grid">',
+        '<button type="button" class="ghost" onclick="sendRemoteKey(\'ch_down\')">CH −</button>',
+        '<button type="button" class="ghost" onclick="sendRemoteKey(\'ch_up\')">CH +</button>',
+        '<button type="button" class="ghost" onclick="sendRemoteKey(\'vol_down\')">VOL −</button>',
+        '<button type="button" class="ghost" onclick="sendRemoteKey(\'vol_up\')">VOL +</button>',
+        '</div>',
+        '<div id="remoteStatus" class="msg"></div>',
+        '</div>',
+        '<div class="card"><div class="card-hdr"><h3>One-Tap Channel Switcher</h3><span id="rcChCount" class="card-meta">0 channels</span></div>',
+        '<p class="card-desc">Tap any favorite, recent, or live channel from your TV to switch instantly.</p>',
+        '<input id="remoteChFilter" placeholder="Filter channels..." oninput="renderRemoteChannels()">',
+        '<div id="remoteChannelList" class="rc-ch-list"></div>',
+        '</div></section>',
         '<section id="sec-portals" class="tab-panel active"><div class="card">',
         '<div class="card-hdr"><h3>Provider Credentials &amp; Playlist</h3><span class="card-meta">Stalker / Xtream / M3U</span></div>',
         '<p class="card-desc">Push a Stalker MAC portal, Xtream Codes account, or M3U/M3U8 playlist straight to your TV.</p>',
@@ -4382,13 +4554,21 @@ function buildRemoteSetupHtml(endpointUrl) {
         '<div id="dvrList" class="dvr-list"></div><div id="lanMediaStatus" class="msg"></div>',
         '</div></section></div>',
         '<script>',
-        'var uploadedM3uName="";var uploadedM3uRaw="";var uploadedSubName="";var uploadedSubRaw="";var uploadedBackupRaw="";',
+        'var uploadedM3uName="";var uploadedM3uRaw="";var uploadedSubName="";var uploadedSubRaw="";var uploadedBackupRaw="";var cachedRemoteChannels=[];var remoteStateTimer=null;var activeCompanionTab="portals";',
         'function setMsg(el,txt,kind){if(!el)return;el.textContent=txt;el.className="msg"+(kind?(" "+kind):"");}',
         'function getPinVal(){var p=document.getElementById("pin");return p?String(p.value||"").trim():"";}',
         'function fetchWithTimeout(url,opts,ms){var o=opts||{};o.cache="no-store";var timer=null;var ctrl=(typeof AbortController!=="undefined")?new AbortController():null;if(ctrl){o.signal=ctrl.signal;}return new Promise(function(resolve,reject){timer=setTimeout(function(){if(ctrl){try{ctrl.abort();}catch(e){}}reject(new Error("Connection timed out — check that TV is awake on the same Wi-Fi"));},ms||12000);fetch(url,o).then(function(r){clearTimeout(timer);resolve(r);},function(err){clearTimeout(timer);reject(err);});});}',
         'function parseErrResp(r){return r.text().then(function(t){try{var j=JSON.parse(t);if(j&&j.error)return j.error;}catch(e){}return "HTTP "+r.status;});}',
-        'function showTab(name){var tabs=["portals","integrations","sync","media"];for(var i=0;i<tabs.length;i++){var t=tabs[i];var btn=document.getElementById("tab-btn-"+t);var pan=document.getElementById("sec-"+t);if(btn)btn.className="tab-btn"+(t===name?" active":"");if(pan)pan.className="tab-panel"+(t===name?" active":"");}}',
-        'function verifyPinAction(){var pin=getPinVal();var b=document.getElementById("pinVerifyBadge");if(!pin){b.className="pin-badge err";b.textContent="Enter 4-Digit PIN";return;}b.className="pin-badge";b.textContent="Checking...";fetchWithTimeout("/remote-setup",{method:"POST",headers:{"Content-Type":"application/json","X-Vortix-Pin":pin},body:JSON.stringify({action:"verify_pin",pin:pin})},10000).then(function(r){return r.json();}).then(function(d){if(d.ok){b.className="pin-badge ok";b.textContent="Paired with TV ✓";}else{b.className="pin-badge err";b.textContent="✕ "+(d.error||"Invalid PIN");}}).catch(function(e){b.className="pin-badge err";b.textContent="✕ "+e.message;});}',
+        'function showTab(name){activeCompanionTab=name;var tabs=["portals","integrations","sync","media","remote"];for(var i=0;i<tabs.length;i++){var t=tabs[i];var btn=document.getElementById("tab-btn-"+t);var pan=document.getElementById("sec-"+t);if(btn)btn.className="tab-btn"+(t===name?" active":"");if(pan)pan.className="tab-panel"+(t===name?" active":"");}if(name==="remote"&&getPinVal().length===4){refreshRemoteState(false);}}',
+        'function renderRemoteChannels(){var box=document.getElementById("remoteChannelList");var cnt=document.getElementById("rcChCount");var fEl=document.getElementById("remoteChFilter");if(!box)return;var q=fEl?String(fEl.value||"").trim().toLowerCase():"";box.textContent="";var list=[];for(var i=0;i<cachedRemoteChannels.length;i++){var c=cachedRemoteChannels[i];if(!c||!c.name)continue;if(q&&c.name.toLowerCase().indexOf(q)===-1&&String(c.num||"").indexOf(q)===-1)continue;list.push(c);}if(cnt)cnt.textContent=list.length+" channel"+(list.length===1?"":"s");if(list.length===0){var empty=document.createElement("div");empty.style.cssText="font-size:13px;color:#94a3b8;padding:8px 2px;grid-column:1/-1;";empty.textContent=cachedRemoteChannels.length>0?"No matching channels":"Pair with your TV PIN and press Sync to load quick channels.";box.appendChild(empty);return;}for(var j=0;j<list.length;j++){(function(ch){var b=document.createElement("button");b.type="button";b.className="rc-ch-btn";var sp=document.createElement("span");sp.className="rc-ch-name";sp.textContent=(ch.num?(ch.num+". "):"")+ch.name;b.appendChild(sp);if(ch.isFav||ch.isRecent){var tg=document.createElement("span");tg.className="rc-ch-tag";tg.textContent=ch.isFav?"★":"↺";b.appendChild(tg);}b.onclick=function(){sendRemoteTune(ch.id,ch.name);};box.appendChild(b);})(list[j]);}}',
+        'function refreshRemoteState(showFeedback){var pin=getPinVal();var st=document.getElementById("remoteStatus");if(!pin){if(showFeedback)setMsg(st,"Enter the 4-digit TV Pairing PIN above first.","err");return;}fetchWithTimeout("/remote-setup",{method:"POST",headers:{"Content-Type":"application/json","X-Vortix-Pin":pin},body:JSON.stringify({action:"remote_state",pin:pin})},8000).then(function(r){if(!r.ok){return parseErrResp(r).then(function(m){throw new Error(m);});}return r.json();}).then(function(d){if(!d||!d.ok||!d.state)return;var s=d.state;var kEl=document.getElementById("rcNowKicker");var tEl=document.getElementById("rcNowTitle");var subEl=document.getElementById("rcNowSub");if(s.nowPlaying&&s.nowPlaying.title){if(kEl)kEl.textContent=s.ambientActive?"OLED AMBIENT ACTIVE":(s.isPaused?"PAUSED ON TV":(s.nowPlaying.isRadio?"RADIO MODE":"NOW PLAYING ON TV"));if(tEl)tEl.textContent=s.nowPlaying.title;if(subEl)subEl.textContent=s.nowPlaying.subtitle||(s.isMuted?"Audio muted":"Playing live on TV");}else{if(kEl)kEl.textContent=s.ambientActive?"OLED AMBIENT ACTIVE":"TV CONNECTED";if(tEl)tEl.textContent="VortixTV Ready";if(subEl)subEl.textContent="Use D-Pad, Search, or tap a channel below";}cachedRemoteChannels=Array.isArray(s.channels)?s.channels:[];renderRemoteChannels();if(showFeedback)setMsg(st,"✓ Synced with TV.","ok");}).catch(function(e){if(showFeedback)setMsg(st,"✕ "+e.message,"err");});}',
+        'function postRemoteCmd(payload,okText){var pin=getPinVal();var st=document.getElementById("remoteStatus");if(!pin){setMsg(st,"Enter the 4-digit TV Pairing PIN above first.","err");return;}var body={action:"remote_cmd",pin:pin,cmd:payload};fetchWithTimeout("/remote-setup",{method:"POST",headers:{"Content-Type":"application/json","X-Vortix-Pin":pin},body:JSON.stringify(body)},8000).then(function(r){if(!r.ok){return parseErrResp(r).then(function(m){throw new Error(m);});}return r.json();}).then(function(d){if(d&&d.ok){setMsg(st,okText||"✓ Sent to TV","ok");setTimeout(function(){refreshRemoteState(false);},900);}else{setMsg(st,"✕ "+((d&&d.error)||"Failed"),"err");}}).catch(function(e){setMsg(st,"✕ "+e.message,"err");});}',
+        'function sendRemoteKey(k){postRemoteCmd({action:"key",key:k},"✓ Sent: "+String(k).toUpperCase().replace("_"," "));}',
+        'function sendRemoteAmbient(){postRemoteCmd({action:"ambient",mode:"toggle"},"✓ Toggled OLED Ambient screen on TV");}',
+        'function sendRemoteSearch(){var inp=document.getElementById("remoteSearchInput");var q=inp?String(inp.value||"").trim():"";var st=document.getElementById("remoteStatus");if(!q){setMsg(st,"Type a search term first.","err");return;}postRemoteCmd({action:"search",query:q},"✓ Searching TV for: "+q);}',
+        'function sendRemoteTune(cid,cname){postRemoteCmd({action:"tune",channelId:cid,channelName:cname,mode:"live"},"✓ Tuning TV to: "+cname);}',
+        'function ensureRemoteAutoRefresh(){if(remoteStateTimer)return;remoteStateTimer=setInterval(function(){if(activeCompanionTab==="remote"&&getPinVal().length===4&&!document.hidden){refreshRemoteState(false);}},4500);}',
+        'function verifyPinAction(){var pin=getPinVal();var b=document.getElementById("pinVerifyBadge");if(!pin){b.className="pin-badge err";b.textContent="Enter 4-Digit PIN";return;}b.className="pin-badge";b.textContent="Checking...";fetchWithTimeout("/remote-setup",{method:"POST",headers:{"Content-Type":"application/json","X-Vortix-Pin":pin},body:JSON.stringify({action:"verify_pin",pin:pin})},10000).then(function(r){return r.json();}).then(function(d){if(d.ok){b.className="pin-badge ok";b.textContent="Paired with TV ✓";ensureRemoteAutoRefresh();refreshRemoteState(false);}else{b.className="pin-badge err";b.textContent="✕ "+(d.error||"Invalid PIN");}}).catch(function(e){b.className="pin-badge err";b.textContent="✕ "+e.message;});}',
         'function pushIntegrations(){var pin=getPinVal();var st=document.getElementById("integrationsStatus");if(!pin){setMsg(st,"Enter the 4-digit TV Pairing PIN above first.","err");return;}setMsg(st,"Sending API keys to TV...","busy");fetchWithTimeout("/remote-setup",{method:"POST",headers:{"Content-Type":"application/json","X-Vortix-Pin":pin},body:JSON.stringify({action:"save_integrations",pin:pin,tmdbApiKey:document.getElementById("tmdbKey").value,traktUser:document.getElementById("traktUser").value,traktToken:document.getElementById("traktToken").value,openSubApiKey:document.getElementById("openSubKey").value,openSubUser:document.getElementById("openSubUser").value,openSubPass:document.getElementById("openSubPass").value})},12000).then(function(r){return r.json();}).then(function(d){setMsg(st,d.ok?"✓ API keys queued for TV! Settings will update automatically.":"✕ "+(d.error||"Failed"),d.ok?"ok":"err");}).catch(function(e){setMsg(st,"✕ "+e.message,"err");});}',
         'function pushLanSyncCode(){var pin=getPinVal();var raw=String(document.getElementById("syncCodeInput").value||"").trim();var code=String(document.getElementById("syncLanCode").value||"").trim();var st=document.getElementById("syncCodeStatus");if(!pin){setMsg(st,"Enter the 4-digit TV Pairing PIN above first.","err");return;}if(!raw&&!code){setMsg(st,"Paste a VTX1:... sync code or enter a 6-digit code.","err");return;}setMsg(st,"Pushing sync code to TV...","busy");fetchWithTimeout("/remote-setup",{method:"POST",headers:{"Content-Type":"application/json","X-Vortix-Pin":pin},body:JSON.stringify({action:"push_sync_code",pin:pin,code:code,payload:raw})},12000).then(function(r){return r.json();}).then(function(d){if(d.ok){if(d.code)document.getElementById("syncLanCode").value=d.code;setMsg(st,"✓ Sync code sent to TV ("+(d.code||"VTX1")+")!","ok");}else{setMsg(st,"✕ "+(d.error||"Failed"),"err");}}).catch(function(e){setMsg(st,"✕ "+e.message,"err");});}',
         'function pullLanSyncCode(){var pin=getPinVal();var code=String(document.getElementById("syncLanCode").value||"").trim();var st=document.getElementById("syncCodeStatus");if(!pin){setMsg(st,"Enter the 4-digit TV Pairing PIN above first.","err");return;}setMsg(st,"Fetching sync payload...","busy");fetchWithTimeout("/remote-setup",{method:"POST",headers:{"Content-Type":"application/json","X-Vortix-Pin":pin},body:JSON.stringify({action:"pull_sync_code",pin:pin,code:code})},12000).then(function(r){return r.json();}).then(function(d){if(d.ok){if(d.code)document.getElementById("syncLanCode").value=d.code;if(d.payload)document.getElementById("syncCodeInput").value=d.payload;setMsg(st,"✓ Sync payload loaded"+(d.code?" (Code: "+d.code+")":"")+".","ok");}else{setMsg(st,"✕ "+(d.error||"Not found"),"err");}}).catch(function(e){setMsg(st,"✕ "+e.message,"err");});}',
@@ -8444,6 +8624,9 @@ function startProxyServer(port) {
         }
         var isLoopback = isLoopbackClient(req);
         var lanAllowedPaths = ['/setup', '/remote-setup', '/lan-download', '/health', '/ping'];
+        if (req.method === 'GET' && parsedUrl.pathname === '/sync-code') {
+            lanAllowedPaths.push('/sync-code');
+        }
         if (!isLoopback && lanAllowedPaths.indexOf(parsedUrl.pathname) === -1) {
             res.writeHead(403, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({ error: 'Forbidden: Route restricted to local loopback (127.0.0.1 / ::1)' }));
@@ -9291,6 +9474,27 @@ function startProxyServer(port) {
                             res.end(JSON.stringify({ ok: true, paired: true, ts: Date.now() }));
                             return;
                         }
+                        if (parsedCfg.action === 'remote_state') {
+                            res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                            res.end(JSON.stringify({ ok: true, state: tvRemoteStateSnapshot }));
+                            return;
+                        }
+                        if (parsedCfg.action === 'remote_cmd') {
+                            var validatedLanCmd = validateLanRemoteCommand(parsedCfg.cmd || parsedCfg);
+                            if (!validatedLanCmd.ok) {
+                                res.writeHead(400, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                                res.end(JSON.stringify({ ok: false, error: validatedLanCmd.error }));
+                                return;
+                            }
+                            pruneExpiredRemoteControlCommands(Date.now());
+                            while (pendingRemoteControlCommands.length >= REMOTE_CONTROL_MAX_QUEUE) {
+                                pendingRemoteControlCommands.shift();
+                            }
+                            pendingRemoteControlCommands.push(validatedLanCmd.command);
+                            res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                            res.end(JSON.stringify({ ok: true, queued: pendingRemoteControlCommands.length, command: validatedLanCmd.command }));
+                            return;
+                        }
                         if (parsedCfg.action === 'save_integrations') {
                             pendingRemoteIntegrations = {
                                 ts: Date.now(),
@@ -9585,13 +9789,135 @@ function startProxyServer(port) {
             }
         }
 
-        if (parsedUrl.pathname === '/sync-code') {
-            if (!isLoopback) {
-                res.writeHead(403, { 'Content-Type': 'application/json' });
-                res.end(JSON.stringify({ ok: false, error: 'Restricted to TV loopback' }));
+        if (parsedUrl.pathname === '/remote-control') {
+            var rcClientIp = (req.socket && req.socket.remoteAddress) || 'unknown';
+            if (req.method === 'GET') {
+                if (parsedUrl.query && parsedUrl.query.consume === '1') {
+                    if (!isLoopback) {
+                        res.writeHead(403, { 'Content-Type': 'application/json' });
+                        res.end(JSON.stringify({ ok: false, error: 'Polling restricted to TV loopback' }));
+                        return;
+                    }
+                    if (parsedUrl.query.pin && /^\d{4}$/.test(String(parsedUrl.query.pin)) && globalPinFailures === 0) {
+                        currentPairingPin = String(parsedUrl.query.pin);
+                    }
+                    pruneExpiredRemoteControlCommands(Date.now());
+                    var drainedCmds = pendingRemoteControlCommands.slice();
+                    pendingRemoteControlCommands = [];
+                    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                    res.end(JSON.stringify({
+                        ok: true,
+                        commands: drainedCmds,
+                        pin: currentPairingPin
+                    }));
+                    return;
+                }
+                if (parsedUrl.query && parsedUrl.query.state === '1') {
+                    var statePin = String(req.headers['x-vortix-pin'] || parsedUrl.query.pin || '').trim();
+                    var stateWait = isLanIpLocked(rcClientIp);
+                    if (stateWait > 0) {
+                        res.writeHead(429, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                        res.end(JSON.stringify({ ok: false, error: 'Too many failed attempts. Locked out for ' + stateWait + 's.', locked: true, retryAfterSec: stateWait }));
+                        return;
+                    }
+                    var statePinCheck = verifyLanPairingPin(rcClientIp, statePin);
+                    if (!statePinCheck.valid) {
+                        res.writeHead(statePinCheck.locked ? 429 : 401, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                        res.end(JSON.stringify({ ok: false, error: statePinCheck.error || 'Invalid PIN', locked: Boolean(statePinCheck.locked), retryAfterSec: statePinCheck.retryAfterSec || 0 }));
+                        return;
+                    }
+                    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                    res.end(JSON.stringify({ ok: true, state: tvRemoteStateSnapshot }));
+                    return;
+                }
+                res.writeHead(400, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ ok: false, error: 'Missing query parameter' }));
                 return;
             }
             if (req.method === 'POST') {
+                var rcParts = [];
+                var rcBytes = 0;
+                var rcTooLarge = false;
+                var rcErrored = false;
+                req.on('error', function() {
+                    rcErrored = true;
+                    rcParts = [];
+                });
+                req.on('data', function(chunk) {
+                    if (rcErrored || rcTooLarge) return;
+                    var b = Buffer.isBuffer(chunk) ? chunk : allocBufferUtf8(chunk);
+                    rcBytes += b.length;
+                    if (rcBytes > 65536) {
+                        rcTooLarge = true;
+                        rcParts = [];
+                        return;
+                    }
+                    rcParts.push(b);
+                });
+                req.on('end', function() {
+                    if (rcErrored) return;
+                    if (rcTooLarge) {
+                        res.writeHead(413, { 'Content-Type': 'application/json' });
+                        res.end(JSON.stringify({ ok: false, error: 'Payload too large' }));
+                        return;
+                    }
+                    var rcBody = null;
+                    try {
+                        rcBody = JSON.parse(Buffer.concat(rcParts).toString('utf8') || '{}');
+                    } catch (eRcJson) {
+                        res.writeHead(400, { 'Content-Type': 'application/json' });
+                        res.end(JSON.stringify({ ok: false, error: 'Invalid JSON payload' }));
+                        return;
+                    }
+                    if (rcBody && rcBody.action === 'push_state') {
+                        if (!isLoopback) {
+                            res.writeHead(403, { 'Content-Type': 'application/json' });
+                            res.end(JSON.stringify({ ok: false, error: 'State push restricted to TV loopback' }));
+                            return;
+                        }
+                        tvRemoteStateSnapshot = sanitizeTvRemoteStateSnapshot(rcBody);
+                        res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                        res.end(JSON.stringify({ ok: true, ts: tvRemoteStateSnapshot.ts, channelCount: tvRemoteStateSnapshot.channels.length }));
+                        return;
+                    }
+                    var postWait = isLanIpLocked(rcClientIp);
+                    if (postWait > 0) {
+                        res.writeHead(429, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                        res.end(JSON.stringify({ ok: false, error: 'Too many failed attempts. Locked out for ' + postWait + 's.', locked: true, retryAfterSec: postWait }));
+                        return;
+                    }
+                    var postPin = String(req.headers['x-vortix-pin'] || (rcBody && rcBody.pin) || '').trim();
+                    var postPinCheck = verifyLanPairingPin(rcClientIp, postPin);
+                    if (!postPinCheck.valid) {
+                        res.writeHead(postPinCheck.locked ? 429 : 401, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                        res.end(JSON.stringify({ ok: false, error: postPinCheck.error || 'Invalid PIN', locked: Boolean(postPinCheck.locked), retryAfterSec: postPinCheck.retryAfterSec || 0 }));
+                        return;
+                    }
+                    var validated = validateLanRemoteCommand(rcBody);
+                    if (!validated.ok) {
+                        res.writeHead(400, { 'Content-Type': 'application/json' });
+                        res.end(JSON.stringify({ ok: false, error: validated.error }));
+                        return;
+                    }
+                    pruneExpiredRemoteControlCommands(Date.now());
+                    while (pendingRemoteControlCommands.length >= REMOTE_CONTROL_MAX_QUEUE) {
+                        pendingRemoteControlCommands.shift();
+                    }
+                    pendingRemoteControlCommands.push(validated.command);
+                    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                    res.end(JSON.stringify({ ok: true, queued: pendingRemoteControlCommands.length, command: validated.command }));
+                });
+                return;
+            }
+        }
+
+        if (parsedUrl.pathname === '/sync-code') {
+            if (req.method === 'POST') {
+                if (!isLoopback) {
+                    res.writeHead(403, { 'Content-Type': 'application/json' });
+                    res.end(JSON.stringify({ ok: false, error: 'Restricted to TV loopback' }));
+                    return;
+                }
                 var scParts = [];
                 var scBytes = 0;
                 var scTooLarge = false;
@@ -9641,16 +9967,48 @@ function startProxyServer(port) {
                 return;
             }
             if (req.method === 'GET') {
+                var scRawAddr = String((req && req.socket && req.socket.remoteAddress) || (req && req.connection && req.connection.remoteAddress) || '').trim().toLowerCase();
+                var scCleanIp = scRawAddr.indexOf('::ffff:') === 0 ? scRawAddr.slice(7) : scRawAddr;
+                if (!isLoopback && !isPrivateLanHost(scCleanIp)) {
+                    res.writeHead(403, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                    res.end(JSON.stringify({ ok: false, error: 'Restricted to local LAN TV peers' }));
+                    return;
+                }
+                var scRateKey = 'sync:' + (scCleanIp || 'unknown');
+                if (!isLoopback) {
+                    var scWaitSec = isLanIpLocked(scRateKey);
+                    if (scWaitSec > 0) {
+                        res.writeHead(429, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                        res.end(JSON.stringify({ ok: false, error: 'Too many invalid sync code attempts. Retry in ' + scWaitSec + 's.' }));
+                        return;
+                    }
+                }
                 var lookupCode = String((parsedUrl.query && parsedUrl.query.code) || '').replace(/[^0-9]/g, '');
                 pruneLanSyncCodeStore();
-                var foundSc = lookupCode ? lanSyncCodeStore[lookupCode] : null;
+                var foundSc = (/^\d{6}$/.test(lookupCode)) ? lanSyncCodeStore[lookupCode] : null;
                 if (!foundSc) {
+                    if (!isLoopback) {
+                        var scRec = ipPinRateLimitMap[scRateKey] || { fails: 0, lockedUntil: 0 };
+                        if (scRec.lockedUntil && scRec.lockedUntil <= Date.now()) { scRec.fails = 0; scRec.lockedUntil = 0; }
+                        scRec.fails += 1;
+                        if (scRec.fails >= 5) { scRec.lockedUntil = Date.now() + 60000; }
+                        ipPinRateLimitMap[scRateKey] = scRec;
+                    }
                     res.writeHead(404, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
                     res.end(JSON.stringify({ ok: false, error: 'Sync code expired or not found' }));
                     return;
                 }
+                if (!isLoopback && ipPinRateLimitMap[scRateKey]) {
+                    ipPinRateLimitMap[scRateKey].fails = 0;
+                    ipPinRateLimitMap[scRateKey].lockedUntil = 0;
+                }
                 res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
                 res.end(JSON.stringify({ ok: true, code: lookupCode, payload: foundSc.payload }));
+                return;
+            }
+            if (!isLoopback) {
+                res.writeHead(403, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ ok: false, error: 'Restricted to TV loopback' }));
                 return;
             }
         }
@@ -9962,7 +10320,7 @@ function startProxyServer(port) {
                     method: 'POST',
                     maxBytes: 65536,
                     timeoutMs: 8000,
-                    userAgent: 'VortixTV v2.3.1',
+                    userAgent: 'VortixTV v2.3.2',
                     headers: { 'Api-Key': apiKey, 'Content-Type': 'application/json', 'Accept': 'application/json' },
                     bodyText: JSON.stringify({ username: username, password: password })
                 }, function(lErr, lRes) {
@@ -10029,7 +10387,7 @@ function startProxyServer(port) {
                     fetchUrlBufferSafe('https://opensubtitles-v3.strem.io/subtitles/' + stremPath, {
                         maxBytes: 2097152,
                         timeoutMs: 9000,
-                        userAgent: 'VortixTV/2.3.1',
+                        userAgent: 'VortixTV/2.3.2',
                         headers: { 'Accept': 'application/json' }
                     }, function(sErr, sRes) {
                         if (sErr || !sRes || sRes.statusCode >= 400) {
@@ -10084,7 +10442,7 @@ function startProxyServer(port) {
                     fetchUrlBufferSafe(cmUrl, {
                         maxBytes: 1048576,
                         timeoutMs: 7000,
-                        userAgent: 'VortixTV/2.3.1',
+                        userAgent: 'VortixTV/2.3.2',
                         headers: { 'Accept': 'application/json' }
                     }, function(cErr, cRes) {
                         var pickedImdb = '';
@@ -10143,7 +10501,7 @@ function startProxyServer(port) {
                 fetchUrlBufferSafe(v1Url, {
                     maxBytes: 1048576,
                     timeoutMs: 7000,
-                    userAgent: 'VortixTV v2.3.1',
+                    userAgent: 'VortixTV v2.3.2',
                     headers: v1Hdrs
                 }, function(osErr, osRes) {
                     if (osErr || !osRes || osRes.statusCode >= 400) {
@@ -10205,7 +10563,7 @@ function startProxyServer(port) {
                     method: 'POST',
                     maxBytes: 262144,
                     timeoutMs: 8000,
-                    userAgent: 'VortixTV v2.3.1',
+                    userAgent: 'VortixTV v2.3.2',
                     headers: dlHeaders,
                     bodyText: JSON.stringify({ file_id: Number(dlFileId) })
                 }, function(dlLinkErr, dlLinkRes) {
@@ -10245,7 +10603,7 @@ function startProxyServer(port) {
                             res.end(JSON.stringify({ ok: false, error: 'Missing subtitle download link' }));
                             return;
                         }
-                        fetchUrlBufferSafe(String(linkJson.link), { maxBytes: 5242880, timeoutMs: 8000, userAgent: 'VortixTV v2.3.1' }, function(fErr, fRes) {
+                        fetchUrlBufferSafe(String(linkJson.link), { maxBytes: 5242880, timeoutMs: 8000, userAgent: 'VortixTV v2.3.2' }, function(fErr, fRes) {
                             if (fErr || !fRes || fRes.statusCode >= 400) {
                                 res.writeHead(502, { 'Content-Type': 'application/json' });
                                 res.end(JSON.stringify({ ok: false, error: fErr ? fErr.message : ('Download failed HTTP ' + (fRes ? fRes.statusCode : 0)) }));
@@ -10265,7 +10623,7 @@ function startProxyServer(port) {
                 res.end(JSON.stringify({ ok: false, error: 'Missing direct subtitle download URL or OpenSubtitles API key' }));
                 return;
             }
-            fetchUrlBufferSafe(dlTarget, { maxBytes: 5242880, timeoutMs: 8000, userAgent: 'VortixTV/2.3.1' }, function(sErr, sRes) {
+            fetchUrlBufferSafe(dlTarget, { maxBytes: 5242880, timeoutMs: 8000, userAgent: 'VortixTV/2.3.2' }, function(sErr, sRes) {
                 if (sErr || !sRes || sRes.statusCode >= 400) {
                     res.writeHead(502, { 'Content-Type': 'application/json' });
                     res.end(JSON.stringify({ ok: false, error: sErr ? sErr.message : ('HTTP ' + (sRes ? sRes.statusCode : 0)) }));
@@ -14121,6 +14479,10 @@ module.exports = {
     allocBufferFromBytes: allocBufferFromBytes,
     allocBufferZero: allocBufferZero,
     allocBufferUnsafeSafe: allocBufferUnsafeSafe,
+    REMOTE_CONTROL_ALLOWED_KEYS: REMOTE_CONTROL_ALLOWED_KEYS,
+    validateLanRemoteCommand: validateLanRemoteCommand,
+    sanitizeTvRemoteStateSnapshot: sanitizeTvRemoteStateSnapshot,
+    buildRemoteSetupHtml: buildRemoteSetupHtml,
     getPairingPin: function() {
         return currentPairingPin;
     },

@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=1920, height=1080, initial-scale=1.0, user-scalable=no" />
-    <title>VortixTV v2.3.1 (MPEG-DASH + DRM)</title>
+    <title>VortixTV v2.3.2 (MPEG-DASH + DRM)</title>
     <script type="text/javascript" src="$WEBAPIS/webapis/webapis.js"></script>
     <link id="vortix-main-css" rel="stylesheet" type="text/css" href="css/style.css" />
 </head>
@@ -158,7 +158,7 @@
                             <span class="settings-meta-sep" aria-hidden="true">&middot;</span>
                             <span id="settings-conn-status" class="settings-conn-status" data-i18n="status_ready">Ready</span>
                             <span class="settings-meta-sep" aria-hidden="true">&middot;</span>
-                            <span id="settings-version-pill" class="settings-meta-item settings-meta-version ltr-keep">v2.3.1</span>
+                            <span id="settings-version-pill" class="settings-meta-item settings-meta-version ltr-keep">v2.3.2</span>
                         </div>
                     </div>
 
@@ -379,6 +379,14 @@
                                         </div>
                                         <div class="modal-row settings-field-row" style="margin-top:14px;">
                                             <div>
+                                                <label for="sel-ui-style" data-i18n="ui_surface_style_label">UI Surface Style</label>
+                                                <select id="sel-ui-style">
+                                                    <option value="classic" selected="selected" data-i18n="ui_style_classic">Classic Dark (Default)</option>
+                                                    <option value="liquid_glass" data-i18n="ui_style_liquid_glass">Liquid Glass (Translucent)</option>
+                                                </select>
+                                                <span class="settings-field-hint" data-i18n="ui_surface_style_hint">Choose Classic Dark for high-contrast matte panels, or switch to Liquid Glass for frosted translucent glass surfaces and luminous rim highlights.</span>
+                                            </div>
+                                            <div>
                                                 <label for="sel-ui-effects" data-i18n="ui_effects_label">UI Shadows &amp; Visual Effects</label>
                                                 <select id="sel-ui-effects">
                                                     <option value="full" selected="selected" data-i18n="ui_effects_full">Full Effects &amp; Shadows (Default)</option>
@@ -386,6 +394,8 @@
                                                 </select>
                                                 <span class="settings-field-hint" data-i18n="ui_effects_hint">Shadows and focus glows are visible by default. Switch to Reduced Effects to remove shadows and animations if the UI feels laggy.</span>
                                             </div>
+                                        </div>
+                                        <div class="modal-row settings-field-row" style="margin-top:14px;">
                                             <div>
                                                 <label for="sel-default-vod-layout" data-i18n="default_vod_layout_label">Movies &amp; Series View</label>
                                                 <select id="sel-default-vod-layout">
@@ -393,6 +403,16 @@
                                                     <option value="list" data-i18n="vod_layout_list">Compact List View</option>
                                                 </select>
                                                 <span class="settings-field-hint" data-i18n="default_vod_layout_hint">Choose whether Movies &amp; Series display as a 4×2 Cinema Poster Grid or Compact List.</span>
+                                            </div>
+                                            <div>
+                                                <label for="sel-ambient-timeout" data-i18n="ambient_timeout_label">OLED Ambient Screensaver</label>
+                                                <select id="sel-ambient-timeout">
+                                                    <option value="0" data-i18n="ambient_timeout_off">Off</option>
+                                                    <option value="2" data-i18n="ambient_timeout_2">2 Minutes</option>
+                                                    <option value="5" selected="selected" data-i18n="ambient_timeout_5">5 Minutes (Default)</option>
+                                                    <option value="10" data-i18n="ambient_timeout_10">10 Minutes</option>
+                                                </select>
+                                                <span class="settings-field-hint" data-i18n="ambient_timeout_hint">Fades into a burn-in-safe drifting clock &amp; now-playing screen when paused, idle, or listening to Radio channels.</span>
                                             </div>
                                         </div>
                                     </div>
@@ -1400,7 +1420,7 @@
                                         <div class="settings-info-list about-info-list about-info-grid">
                                             <div class="settings-info-row about-info-cell">
                                                 <span class="settings-info-key" data-i18n="app_version">App Version</span>
-                                                <span id="about-app-version" class="settings-info-val settings-mono ltr-keep">v2.3.1</span>
+                                                <span id="about-app-version" class="settings-info-val settings-mono ltr-keep">v2.3.2</span>
                                             </div>
                                             <div class="settings-info-row about-info-cell">
                                                 <span class="settings-info-key" data-i18n="platform">Platform</span>
@@ -1609,6 +1629,7 @@
             <button type="button" id="btn-osd-sleep" class="osd-qa-btn" data-osd-action="sleep" data-i18n="osd_qa_sleep" data-i18n-prefix="🌙 ">🌙 Sleep</button>
             <button type="button" id="btn-osd-intro-skip" class="osd-qa-btn" data-osd-action="intro_skip" style="display:none;">⏱ Intro: 85s</button>
             <button type="button" id="btn-osd-stats" class="osd-qa-btn" data-osd-action="stats" data-i18n="osd_qa_stats" data-i18n-prefix="📊 ">📊 Stats</button>
+            <button type="button" id="btn-osd-ambient" class="osd-qa-btn" data-osd-action="ambient" data-i18n="osd_qa_ambient" data-i18n-prefix="✨ ">✨ Ambient</button>
         </div>
         <div id="osd-recent-strip" class="osd-recent-strip"></div>
     </div>
@@ -1890,9 +1911,9 @@
             <div class="release-notify-eyebrow" data-i18n="release_modal_eyebrow">NEW GITHUB RELEASE</div>
             <h2 id="release-notify-title" data-i18n="release_modal_title">Update Available for VortixTV</h2>
             <div class="release-notify-versions">
-                <span class="release-ver-chip"><span data-i18n="release_installed_lbl">Installed</span>: <b id="release-notify-current" class="settings-mono ltr-keep">v2.3.1</b></span>
+                <span class="release-ver-chip"><span data-i18n="release_installed_lbl">Installed</span>: <b id="release-notify-current" class="settings-mono ltr-keep">v2.3.2</b></span>
                 <span class="release-ver-arrow">&rarr;</span>
-                <span class="release-ver-chip release-ver-chip-new"><span data-i18n="release_latest_lbl">Latest</span>: <b id="release-notify-latest" class="settings-mono ltr-keep">v2.3.1</b></span>
+                <span class="release-ver-chip release-ver-chip-new"><span data-i18n="release_latest_lbl">Latest</span>: <b id="release-notify-latest" class="settings-mono ltr-keep">v2.3.2</b></span>
             </div>
             <p id="release-notify-desc" class="release-notify-desc">A new release of VortixTV is now out on GitHub. Open <b>Apps2Samsung</b> to update the app to the latest version.</p>
             <div class="release-notify-step">
@@ -2236,6 +2257,30 @@
                 <button type="button" id="btn-cat-prefix-apply" class="btn btn-primary cat-prefix-action-btn primary" data-i18n="cat_prefix_apply">Apply Filter</button>
                 <button type="button" id="btn-cat-prefix-close" class="btn cat-prefix-action-btn" data-i18n="btn_close" data-i18n-suffix=" [BACK]">Close [BACK]</button>
             </div>
+        </div>
+    </div>
+
+    <!-- OLED Ambient Screensaver & Radio Mode Overlay -->
+    <div id="ambient-screensaver-overlay" class="ambient-overlay" role="dialog" aria-modal="true" aria-label="OLED Ambient Screensaver">
+        <div id="ambient-float-card" class="ambient-float-card">
+            <div class="ambient-top-row">
+                <span id="ambient-mode-pill" class="ambient-mode-pill" data-i18n="ambient_badge_idle">OLED AMBIENT</span>
+                <span id="ambient-radio-bars" class="ambient-radio-bars" aria-hidden="true"><span></span><span></span><span></span><span></span></span>
+            </div>
+            <div id="ambient-clock" class="ambient-clock ltr-keep">00:00</div>
+            <div id="ambient-date" class="ambient-date"></div>
+            <div id="ambient-now-card" class="ambient-now-card">
+                <div id="ambient-art-wrap" class="ambient-art-wrap">
+                    <img id="ambient-art-img" class="ambient-art-img" alt="" style="display:none;">
+                    <span id="ambient-art-fallback" class="ambient-art-fallback">📺</span>
+                </div>
+                <div class="ambient-now-copy">
+                    <div id="ambient-now-label" class="ambient-now-label" data-i18n="ambient_now_playing">NOW PLAYING</div>
+                    <div id="ambient-now-title" class="ambient-now-title">VortixTV</div>
+                    <div id="ambient-now-sub" class="ambient-now-sub"></div>
+                </div>
+            </div>
+            <div id="ambient-wake-hint" class="ambient-wake-hint" data-i18n="ambient_wake_hint">Press any button to wake screen</div>
         </div>
     </div>
 

@@ -22798,6 +22798,137 @@ startup_guide: 'Fungua Mwongozo Mkuu',
         }
     }
 
+    var V232_LIQUID_GLASS_KEYS = [
+        'ui_surface_style_label',
+        'ui_style_classic',
+        'ui_style_liquid_glass',
+        'ui_surface_style_hint'
+    ];
+
+    var V232_LIQUID_GLASS_EXTRA = {
+        en: ['UI Surface Style', 'Classic Dark (Default)', 'Liquid Glass (Translucent)', 'Choose Classic Dark for high-contrast matte panels, or switch to Liquid Glass for frosted translucent glass surfaces and luminous rim highlights.'],
+        af: ['UI-oppervlakstyl', 'Klassiek Donker (Verstek)', 'Liquid Glass (Deurskynend)', 'Kies Klassiek Donker vir ho\u00eb-kontras mat panele, of skakel na Liquid Glass vir matglas-oppervlakke en liggende randglans.'],
+        ca: ['Estil de Superf\u00edcie UI', 'Fosc Cl\u00e0ssic (Per defecte)', 'Liquid Glass (Transl\u00facid)', 'Trieu Fosc Cl\u00e0ssic per a panells mats d\u2019alt contrast o canvieu a Liquid Glass per a superf\u00edcies de vidre gla\u00e7at transl\u00facid.'],
+        cs: ['Styl povrchu UI', 'Klasick\u00fd tmav\u00fd (V\u00fdchoz\u00ed)', 'Liquid Glass (Pr\u016fsvitn\u00fd)', 'Vyberte Klasick\u00fd tmav\u00fd pro matn\u00e9 panely, nebo p\u0159epn\u011bte na Liquid Glass pro pr\u016fsvitn\u00e9 sklen\u011bn\u00e9 plochy a sv\u011bteln\u00e9 okraje.'],
+        da: ['UI-overfladestil', 'Klassisk M\u00f8rk (Standard)', 'Liquid Glass (Gennemsigtig)', 'V\u00e6lg Klassisk M\u00f8rk til matte paneler med h\u00f8j kontrast, eller skift til Liquid Glass for frostede glaspaneler og lysende kanter.'],
+        de: ['UI-Oberfl\u00e4chenstil', 'Klassisch Dunkel (Standard)', 'Liquid Glass (Transluzent)', 'W\u00e4hlen Sie Klassisch Dunkel f\u00fcr kontrastreiche matte Fl\u00e4chen oder Liquid Glass f\u00fcr satinierte Glaspaneele mit Lichtkanten.'],
+        es: ['Estilo de Superficie UI', 'Oscuro Cl\u00e1sico (Predeterminado)', 'Liquid Glass (Transl\u00facido)', 'Elige Oscuro Cl\u00e1sico para paneles mates de alto contraste, o cambia a Liquid Glass para superficies de vidrio esmerilado y bordes luminosos.'],
+        fr: ['Style de Surface de l\u2019UI', 'Sombre Classique (Par d\u00e9faut)', 'Liquid Glass (Translucide)', 'Choisissez Sombre Classique pour des panneaux mats contrast\u00e9s, ou passez \u00e0 Liquid Glass pour des surfaces en verre d\u00e9poli et reflets lumineux.'],
+        it: ['Stile Superficie UI', 'Scuro Classico (Predefinito)', 'Liquid Glass (Traslucido)', 'Scegli Scuro Classico per pannelli opachi ad alto contrasto o passa a Liquid Glass per superfici in vetro satinato e bordi luminosi.'],
+        hu: ['UI fel\u00fclet st\u00edlusa', 'Klasszikus s\u00f6t\u00e9t (Alap\u00e9rtelmezett)', 'Liquid Glass (\u00c1ttetsz\u0151)', 'V\u00e1laszd a Klasszikus s\u00f6t\u00e9t matt fel\u00fcletet, vagy v\u00e1lts Liquid Glass \u00e1ttetsz\u0151 \u00fcvegpanelre \u00e9s f\u00e9nyes keretekre.'],
+        nl: ['UI-oppervlakstijl', 'Klassiek Donker (Standaard)', 'Liquid Glass (Transparant)', 'Kies Klassiek Donker voor matte panelen met hoog contrast, of schakel naar Liquid Glass voor matglazen panelen met lichtranden.'],
+        no: ['UI-overflatestil', 'Klassisk M\u00f8rk (Standard)', 'Liquid Glass (Gjennomskinnelig)', 'Velg Klassisk M\u00f8rk for matte paneler med h\u00f8y kontrast, eller bytt til Liquid Glass for frostet glass og lysende kanter.'],
+        pl: ['Styl Powierzchni UI', 'Klasyczny Ciemny (Domy\u015blny)', 'Liquid Glass (P\u00f3\u0142przezroczysty)', 'Wybierz Klasyczny Ciemny dla matowych paneli lub prze\u0142\u0105cz na Liquid Glass z matowym szk\u0142em i \u015bwietlistymi kraw\u0119dziami.'],
+        'pt-BR': ['Estilo de Superf\u00edcie da UI', 'Escuro Cl\u00e1ssico (Padr\u00e3o)', 'Liquid Glass (Transl\u00facido)', 'Escolha Escuro Cl\u00e1ssico para pain\u00e9is foscos de alto contraste, ou ative Liquid Glass para superf\u00edcies de vidro fosco e bordas luminosas.'],
+        'pt-PT': ['Estilo de Superf\u00edcie da UI', 'Escuro Cl\u00e1ssico (Predefinido)', 'Liquid Glass (Transl\u00facido)', 'Escolha Escuro Cl\u00e1ssico para pain\u00e9is opacos de alto contraste, ou mude para Liquid Glass para vidro fosco e reflexos luminosos.'],
+        ro: ['Stil Suprafa\u021b\u0103 UI', '\u00centunecat Clasic (Implicit)', 'Liquid Glass (Translucid)', 'Alege\u021bi \u00centunecat Clasic pentru panouri mate cu contrast ridicat sau trece\u021bi la Liquid Glass pentru panouri din sticl\u0103 mat\u0103 \u0219i contururi luminoase.'],
+        sl: ['Slog povr\u0161ine UI', 'Klasi\u010dna temna (Privzeto)', 'Liquid Glass (Prosojno)', 'Izberite Klasi\u010dno temno za mat panele z visokim kontrastom ali preklopite na Liquid Glass za motno steklo in svetle robove.'],
+        fi: ['K\u00e4ytt\u00f6liittym\u00e4n pintatyyli', 'Klassinen tumma (Oletus)', 'Liquid Glass (L\u00e4pikuultava)', 'Valitse Klassinen tumma mattapaneeleille tai vaihda Liquid Glass -tyyliin huurrelasipintoja ja valoheijastuksia varten.'],
+        sv: ['UI-ytstil', 'Klassiskt M\u00f6rkt (Standard)', 'Liquid Glass (Genomskinlig)', 'V\u00e4lj Klassiskt M\u00f6rkt f\u00f6r matta paneler med h\u00f6g kontrast, eller byt till Liquid Glass f\u00f6r frostat glas och ljusa kanter.'],
+        vi: ['Phong c\u00e1ch B\u1ec1 m\u1eb7t Giao di\u1ec7n', 'T\u1ed1i C\u1ed5 \u0111i\u1ec3n (M\u1eb7c \u0111\u1ecbnh)', 'Liquid Glass (K\u00ednh m\u1edd)', 'Ch\u1ecdn T\u1ed1i C\u1ed5 \u0111i\u1ec3n cho khung m\u1edd t\u01b0\u01a1ng ph\u1ea3n cao, ho\u1eb7c chuy\u1ec3n sang Liquid Glass cho b\u1ec1 m\u1eb7t k\u00ednh m\u1edd trong su\u1ed1t v\u00e0 vi\u1ec1n s\u00e1ng tinh t\u1ebf.'],
+        tr: ['Aray\u00fcz Y\u00fczey Stili', 'Klasik Koyu (Varsay\u0131lan)', 'Liquid Glass (Yar\u0131 Saydam)', 'Y\u00fcksek kontrastl\u0131 mat paneller i\u00e7in Klasik Koyu se\u00e7in veya buzlu cam y\u00fczeyler ve \u0131\u015f\u0131kl\u0131 kenarlar i\u00e7in Liquid Glass\u2019a ge\u00e7in.'],
+        el: ['\u03a3\u03c4\u03c5\u03bb \u0395\u03c0\u03b9\u03c6\u03ac\u03bd\u03b5\u03b9\u03b1\u03c2 UI', '\u039a\u03bb\u03b1\u03c3\u03b9\u03ba\u03cc \u03a3\u03ba\u03bf\u03cd\u03c1\u03bf (\u03a0\u03c1\u03bf\u03b5\u03c0\u03b9\u03bb\u03bf\u03b3\u03ae)', 'Liquid Glass (\u0397\u03bc\u03b9\u03b4\u03b9\u03b1\u03c6\u03b1\u03bd\u03ad\u03c2)', '\u0395\u03c0\u03b9\u03bb\u03ad\u03be\u03c4\u03b5 \u039a\u03bb\u03b1\u03c3\u03b9\u03ba\u03cc \u03a3\u03ba\u03bf\u03cd\u03c1\u03bf \u03b3\u03b9\u03b1 \u03bc\u03b1\u03c4 \u03c0\u03ac\u03bd\u03b5\u03bb \u03ae \u03b1\u03bb\u03bb\u03ac\u03be\u03c4\u03b5 \u03c3\u03b5 Liquid Glass \u03b3\u03b9\u03b1 \u03b5\u03c0\u03b9\u03c6\u03ac\u03bd\u03b5\u03b9\u03b5\u03c2 \u03c0\u03b1\u03b3\u03c9\u03bc\u03ad\u03bd\u03bf\u03c5 \u03b3\u03c5\u03b1\u03bb\u03b9\u03bf\u03cd \u03ba\u03b1\u03b9 \u03c6\u03c9\u03c4\u03b5\u03b9\u03bd\u03ac \u03c0\u03b5\u03c1\u03b9\u03b3\u03c1\u03ac\u03bc\u03bc\u03b1\u03c4\u03b1.'],
+        ru: ['\u0421\u0442\u0438\u043b\u044c \u043f\u043e\u0432\u0435\u0440\u0445\u043d\u043e\u0441\u0442\u0438 UI', '\u041a\u043b\u0430\u0441\u0441\u0438\u0447\u0435\u0441\u043a\u0438\u0439 \u0442\u0451\u043c\u043d\u044b\u0439 (\u041f\u043e \u0443\u043c\u043e\u043b\u0447\u0430\u043d\u0438\u044e)', 'Liquid Glass (\u041f\u043e\u043b\u0443\u043f\u0440\u043e\u0437\u0440\u0430\u0447\u043d\u044b\u0439)', '\u0412\u044b\u0431\u0435\u0440\u0438\u0442\u0435 \u041a\u043b\u0430\u0441\u0441\u0438\u0447\u0435\u0441\u043a\u0438\u0439 \u0442\u0451\u043c\u043d\u044b\u0439 \u0434\u043b\u044f \u043c\u0430\u0442\u043e\u0432\u044b\u0445 \u043f\u0430\u043d\u0435\u043b\u0435\u0439 \u0438\u043b\u0438 Liquid Glass \u0434\u043b\u044f \u043c\u0430\u0442\u043e\u0432\u043e\u0433\u043e \u0441\u0442\u0435\u043a\u043b\u0430 \u0441\u043e \u0441\u0432\u0435\u0442\u044f\u0449\u0438\u043c\u0438\u0441\u044f \u0433\u0440\u0430\u043d\u044f\u043c\u0438.'],
+        sr: ['Stil povr\u0161ine UI', 'Klasi\u010dni tamni (Podrazumevano)', 'Liquid Glass (Proziran)', 'Izaberite Klasi\u010dni tamni za mat panele visokog kontrasta ili Liquid Glass za matirane staklene povr\u0161ine i svetle ivice.'],
+        uk: ['\u0421\u0442\u0438\u043b\u044c \u043f\u043e\u0432\u0435\u0440\u0445\u043d\u0456 UI', '\u041a\u043b\u0430\u0441\u0438\u0447\u043d\u0438\u0439 \u0442\u0435\u043c\u043d\u0438\u0439 (\u0417\u0430 \u0437\u0430\u043c\u043e\u0432\u0447\u0443\u0432\u0430\u043d\u043d\u044f\u043c)', 'Liquid Glass (\u041d\u0430\u043f\u0456\u0432\u043f\u0440\u043e\u0437\u043e\u0440\u0438\u0439)', '\u041e\u0431\u0435\u0440\u0456\u0442\u044c \u041a\u043b\u0430\u0441\u0438\u0447\u043d\u0438\u0439 \u0442\u0435\u043c\u043d\u0438\u0439 \u0434\u043b\u044f \u043c\u0430\u0442\u043e\u0432\u0438\u0445 \u043f\u0430\u043d\u0435\u043b\u0435\u0439 \u0430\u0431\u043e Liquid Glass \u0434\u043b\u044f \u043c\u0430\u0442\u043e\u0432\u043e\u0433\u043e \u0441\u043a\u043b\u0430 \u0437\u0456 \u0441\u0432\u0456\u0442\u043b\u0438\u043c\u0438 \u043a\u0440\u0430\u044f\u043c\u0438.'],
+        he: ['\u05e1\u05d2\u05e0\u05d5\u05df \u05de\u05e9\u05d8\u05d7 \u05de\u05de\u05e9\u05e7', '\u05db\u05d4\u05d4 \u05e7\u05dc\u05d0\u05e1\u05d9 (\u05d1\u05e8\u05d9\u05e8\u05ea \u05de\u05d7\u05d3\u05dc)', 'Liquid Glass (\u05d6\u05db\u05d5\u05db\u05d9\u05ea \u05e9\u05e7\u05d5\u05e4\u05d4)', '\u05d1\u05d7\u05e8 \u05db\u05d4\u05d4 \u05e7\u05dc\u05d0\u05e1\u05d9 \u05dc\u05dc\u05d5\u05d7\u05d5\u05ea \u05de\u05d8 \u05d1\u05e0\u05d9\u05d2\u05d5\u05d3\u05d9\u05d5\u05ea \u05d2\u05d1\u05d5\u05d4\u05d4, \u05d0\u05d5 \u05e2\u05d1\u05d5\u05e8 \u05dc-Liquid Glass \u05dc\u05de\u05e9\u05d8\u05d7\u05d9 \u05d6\u05db\u05d5\u05db\u05d9\u05ea \u05d7\u05dc\u05d1\u05d9\u05ea \u05d5\u05d4\u05d1\u05e8\u05e7\u05d5\u05ea \u05e7\u05e6\u05d4.'],
+        ar: ['\u0646\u0645\u0637 \u0633\u0637\u062d \u0627\u0644\u0648\u0627\u062c\u0647\u0629', '\u062f\u0627\u0643\u0646 \u0643\u0644\u0627\u0633\u064a\u0643\u064a (\u0627\u0641\u062a\u0631\u0627\u0636\u064a)', 'Liquid Glass (\u0632\u062c\u0627\u062c \u0634\u0641\u0627\u0641)', '\u0627\u062e\u062a\u0631 \u062f\u0627\u0643\u0646 \u0643\u0644\u0627\u0633\u064a\u0643\u064a \u0644\u0644\u0648\u062d\u0627\u062a \u0627\u0644\u0645\u0637\u0641\u064a\u0629\u060c \u0623\u0648 \u0627\u0646\u062a\u0642\u0644 \u0625\u0644\u0649 Liquid Glass \u0644\u0623\u0633\u0637\u062d \u0632\u062c\u0627\u062c\u064a\u0629 \u0634\u0641\u0627\u0641\u0629 \u0648\u062d\u0648\u0627\u0641 \u0645\u0636\u064a\u0626\u0629.'],
+        ko: ['UI \ud45c\uba74 \uc2a4\ud0c0\uc77c', '\ud074\ub798\uc2dd \ub2e4\ud06c (\uae30\ubcf8\uac12)', 'Liquid Glass (\ubc18\ud22c\uba85 \uc720\ub9ac)', '\uace0\ub300\ube44 \ubb34\uad11 \ud328\ub110\uc740 \ud074\ub798\uc2dd \ub2e4\ud06c\ub97c, \ubc18\ud22c\uba85 \uc720\ub9ac \uc9c8\uac10\uacfc \uc740\uc740\ud55c \ud14c\ub450\ub9ac \uad11\ud0dd\uc740 Liquid Glass\ub97c \uc120\ud0dd\ud558\uc138\uc694.'],
+        'zh-CN': ['\u754c\u9762\u8d28\u611f\u98ce\u683c', '\u7ecf\u5178\u6df1\u8272\uff08\u9ed8\u8ba4\uff09', 'Liquid Glass\uff08\u6db2\u6001\u73bb\u7483\uff09', '\u9009\u62e9\u7ecf\u5178\u6df1\u8272\u4ee5\u83b7\u5f97\u9ad8\u5bf9\u6bd4\u5ea6\u78e8\u7802\u9762\u677f\uff0c\u6216\u5207\u6362\u5230 Liquid Glass \u4f53\u9a8c\u534a\u900f\u660e\u6db2\u6001\u73bb\u7483\u4e0e\u9ad8\u5149\u8fb9\u6846\u3002'],
+        'zh-TW': ['\u4ecb\u9762\u8cea\u611f\u98a8\u683c', '\u7d93\u5178\u6df1\u8272\uff08\u9810\u8a2d\uff09', 'Liquid Glass\uff08\u6db2\u614b\u73bb\u7483\uff09', '\u9078\u64c7\u7d93\u5178\u6df1\u8272\u4ee5\u7372\u5f97\u9ad8\u5c0d\u6bd4\u9727\u9762\u9762\u677f\uff0c\u6216\u5207\u63db\u81f3 Liquid Glass \u9ad4\u9a57\u534a\u900f\u660e\u6db2\u614b\u73bb\u7483\u8207\u9ad8\u5149\u908a\u6846\u3002'],
+        ja: ['UI\u30b5\u30fc\u30d5\u30a7\u30b9\u30b9\u30bf\u30a4\u30eb', '\u30af\u30e9\u30b7\u30c3\u30af\u30c0\u30fc\u30af\uff08\u6a19\u6e96\uff09', 'Liquid Glass\uff08\u534a\u900f\u660e\u30ac\u30e9\u30b9\uff09', '\u9ad8\u30b3\u30f3\u30c8\u30e9\u30b9\u30c8\u306a\u30de\u30c3\u30c8\u8868\u793a\u306f\u30af\u30e9\u30b7\u30c3\u30af\u30c0\u30fc\u30af\u3001\u3059\u308a\u30ac\u30e9\u30b9\u3068\u5149\u6ca2\u30a8\u30c3\u30b8\u306f Liquid Glass \u3092\u9078\u629e\u3067\u304d\u307e\u3059\u3002'],
+        hi: ['UI \u0938\u0924\u0939 \u0936\u0948\u0932\u0940', '\u0915\u094d\u0932\u093e\u0938\u093f\u0915 \u0921\u093e\u0930\u094d\u0915 (\u0921\u093f\u092b\u093c\u0949\u0932\u094d\u091f)', 'Liquid Glass (\u092a\u093e\u0930\u092d\u093e\u0938\u0940 \u0915\u093e\u0902\u091a)', '\u0939\u093e\u0908-\u0915\u0949\u0928\u094d\u091f\u094d\u0930\u093e\u0938\u094d\u091f \u092e\u0948\u091f \u092a\u0948\u0928\u0932 \u0915\u0947 \u0932\u093f\u090f \u0915\u094d\u0932\u093e\u0938\u093f\u0915 \u0921\u093e\u0930\u094d\u0915 \u091a\u0941\u0928\u0947\u0902 \u092f\u093e \u092b\u094d\u0930\u0949\u0938\u094d\u091f\u0947\u0921 \u0917\u094d\u0932\u093e\u0938 \u0915\u0947 \u0932\u093f\u090f Liquid Glass \u092a\u0930 \u0938\u094d\u0935\u093f\u091a \u0915\u0930\u0947\u0902\u0964'],
+        bn: ['UI \u09b8\u09be\u09b0\u09ab\u09c7\u09b8 \u09b8\u09cd\u099f\u09be\u0987\u09b2', '\u0995\u09cd\u09b2\u09be\u09b8\u09bf\u0995 \u09a1\u09be\u09b0\u09cd\u0995 (\u09a1\u09bf\u09ab\u09b2\u09cd\u099f)', 'Liquid Glass (\u0985\u09b0\u09cd\u09a7\u09b8\u09cd\u09ac\u099a\u09cd\u099b \u0995\u09be\u0981\u099a)', '\u09ae\u09cd\u09af\u09be\u099f \u09aa\u09cd\u09af\u09be\u09a8\u09c7\u09b2\u09c7\u09b0 \u099c\u09a8\u09cd\u09af \u0995\u09cd\u09b2\u09be\u09b8\u09bf\u0995 \u09a1\u09be\u09b0\u09cd\u0995 \u09ac\u09c7\u099b\u09c7 \u09a8\u09bf\u09a8 \u0985\u09a5\u09ac\u09be \u09ab\u09cd\u09b0\u09b8\u09cd\u099f\u09c7\u09a1 \u0997\u09cd\u09b2\u09be\u09b8\u09c7\u09b0 \u099c\u09a8\u09cd\u09af Liquid Glass \u099a\u09be\u09b2\u09c1 \u0995\u09b0\u09c1\u09a8\u0964'],
+        ur: ['UI \u0633\u0637\u062d \u06a9\u0627 \u0627\u0646\u062f\u0627\u0632', '\u06a9\u0644\u0627\u0633\u06a9 \u0688\u0627\u0631\u06a9 (\u0688\u06cc\u0641\u0627\u0644\u0679)', 'Liquid Glass (\u0634\u0641\u0627\u0641 \u0634\u06cc\u0634\u06c1)', '\u0645\u06cc\u0679 \u067e\u06cc\u0646\u0644\u0632 \u06a9\u06d2 \u0644\u06cc\u06d2 \u06a9\u0644\u0627\u0633\u06a9 \u0688\u0627\u0631\u06a9 \u0645\u0646\u062a\u062e\u0628 \u06a9\u0631\u06cc\u06ba \u06cc\u0627 \u0634\u0641\u0627\u0641 \u0634\u06cc\u0634\u06d2 \u06a9\u06d2 \u0644\u06cc\u06d2 Liquid Glass \u067e\u0631 \u0633\u0648\u0626\u0686 \u06a9\u0631\u06cc\u06ba\u06d4'],
+        fa: ['\u0633\u0628\u06a9 \u0633\u0637\u062d \u0631\u0627\u0628\u0637', '\u062a\u0627\u0631\u06cc\u06a9 \u06a9\u0644\u0627\u0633\u06cc\u06a9 (\u067e\u06cc\u0634\u200c\u0641\u0631\u0636)', 'Liquid Glass (\u0634\u06cc\u0634\u0647 \u0645\u0627\u062a)', '\u0628\u0631\u0627\u06cc \u067e\u0646\u0644\u200c\u0647\u0627\u06cc \u0645\u0627\u062a \u062a\u0627\u0631\u06cc\u06a9 \u06a9\u0644\u0627\u0633\u06cc\u06a9 \u0631\u0627 \u0627\u0646\u062a\u062e\u0627\u0628 \u06a9\u0646\u06cc\u062f \u06cc\u0627 \u0628\u0631\u0627\u06cc \u0633\u0637\u0648\u062d \u0634\u06cc\u0634\u0647\u200c\u0627\u06cc \u0634\u0641\u0627\u0641 \u0628\u0647 Liquid Glass \u0628\u0631\u0648\u06cc\u062f.'],
+        id: ['Gaya Permukaan UI', 'Gelap Klasik (Default)', 'Liquid Glass (Transparan)', 'Pilih Gelap Klasik untuk panel matte kontras tinggi, atau beralih ke Liquid Glass untuk permukaan kaca buram dengan kilau tepi.'],
+        ms: ['Gaya Permukaan UI', 'Gelap Klasik (Lalai)', 'Liquid Glass (Lut Cahaya)', 'Pilih Gelap Klasik untuk panel matte kontras tinggi, atau tukar ke Liquid Glass untuk permukaan kaca berkabus dan tepi bercahaya.'],
+        fil: ['Istilo ng UI Surface', 'Classic Dark (Default)', 'Liquid Glass (Translucent)', 'Piliin ang Classic Dark para sa matte panels, o lumipat sa Liquid Glass para sa translucent frosted glass at makintab na gilid.'],
+        th: ['\u0e2a\u0e44\u0e15\u0e25\u0e4c\u0e1e\u0e37\u0e49\u0e19\u0e1c\u0e34\u0e27 UI', '\u0e21\u0e37\u0e14\u0e04\u0e25\u0e32\u0e2a\u0e2a\u0e34\u0e01 (\u0e04\u0e48\u0e32\u0e40\u0e23\u0e34\u0e48\u0e21\u0e15\u0e49\u0e19)', 'Liquid Glass (\u0e01\u0e23\u0e30\u0e08\u0e01\u0e42\u0e1b\u0e23\u0e48\u0e07\u0e41\u0e2a\u0e07)', '\u0e40\u0e25\u0e37\u0e2d\u0e01\u0e21\u0e37\u0e14\u0e04\u0e25\u0e32\u0e2a\u0e2a\u0e34\u0e01\u0e2a\u0e33\u0e2b\u0e23\u0e31\u0e1a\u0e41\u0e1c\u0e07\u0e1c\u0e34\u0e27\u0e14\u0e49\u0e32\u0e19 \u0e2b\u0e23\u0e37\u0e2d\u0e40\u0e1b\u0e25\u0e35\u0e48\u0e22\u0e19\u0e40\u0e1b\u0e47\u0e19 Liquid Glass \u0e2a\u0e33\u0e2b\u0e23\u0e31\u0e1a\u0e1c\u0e34\u0e27\u0e01\u0e23\u0e30\u0e08\u0e01\u0e1d\u0e49\u0e32\u0e42\u0e1b\u0e23\u0e48\u0e07\u0e41\u0e2a\u0e07\u0e41\u0e25\u0e30\u0e02\u0e2d\u0e1a\u0e40\u0e23\u0e37\u0e2d\u0e07\u0e41\u0e2a\u0e07'],
+        bg: ['\u0421\u0442\u0438\u043b \u043d\u0430 \u043f\u043e\u0432\u044a\u0440\u0445\u043d\u043e\u0441\u0442\u0442\u0430 UI', '\u041a\u043b\u0430\u0441\u0438\u0447\u0435\u0441\u043a\u0438 \u0442\u044a\u043c\u0435\u043d (\u041f\u043e \u043f\u043e\u0434\u0440\u0430\u0437\u0431\u0438\u0440\u0430\u043d\u0435)', 'Liquid Glass (\u041f\u043e\u043b\u0443\u043f\u0440\u043e\u0437\u0440\u0430\u0447\u0435\u043d)', '\u0418\u0437\u0431\u0435\u0440\u0435\u0442\u0435 \u041a\u043b\u0430\u0441\u0438\u0447\u0435\u0441\u043a\u0438 \u0442\u044a\u043c\u0435\u043d \u0437\u0430 \u043c\u0430\u0442\u043e\u0432\u0438 \u043f\u0430\u043d\u0435\u043b\u0438 \u0438\u043b\u0438 Liquid Glass \u0437\u0430 \u043c\u0430\u0442\u0438\u0440\u0430\u043d\u043e \u0441\u0442\u044a\u043a\u043b\u043e \u0438 \u0441\u0432\u0435\u0442\u043b\u0438 \u0440\u044a\u0431\u043e\u0432\u0435.'],
+        hr: ['Stil povr\u0161ine su\u010delja', 'Klasi\u010dni tamni (Zadano)', 'Liquid Glass (Prozirno staklo)', 'Odaberite Klasi\u010dni tamni za mat panele visokog kontrasta ili Liquid Glass za matirane staklene povr\u0161ine i svijetle rubove.'],
+        sk: ['\u0160t\u00fdl povrchu UI', 'Klasick\u00fd tmav\u00fd (Predvolen\u00e9)', 'Liquid Glass (Priesvitn\u00fd)', 'Vyberte Klasick\u00fd tmav\u00fd pre matn\u00e9 panely alebo prepnite na Liquid Glass pre priesvitn\u00e9 sklenen\u00e9 plochy a sveteln\u00e9 okraje.'],
+        sw: ['Mtindo wa Uso wa UI', 'Giza la Kawaida (Chaguo-msingi)', 'Liquid Glass (Kioo Kinachopenyeza)', 'Chagua Giza la Kawaida kwa paneli za kawaida, au badili hadi Liquid Glass kwa paneli za kioo chenye mng\u2019ao wa pembeni.']
+    };
+
+    for (var v232GlassLang in V232_LIQUID_GLASS_EXTRA) {
+        if (Object.prototype.hasOwnProperty.call(V232_LIQUID_GLASS_EXTRA, v232GlassLang) && TRANSLATIONS[v232GlassLang]) {
+            var v232GlassArr = V232_LIQUID_GLASS_EXTRA[v232GlassLang];
+            for (var v232GlassIdx = 0; v232GlassIdx < V232_LIQUID_GLASS_KEYS.length; v232GlassIdx++) {
+                if (typeof v232GlassArr[v232GlassIdx] === 'string') {
+                    TRANSLATIONS[v232GlassLang][V232_LIQUID_GLASS_KEYS[v232GlassIdx]] = v232GlassArr[v232GlassIdx];
+                }
+            }
+        }
+    }
+
+    var V232_SPORTS_HUB_KEYS = [
+        'home_sports_shelf_title',
+        'home_sports_live_now',
+        'home_sports_starts_at',
+        'home_sports_live_broadcast',
+        'home_sports_min_left',
+        'home_sports_in_min',
+        'home_sports_tuned_upcoming'
+    ];
+
+    var V232_SPORTS_HUB_EXTRA = {
+        en: ['Live Sports & Events', 'LIVE', 'Starts {t}', 'Live Sports Channel', '{n}m left', 'in {n}m', 'Starts {t} \u2014 tuned to {ch}'],
+        af: ['Regstreekse Sport & Geleenthede', 'REGSTREEKS', 'Begin {t}', 'Regstreekse Sportkanaal', '{n}m oor', 'oor {n}m', 'Begin {t} \u2014 ingestem op {ch}'],
+        ca: ['Esports i Esdeveniments en Directe', 'EN DIRECTE', 'Comen\u00e7a {t}', 'Canal d\u2019Esports en Directe', 'Queden {n}m', 'en {n}m', 'Comen\u00e7a {t} \u2014 sintonitzat a {ch}'],
+        cs: ['\u017div\u00fd sport a ud\u00e1losti', '\u017dIV\u011a', 'Za\u010d\u00edn\u00e1 {t}', '\u017div\u00fd sportovn\u00ed kan\u00e1l', 'Zb\u00fdv\u00e1 {n}m', 'za {n}m', 'Za\u010d\u00edn\u00e1 {t} \u2014 nalad\u011bno {ch}'],
+        da: ['Live Sport & Begivenheder', 'LIVE', 'Starter {t}', 'Live Sportskanal', '{n}m tilbage', 'om {n}m', 'Starter {t} \u2014 skiftet til {ch}'],
+        de: ['Live-Sport & Events', 'LIVE', 'Startet {t}', 'Live-Sportkanal', 'Noch {n} Min.', 'in {n} Min.', 'Startet {t} \u2014 umgeschaltet auf {ch}'],
+        es: ['Deportes y Eventos en Vivo', 'EN VIVO', 'Empieza {t}', 'Canal Deportivo en Vivo', 'Faltan {n}m', 'en {n}m', 'Empieza {t} \u2014 sintonizado en {ch}'],
+        fr: ['Sports & \u00c9v\u00e9nements en Direct', 'EN DIRECT', 'D\u00e9but {t}', 'Cha\u00eene Sport en Direct', '{n}m restantes', 'dans {n}m', 'D\u00e9but {t} \u2014 bascul\u00e9 sur {ch}'],
+        it: ['Sport ed Eventi Live', 'LIVE', 'Inizia {t}', 'Canale Sportivo Live', '{n}m rimasti', 'tra {n}m', 'Inizia {t} \u2014 sintonizzato su {ch}'],
+        hu: ['\u00c9l\u0151 Sportok \u00e9s Esem\u00e9nyek', '\u00c9L\u0150', 'Kezd\u00e9s {t}', '\u00c9l\u0151 Sportcsatorna', '{n}p van h\u00e1tra', '{n}p m\u00falva', 'Kezd\u00e9s {t} \u2014 csatorna: {ch}'],
+        nl: ['Live Sport & Evenementen', 'LIVE', 'Begint {t}', 'Live Sportkanaal', 'Nog {n}m', 'over {n}m', 'Begint {t} \u2014 afgestemd op {ch}'],
+        no: ['Direktesport & Arrangementer', 'DIREKTE', 'Starter {t}', 'Direkte Sportskanal', '{n}m igjen', 'om {n}m', 'Starter {t} \u2014 byttet til {ch}'],
+        pl: ['Sport i Wydarzenia na \u017bywo', 'NA \u017bYWO', 'Start {t}', 'Kana\u0142 Sportowy na \u017bywo', 'Zosta\u0142o {n}m', 'za {n}m', 'Start {t} \u2014 prze\u0142\u0105czono na {ch}'],
+        'pt-BR': ['Esportes e Eventos ao Vivo', 'AO VIVO', 'Come\u00e7a {t}', 'Canal de Esportes ao Vivo', 'Faltam {n}m', 'em {n}m', 'Come\u00e7a {t} \u2014 sintonizado em {ch}'],
+        'pt-PT': ['Desporto e Eventos em Direto', 'EM DIRETO', 'Come\u00e7a {t}', 'Canal de Desporto em Direto', 'Faltam {n}m', 'em {n}m', 'Come\u00e7a {t} \u2014 sintonizado em {ch}'],
+        ro: ['Sport \u0219i Evenimente Live', 'LIVE', '\u00cencepe {t}', 'Canal Sportiv Live', '{n}m r\u0103mase', '\u00een {n}m', '\u00cencepe {t} \u2014 comutat pe {ch}'],
+        sl: ['\u0160port in dogodki v \u017eivo', 'V \u017dIVO', 'Za\u010detek {t}', '\u0160portni kanal v \u017eivo', '\u0160e {n}m', '\u010dez {n}m', 'Za\u010detek {t} \u2014 preklop na {ch}'],
+        fi: ['Live-urheilu ja tapahtumat', 'LIVE', 'Alkaa {t}', 'Live-urheilukanava', '{n} min j\u00e4ljell\u00e4', '{n} min p\u00e4\u00e4st\u00e4', 'Alkaa {t} \u2014 kanava {ch}'],
+        sv: ['Livesport & Evenemang', 'LIVE', 'B\u00f6rjar {t}', 'Livesportkanal', '{n}m kvar', 'om {n}m', 'B\u00f6rjar {t} \u2014 bytte till {ch}'],
+        vi: ['Th\u1ec3 thao & S\u1ef1 ki\u1ec7n Tr\u1ef1c ti\u1ebfp', 'TR\u1ef0C TI\u1ebeP', 'B\u1eaft \u0111\u1ea7u {t}', 'K\u00eanh Th\u1ec3 thao Tr\u1ef1c ti\u1ebfp', 'C\u00f2n {n}p', 'sau {n}p', 'B\u1eaft \u0111\u1ea7u {t} \u2014 \u0111\u00e3 m\u1edf {ch}'],
+        tr: ['Canl\u0131 Spor ve Etkinlikler', 'CANLI', 'Ba\u015flang\u0131\u00e7 {t}', 'Canl\u0131 Spor Kanal\u0131', '{n} dk kald\u0131', '{n} dk sonra', 'Ba\u015flang\u0131\u00e7 {t} \u2014 {ch} a\u00e7\u0131ld\u0131'],
+        el: ['\u0396\u03c9\u03bd\u03c4\u03b1\u03bd\u03ac \u0391\u03b8\u03bb\u03b7\u03c4\u03b9\u03ba\u03ac & \u0393\u03b5\u03b3\u03bf\u03bd\u03cc\u03c4\u03b1', 'LIVE', '\u0388\u03bd\u03b1\u03c1\u03be\u03b7 {t}', '\u0396\u03c9\u03bd\u03c4\u03b1\u03bd\u03cc \u0391\u03b8\u03bb\u03b7\u03c4\u03b9\u03ba\u03cc \u039a\u03b1\u03bd\u03ac\u03bb\u03b9', '{n}\u03bb \u03b1\u03c0\u03bf\u03bc\u03ad\u03bd\u03bf\u03c5\u03bd', '\u03c3\u03b5 {n}\u03bb', '\u0388\u03bd\u03b1\u03c1\u03be\u03b7 {t} \u2014 \u03c3\u03c5\u03bd\u03c4\u03bf\u03bd\u03af\u03c3\u03c4\u03b7\u03ba\u03b5 \u03c3\u03c4\u03bf {ch}'],
+        ru: ['\u0421\u043f\u043e\u0440\u0442 \u0438 \u0441\u043e\u0431\u044b\u0442\u0438\u044f \u0432 \u044d\u0444\u0438\u0440\u0435', '\u042d\u0424\u0418\u0420', '\u041d\u0430\u0447\u0430\u043b\u043e {t}', '\u0421\u043f\u043e\u0440\u0442\u0438\u0432\u043d\u044b\u0439 \u043a\u0430\u043d\u0430\u043b', '\u041e\u0441\u0442. {n} \u043c\u0438\u043d', '\u0447\u0435\u0440\u0435\u0437 {n} \u043c\u0438\u043d', '\u041d\u0430\u0447\u0430\u043b\u043e {t} \u2014 \u0432\u043a\u043b\u044e\u0447\u0451\u043d {ch}'],
+        sr: ['Sport i Doga\u0111aji U\u017eivo', 'U\u017dIVO', 'Po\u010dinje {t}', 'Sportski Kanal U\u017eivo', 'Jo\u0161 {n}m', 'za {n}m', 'Po\u010dinje {t} \u2014 preba\u010deno na {ch}'],
+        uk: ['\u0421\u043f\u043e\u0440\u0442 \u0456 \u043f\u043e\u0434\u0456\u0457 \u043d\u0430\u0436\u0438\u0432\u043e', '\u041d\u0410\u0416\u0418\u0412\u041e', '\u041f\u043e\u0447\u0430\u0442\u043e\u043a {t}', '\u0421\u043f\u043e\u0440\u0442\u0438\u0432\u043d\u0438\u0439 \u043a\u0430\u043d\u0430\u043b', '\u0417\u0430\u043b\u0438\u0448. {n}\u0445\u0432', '\u0447\u0435\u0440\u0435\u0437 {n}\u0445\u0432', '\u041f\u043e\u0447\u0430\u0442\u043e\u043a {t} \u2014 \u0443\u0432\u0456\u043c\u043a\u043d\u0435\u043d\u043e {ch}'],
+        he: ['\u05e1\u05e4\u05d5\u05e8\u05d8 \u05d5\u05d0\u05d9\u05e8\u05d5\u05e2\u05d9\u05dd \u05d1\u05e9\u05d9\u05d3\u05d5\u05e8 \u05d7\u05d9', '\u05e9\u05d9\u05d3\u05d5\u05e8 \u05d7\u05d9', '\u05de\u05ea\u05d7\u05d9\u05dc {t}', '\u05e2\u05e8\u05d5\u05e5 \u05e1\u05e4\u05d5\u05e8\u05d8 \u05d7\u05d9', '\u05e0\u05d5\u05ea\u05e8\u05d5 {n} \u05d3\u05e7\u05f3', '\u05d1\u05e2\u05d5\u05d3 {n} \u05d3\u05e7\u05f3', '\u05de\u05ea\u05d7\u05d9\u05dc {t} \u2014 \u05de\u05d5\u05e2\u05d1\u05e8 \u05dc-{ch}'],
+        ar: ['\u0627\u0644\u0631\u064a\u0627\u0636\u0629 \u0648\u0627\u0644\u0623\u062d\u062f\u0627\u062b \u0627\u0644\u0645\u0628\u0627\u0634\u0631\u0629', '\u0645\u0628\u0627\u0634\u0631', '\u064a\u0628\u062f\u0623 {t}', '\u0642\u0646\u0627\u0629 \u0631\u064a\u0627\u0636\u064a\u0629 \u0645\u0628\u0627\u0634\u0631\u0629', '\u0645\u062a\u0628\u0642\u064a {n} \u062f', '\u062e\u0644\u0627\u0644 {n} \u062f', '\u064a\u0628\u062f\u0623 {t} \u2014 \u062a\u0645 \u0641\u062a\u062d {ch}'],
+        ko: ['\uc2e4\uc2dc\uac04 \uc2a4\ud3ec\uce20 \ubc0f \uc774\ubca4\ud2b8', 'LIVE', '{t} \uc2dc\uc791', '\uc2e4\uc2dc\uac04 \uc2a4\ud3ec\uce20 \ucc44\ub110', '{n}\ubd84 \ub0a8\uc74c', '{n}\ubd84 \ud6c4', '{t} \uc2dc\uc791 \u2014 {ch} \uc7ac\uc0dd'],
+        'zh-CN': ['\u4f53\u80b2\u8d5b\u4e8b\u4e0e\u76f4\u64ad', '\u76f4\u64ad', '{t} \u5f00\u59cb', '\u4f53\u80b2\u76f4\u64ad\u9891\u9053', '\u5269\u4f59 {n} \u5206\u949f', '{n} \u5206\u949f\u540e', '{t} \u5f00\u59cb \u2014 \u5df2\u5207\u6362\u81f3 {ch}'],
+        'zh-TW': ['\u9ad4\u80b2\u8cfd\u4e8b\u8207\u76f4\u64ad', '\u76f4\u64ad', '{t} \u958b\u59cb', '\u9ad4\u80b2\u76f4\u64ad\u983b\u9053', '\u5269\u9918 {n} \u5206\u9418', '{n} \u5206\u9418\u5f8c', '{t} \u958b\u59cb \u2014 \u5df2\u5207\u63db\u81f3 {ch}'],
+        ja: ['\u30e9\u30a4\u30d6\u30b9\u30dd\u30fc\u30c4\uff06\u30a4\u30d9\u30f3\u30c8', 'LIVE', '{t} \u958b\u59cb', '\u30b9\u30dd\u30fc\u30c4\u751f\u4e2d\u7d99', '\u6b8b\u308a{n}\u5206', '{n}\u5206\u5f8c', '{t} \u958b\u59cb \u2014 {ch} \u306b\u5207\u66ff'],
+        hi: ['\u0932\u093e\u0907\u0935 \u0916\u0947\u0932 \u0914\u0930 \u0907\u0935\u0947\u0902\u091f\u094d\u0938', 'LIVE', '{t} \u092a\u0930 \u0936\u0941\u0930\u0942', '\u0932\u093e\u0907\u0935 \u0938\u094d\u092a\u094b\u0930\u094d\u091f\u094d\u0938 \u091a\u0948\u0928\u0932', '{n} \u092e\u093f\u0928\u091f \u0936\u0947\u0937', '{n} \u092e\u093f\u0928\u091f \u092e\u0947\u0902', '{t} \u092a\u0930 \u0936\u0941\u0930\u0942 \u2014 {ch} \u091a\u093e\u0932\u0942'],
+        bn: ['\u09b2\u09be\u0987\u09ad \u0996\u09c7\u09b2\u09be \u0993 \u0987\u09ad\u09c7\u09a8\u09cd\u099f', 'LIVE', '\u09b6\u09c1\u09b0\u09c1 {t}', '\u09b2\u09be\u0987\u09ad \u09b8\u09cd\u09aa\u09cb\u09b0\u09cd\u099f\u09b8 \u099a\u09cd\u09af\u09be\u09a8\u09c7\u09b2', '{n} \u09ae\u09bf\u09a8\u09bf\u099f \u09ac\u09be\u0995\u09bf', '{n} \u09ae\u09bf\u09a8\u09bf\u099f \u09aa\u09b0', '\u09b6\u09c1\u09b0\u09c1 {t} \u2014 {ch} \u099a\u09be\u09b2\u09c1'],
+        ur: ['\u0644\u0627\u0626\u06cc\u0648 \u06a9\u06be\u06cc\u0644 \u0627\u0648\u0631 \u0627\u06cc\u0648\u0646\u0679\u0633', '\u0644\u0627\u0626\u06cc\u0648', '\u0634\u0631\u0648\u0639 {t}', '\u0644\u0627\u0626\u06cc\u0648 \u0627\u0633\u067e\u0648\u0631\u0679\u0633 \u0686\u06cc\u0646\u0644', '{n} \u0645\u0646\u0679 \u0628\u0627\u0642\u06cc', '{n} \u0645\u0646\u0679 \u0645\u06cc\u06ba', '\u0634\u0631\u0648\u0639 {t} \u2014 {ch} \u0686\u0644\u0627\u06cc\u0627 \u06af\u06cc\u0627'],
+        fa: ['\u0648\u0631\u0632\u0634 \u0648 \u0631\u0648\u06cc\u062f\u0627\u062f\u0647\u0627\u06cc \u0632\u0646\u062f\u0647', '\u0632\u0646\u062f\u0647', '\u0634\u0631\u0648\u0639 {t}', '\u0634\u0628\u06a9\u0647 \u0648\u0631\u0632\u0634\u06cc \u0632\u0646\u062f\u0647', '{n} \u062f\u0642\u06cc\u0642\u0647 \u0645\u0627\u0646\u062f\u0647', '\u062a\u0627 {n} \u062f\u0642\u06cc\u0642\u0647', '\u0634\u0631\u0648\u0639 {t} \u2014 \u067e\u062e\u0634 {ch}'],
+        id: ['Olahraga & Acara Langsung', 'LIVE', 'Mulai {t}', 'Saluran Olahraga Langsung', 'Sisa {n}m', 'dalam {n}m', 'Mulai {t} \u2014 beralih ke {ch}'],
+        ms: ['Sukan & Acara Langsung', 'LANGSUNG', 'Mula {t}', 'Saluran Sukan Langsung', 'Baki {n}m', 'dalam {n}m', 'Mula {t} \u2014 ditukar ke {ch}'],
+        fil: ['Live na Sports at Events', 'LIVE', 'Magsisimula {t}', 'Live Sports Channel', '{n}m natitira', 'sa {n}m', 'Magsisimula {t} \u2014 binuksan ang {ch}'],
+        th: ['\u0e01\u0e35\u0e2c\u0e32\u0e2a\u0e14\u0e41\u0e25\u0e30\u0e01\u0e34\u0e08\u0e01\u0e23\u0e23\u0e21', '\u0e2a\u0e14', '\u0e40\u0e23\u0e34\u0e48\u0e21 {t}', '\u0e0a\u0e48\u0e2d\u0e07\u0e01\u0e35\u0e2c\u0e32\u0e2a\u0e14', '\u0e40\u0e2b\u0e25\u0e37\u0e2d {n} \u0e19\u0e32\u0e17\u0e35', '\u0e43\u0e19 {n} \u0e19\u0e32\u0e17\u0e35', '\u0e40\u0e23\u0e34\u0e48\u0e21 {t} \u2014 \u0e40\u0e1b\u0e34\u0e14\u0e0a\u0e48\u0e2d\u0e07 {ch}'],
+        bg: ['\u0421\u043f\u043e\u0440\u0442 \u0438 \u0441\u044a\u0431\u0438\u0442\u0438\u044f \u043d\u0430 \u0436\u0438\u0432\u043e', '\u041d\u0410 \u0416\u0418\u0412\u041e', '\u041d\u0430\u0447\u0430\u043b\u043e {t}', '\u0421\u043f\u043e\u0440\u0442\u0435\u043d \u043a\u0430\u043d\u0430\u043b \u043d\u0430 \u0436\u0438\u0432\u043e', '\u041e\u0441\u0442\u0430\u0432\u0430\u0442 {n}\u043c', '\u0441\u043b\u0435\u0434 {n}\u043c', '\u041d\u0430\u0447\u0430\u043b\u043e {t} \u2014 \u043f\u0443\u0441\u043d\u0430\u0442 {ch}'],
+        hr: ['Sport i Doga\u0111aji U\u017eivo', 'U\u017dIVO', 'Po\u010dinje {t}', 'Sportski Kanal U\u017eivo', 'Jo\u0161 {n}m', 'za {n}m', 'Po\u010dinje {t} \u2014 preba\u010deno na {ch}'],
+        sk: ['\u017div\u00fd \u0161port a udalosti', 'NA\u017dIVO', 'Za\u010d\u00edna {t}', '\u017div\u00fd \u0161portov\u00fd kan\u00e1l', 'Zost\u00e1va {n}m', 'o {n}m', 'Za\u010d\u00edna {t} \u2014 naladen\u00e9 {ch}'],
+        sw: ['Michezo na Matukio Mubashara', 'MUBASHARA', 'Inaanza {t}', 'Kituo cha Michezo Mubashara', 'Dakika {n} zimebaki', 'baada ya dak {n}', 'Inaanza {t} \u2014 umefungua {ch}']
+    };
+
+    for (var v232SpLang in V232_SPORTS_HUB_EXTRA) {
+        if (Object.prototype.hasOwnProperty.call(V232_SPORTS_HUB_EXTRA, v232SpLang) && TRANSLATIONS[v232SpLang]) {
+            var v232SpArr = V232_SPORTS_HUB_EXTRA[v232SpLang];
+            for (var v232SpIdx = 0; v232SpIdx < V232_SPORTS_HUB_KEYS.length; v232SpIdx++) {
+                if (typeof v232SpArr[v232SpIdx] === 'string') {
+                    TRANSLATIONS[v232SpLang][V232_SPORTS_HUB_KEYS[v232SpIdx]] = v232SpArr[v232SpIdx];
+                }
+            }
+        }
+    }
+
     var V228_VOD_DETAILS_KEYS = [
         'vod_details_open',
         'vod_details_episodes',
@@ -23540,6 +23671,205 @@ startup_guide: 'Fungua Mwongozo Mkuu',
             var proKey = v230ProKeys[v230ProK];
             if (typeof TRANSLATIONS[v230ProCode][proKey] !== 'string') {
                 TRANSLATIONS[v230ProCode][proKey] = V230_PRO_SETTINGS_EN[proKey];
+            }
+        }
+    }
+
+    var V232_AMBIENT_REMOTE_EN = {
+        ambient_timeout_label: 'OLED Ambient Screensaver',
+        ambient_timeout_off: 'Off',
+        ambient_timeout_2: '2 Minutes',
+        ambient_timeout_5: '5 Minutes (Default)',
+        ambient_timeout_10: '10 Minutes',
+        ambient_timeout_hint: 'Fades into a burn-in-safe drifting clock & now-playing screen when paused, idle, or listening to Radio channels.',
+        osd_qa_ambient: 'Ambient',
+        ambient_badge_idle: 'OLED AMBIENT',
+        ambient_badge_paused: 'OLED AMBIENT \u2022 PAUSED',
+        ambient_badge_radio: 'RADIO MODE',
+        ambient_now_playing: 'NOW PLAYING',
+        ambient_listening_radio: 'LISTENING TO RADIO',
+        ambient_paused_label: 'PAUSED',
+        ambient_radio_sub: 'Audio continues playing while screen dims to protect OLED',
+        ambient_paused_sub: 'Playback paused \u2014 press any key to resume view',
+        ambient_idle_sub: 'Screen dimmed to protect your display',
+        ambient_wake_hint: 'Press any button to wake screen',
+        remote_vol_label: 'Volume',
+        remote_muted: 'Muted',
+        remote_unmuted: 'Unmuted',
+        remote_search_toast: 'Phone Search: {query}',
+        remote_channel_not_found: 'Channel not found in active catalog'
+    };
+
+    var V232_AMBIENT_REMOTE_OVERRIDES = {
+        ar: {
+            ambient_timeout_label: '\u0634\u0627\u0634\u0629 \u0627\u0644\u062a\u0648\u0642\u0641 OLED \u0627\u0644\u0645\u062d\u064a\u0637\u064a\u0629',
+            ambient_timeout_off: '\u0625\u064a\u0642\u0627\u0641',
+            ambient_timeout_2: '\u062f\u0642\u064a\u0642\u062a\u0627\u0646',
+            ambient_timeout_5: '5 \u062f\u0642\u0627\u0626\u0642 (\u0627\u0641\u062a\u0631\u0627\u0636\u064a)',
+            ambient_timeout_10: '10 \u062f\u0642\u0627\u0626\u0642',
+            ambient_timeout_hint: '\u064a\u0639\u0631\u0636 \u0633\u0627\u0639\u0629 \u0645\u062a\u062d\u0631\u0643\u0629 \u062e\u0627\u0641\u062a\u0629 \u0644\u062d\u0645\u0627\u064a\u0629 \u0634\u0627\u0634\u0627\u062a OLED \u0639\u0646\u062f \u0627\u0644\u0625\u064a\u0642\u0627\u0641 \u0627\u0644\u0645\u0624\u0642\u062a \u0623\u0648 \u0627\u0644\u0627\u0633\u062a\u0645\u0627\u0639 \u0644\u0644\u0631\u0627\u062f\u064a\u0648.',
+            osd_qa_ambient: '\u0627\u0644\u0648\u0636\u0639 \u0627\u0644\u0645\u062d\u064a\u0637\u064a',
+            ambient_badge_idle: '\u0648\u0636\u0639 OLED \u0627\u0644\u0645\u062d\u064a\u0637\u064a',
+            ambient_badge_paused: '\u0645\u062a\u0648\u0642\u0641 \u0645\u0624\u0642\u062a\u0627\u064b',
+            ambient_badge_radio: '\u0648\u0636\u0639 \u0627\u0644\u0631\u0627\u062f\u064a\u0648',
+            ambient_now_playing: '\u064a\u0639\u0631\u0636 \u0627\u0644\u0622\u0646',
+            ambient_listening_radio: '\u0627\u0644\u0627\u0633\u062a\u0645\u0627\u0639 \u0625\u0644\u0649 \u0627\u0644\u0631\u0627\u062f\u064a\u0648',
+            ambient_paused_label: '\u0645\u062a\u0648\u0642\u0641 \u0645\u0624\u0642\u062a\u0627\u064b',
+            ambient_wake_hint: '\u0627\u0636\u063a\u0637 \u0623\u064a \u0632\u0631 \u0644\u0625\u064a\u0642\u0627\u0638 \u0627\u0644\u0634\u0627\u0634\u0629',
+            remote_vol_label: '\u0627\u0644\u0635\u0648\u062a',
+            remote_muted: '\u0643\u062a\u0645 \u0627\u0644\u0635\u0648\u062a',
+            remote_unmuted: '\u0625\u0644\u063a\u0627\u0621 \u0627\u0644\u0643\u062a\u0645',
+            remote_search_toast: '\u0628\u062d\u062b \u0627\u0644\u0647\u0627\u062a\u0641: {query}'
+        },
+        de: {
+            ambient_timeout_label: 'OLED Ambient-Bildschirmschoner',
+            ambient_timeout_off: 'Aus',
+            ambient_timeout_2: '2 Minuten',
+            ambient_timeout_5: '5 Minuten (Standard)',
+            ambient_timeout_10: '10 Minuten',
+            ambient_timeout_hint: 'Blendet bei Pause, Leerlauf oder Radio eine schwebende Uhr zum OLED-Einbrennschutz ein.',
+            osd_qa_ambient: 'Ambient',
+            ambient_badge_radio: 'RADIO-MODUS',
+            ambient_wake_hint: 'Beliebige Taste zum Aufwecken dr\u00fccken',
+            remote_vol_label: 'Lautst\u00e4rke',
+            remote_muted: 'Stummgeschaltet',
+            remote_unmuted: 'Ton an',
+            remote_search_toast: 'Handy-Suche: {query}'
+        },
+        es: {
+            ambient_timeout_label: 'Salvapantallas OLED Ambiental',
+            ambient_timeout_off: 'Desactivado',
+            ambient_timeout_2: '2 Minutos',
+            ambient_timeout_5: '5 Minutos (Predeterminado)',
+            ambient_timeout_10: '10 Minutos',
+            ambient_timeout_hint: 'Muestra un reloj flotante tenue contra quemado OLED en pausa, inactividad o modo Radio.',
+            osd_qa_ambient: 'Ambiental',
+            ambient_badge_radio: 'MODO RADIO',
+            ambient_wake_hint: 'Pulsa cualquier bot\u00f3n para despertar la pantalla',
+            remote_vol_label: 'Volumen',
+            remote_muted: 'Silenciado',
+            remote_unmuted: 'Sonido activado',
+            remote_search_toast: 'B\u00fasqueda m\u00f3vil: {query}'
+        },
+        fr: {
+            ambient_timeout_label: '\u00c9cran de veille OLED Ambiant',
+            ambient_timeout_off: 'D\u00e9sactiv\u00e9',
+            ambient_timeout_2: '2 Minutes',
+            ambient_timeout_5: '5 Minutes (Par d\u00e9faut)',
+            ambient_timeout_10: '10 Minutes',
+            ambient_timeout_hint: 'Affiche une horloge flottante anti-marquage OLED en pause, inactivit\u00e9 ou en mode Radio.',
+            osd_qa_ambient: 'Ambiant',
+            ambient_badge_radio: 'MODE RADIO',
+            ambient_wake_hint: 'Appuyez sur une touche pour r\u00e9veiller l\u2019\u00e9cran',
+            remote_vol_label: 'Volume',
+            remote_muted: 'Muet',
+            remote_unmuted: 'Son activ\u00e9',
+            remote_search_toast: 'Recherche mobile : {query}'
+        },
+        it: {
+            ambient_timeout_label: 'Salvaschermo OLED Ambient',
+            ambient_timeout_off: 'Disattivato',
+            ambient_timeout_2: '2 Minuti',
+            ambient_timeout_5: '5 Minuti (Predefinito)',
+            ambient_timeout_10: '10 Minuti',
+            ambient_badge_radio: 'MODALIT\u00c0 RADIO',
+            ambient_wake_hint: 'Premi un tasto qualsiasi per riattivare lo schermo',
+            remote_vol_label: 'Volume',
+            remote_muted: 'Muto',
+            remote_unmuted: 'Audio attivo',
+            remote_search_toast: 'Ricerca telefono: {query}'
+        },
+        nl: {
+            ambient_timeout_label: 'OLED Ambient-schermbeveiliging',
+            ambient_timeout_off: 'Uit',
+            ambient_timeout_2: '2 Minuten',
+            ambient_timeout_5: '5 Minuten (Standaard)',
+            ambient_timeout_10: '10 Minuten',
+            ambient_badge_radio: 'RADIOMODUS',
+            ambient_wake_hint: 'Druk op een toets om het scherm te wekken',
+            remote_vol_label: 'Volume',
+            remote_muted: 'Gedempt',
+            remote_unmuted: 'Geluid aan',
+            remote_search_toast: 'Telefoon zoeken: {query}'
+        },
+        'pt-BR': {
+            ambient_timeout_label: 'Protetor de Tela OLED Ambiente',
+            ambient_timeout_off: 'Desativado',
+            ambient_timeout_2: '2 Minutos',
+            ambient_timeout_5: '5 Minutos (Padr\u00e3o)',
+            ambient_timeout_10: '10 Minutos',
+            ambient_badge_radio: 'MODO R\u00c1DIO',
+            ambient_wake_hint: 'Pressione qualquer bot\u00e3o para acordar a tela',
+            remote_vol_label: 'Volume',
+            remote_muted: 'Sem som',
+            remote_unmuted: 'Som ativado',
+            remote_search_toast: 'Busca do celular: {query}'
+        },
+        'pt-PT': {
+            ambient_timeout_label: 'Prote\u00e7\u00e3o de Ecr\u00e3 OLED Ambiente',
+            ambient_timeout_off: 'Desativado',
+            ambient_timeout_2: '2 Minutos',
+            ambient_timeout_5: '5 Minutos (Predefinido)',
+            ambient_timeout_10: '10 Minutos',
+            ambient_badge_radio: 'MODO R\u00c1DIO',
+            ambient_wake_hint: 'Prima qualquer bot\u00e3o para ativar o ecr\u00e3',
+            remote_vol_label: 'Volume',
+            remote_muted: 'Sem som',
+            remote_unmuted: 'Som ativo',
+            remote_search_toast: 'Pesquisa telem\u00f3vel: {query}'
+        },
+        tr: {
+            ambient_timeout_label: 'OLED Ortam Ekran Koruyucu',
+            ambient_timeout_off: 'Kapal\u0131',
+            ambient_timeout_2: '2 Dakika',
+            ambient_timeout_5: '5 Dakika (Varsay\u0131lan)',
+            ambient_timeout_10: '10 Dakika',
+            ambient_badge_radio: 'RADYO MODU',
+            ambient_wake_hint: 'Ekran\u0131 uyand\u0131rmak i\u00e7in herhangi bir tu\u015fa bas\u0131n',
+            remote_vol_label: 'Ses',
+            remote_muted: 'Sessiz',
+            remote_unmuted: 'Ses A\u00e7\u0131k',
+            remote_search_toast: 'Telefon Aramas\u0131: {query}'
+        },
+        ru: {
+            ambient_timeout_label: 'OLED \u0417\u0430\u0441\u0442\u0430\u0432\u043a\u0430 Ambient',
+            ambient_timeout_off: '\u0412\u044b\u043a\u043b.',
+            ambient_timeout_2: '2 \u043c\u0438\u043d\u0443\u0442\u044b',
+            ambient_timeout_5: '5 \u043c\u0438\u043d\u0443\u0442 (\u043f\u043e \u0443\u043c\u043e\u043b\u0447\u0430\u043d\u0438\u044e)',
+            ambient_timeout_10: '10 \u043c\u0438\u043d\u0443\u0442',
+            ambient_badge_radio: '\u0420\u0415\u0416\u0418\u041c \u0420\u0410\u0414\u0418\u041e',
+            ambient_wake_hint: '\u041d\u0430\u0436\u043c\u0438\u0442\u0435 \u043b\u044e\u0431\u0443\u044e \u043a\u043d\u043e\u043f\u043a\u0443, \u0447\u0442\u043e\u0431\u044b \u0432\u043a\u043b\u044e\u0447\u0438\u0442\u044c \u044d\u043a\u0440\u0430\u043d',
+            remote_vol_label: '\u0413\u0440\u043e\u043c\u043a\u043e\u0441\u0442\u044c',
+            remote_muted: '\u0411\u0435\u0437 \u0437\u0432\u0443\u043a\u0430',
+            remote_unmuted: '\u0417\u0432\u0443\u043a \u0432\u043a\u043b.',
+            remote_search_toast: '\u041f\u043e\u0438\u0441\u043a \u0441 \u0442\u0435\u043b\u0435\u0444\u043e\u043d\u0430: {query}'
+        },
+        pl: {
+            ambient_timeout_label: 'Wygaszacz OLED Ambient',
+            ambient_timeout_off: 'Wy\u0142\u0105czony',
+            ambient_timeout_2: '2 Minuty',
+            ambient_timeout_5: '5 Minut (Domy\u015blnie)',
+            ambient_timeout_10: '10 Minut',
+            ambient_badge_radio: 'TRYB RADIA',
+            ambient_wake_hint: 'Naci\u015bnij dowolny przycisk, aby wybudzi\u0107 ekran',
+            remote_vol_label: 'G\u0142o\u015bno\u015b\u0107',
+            remote_muted: 'Wyciszono',
+            remote_unmuted: 'D\u017awi\u0119k w\u0142\u0105czony',
+            remote_search_toast: 'Szukanie z telefonu: {query}'
+        }
+    };
+
+    var v232AmbKeys = Object.keys(V232_AMBIENT_REMOTE_EN);
+    for (var v232AmbIdx = 0; v232AmbIdx < LANGUAGES.length; v232AmbIdx++) {
+        var v232AmbCode = LANGUAGES[v232AmbIdx].code;
+        if (!TRANSLATIONS[v232AmbCode]) continue;
+        var v232AmbOv = V232_AMBIENT_REMOTE_OVERRIDES[v232AmbCode] || null;
+        for (var v232AmbK = 0; v232AmbK < v232AmbKeys.length; v232AmbK++) {
+            var ambKey = v232AmbKeys[v232AmbK];
+            if (v232AmbOv && typeof v232AmbOv[ambKey] === 'string') {
+                TRANSLATIONS[v232AmbCode][ambKey] = v232AmbOv[ambKey];
+            } else if (typeof TRANSLATIONS[v232AmbCode][ambKey] !== 'string') {
+                TRANSLATIONS[v232AmbCode][ambKey] = V232_AMBIENT_REMOTE_EN[ambKey];
             }
         }
     }

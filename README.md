@@ -1,6 +1,6 @@
 # VortixTV — Native Samsung Tizen 4.0+ Smart TV IPTV Player (Stalker / Xtream / M3U8 / MPEG-DASH / DRM)
 
-![Version](https://img.shields.io/badge/Version-2.3.1-00e676?style=for-the-badge)
+![Version](https://img.shields.io/badge/Version-2.3.2-00e676?style=for-the-badge)
 ![Tizen OS](https://img.shields.io/badge/Tizen_OS-4.0%2B_(2018--2026)-0072ff?style=for-the-badge&logo=samsung)
 [![Ko-fi](https://img.shields.io/badge/Ko--fi-Support%20This%20Project-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/rusty24h)
 ![Protocols](https://img.shields.io/badge/Protocols-Stalker_MAG_%7C_Xtream_%7C_M3U8_%7C_MPEG--DASH_%7C_DRM-a855f7?style=for-the-badge)
@@ -42,8 +42,8 @@
   - Native support for Live TV, Movies (VOD), Series (Seasons & Episodes), Short EPG, and Full Archive EPG with streaming `/xtream` loading (no 64 MB truncation), 260k VOD/Series caching, automatic Base64 programme decoding, account expiration & connection badges, **SmartersPro-style Live Stream Format Switcher (TS / HLS)** with automatic bidirectional failover, and **Quick Clean** bulk category prefix filtering for mega-portals.
 - **Advanced M3U / M3U8 / MPEG-DASH Playlist Engine**:
   - Supports remote URLs and local `.m3u` / `.m3u8` uploads with streaming parsing of `tvg-id`, `tvg-name`, `tvg-logo`, `group-title`, `#EXTGRP`, catch-up tags, multi-link backup failover, custom HTTP headers (`Referer`, 4-step `User-Agent` fallback presets, pipe headers, auth-query propagation), incomplete-transfer protection, and configurable **Auto-Update Playlist** schedules (`Every Startup`, `6h`, `12h`, `24h`, or `Manual`).
-- **Phone / PC Wi-Fi Remote Setup, QR Pairing (`/setup`) & Portable Sync Codes**:
-  - Scan the on-screen QR code (or open the local TV URL with your 4-digit pairing PIN) from any phone or computer on the same Wi-Fi to push Portal credentials, M3U playlists, external `.SRT`/`.VTT` subtitles, **Trakt.tv / TMDB** integration keys, **Portable `VTX1` Sync Codes**, or full profile backups directly to your TV—no TV keyboard typing required.
+- **Phone / PC Wi-Fi Remote Setup, Remote Control Pad (`/setup`) & Portable Sync Codes**:
+  - Scan the on-screen QR code (or open the local TV URL with your 4-digit pairing PIN) from any phone or computer on the same Wi-Fi to push Portal credentials, M3U playlists, external `.SRT`/`.VTT` subtitles, **Trakt.tv / TMDB** integration keys, **Portable `VTX1` Sync Codes**, or full profile backups directly to your TV—plus control your TV live from the **Phone Remote Control Pad** tab (tactile D-Pad, Home/Guide/Ambient/Volume/Channel keys, Instant Phone Keyboard Search, live Now Playing sync, and One-Tap Channel Switcher).
 - **"Who's Watching?" Profile Switcher & Context-Aware Blue Button**:
   - Manage unlimited portal profiles with instant switching and configurable startup modes (`Resume Last TV`, `Open Main Guide`, `Open ★ Favorites`, or `Profile Picker`).
   - Pressing **Blue** on **Main Menu (Col 0)** or **Categories (Col 1)** opens the Profile Switcher; on **Channels / Items (Col 2)** opens the **Column Filter**; and in fullscreen video opens **Audio & Subtitles**.
@@ -57,8 +57,9 @@
   - Dedicated **Full-Screen Cinema VOD Details Modal** featuring blurred backdrop artwork, clickable **Genres / Director / Cast** discovery chips, **Inline Series Seasons & Episodes** with instant 1-click episode playback, and a horizontally scrollable **More Like This** shelf (6 large posters visible at once, scroll right across up to 18 titles).
   - **Official YouTube Trailer Modal** with Tizen hardware punch-through transparency, anti-fullscreen box containment, automatic backup trailer search recovery, and one-press **GREEN** deep-linking into the native Samsung YouTube TV / Cobalt app.
   - **Professional VOD Seeking & Playback Tools**: Adaptive seek acceleration, `0–9` percentage jumps, async `READY`-state 4K VOD resume, **Resume Prompt**, **Custom Skip Intro**, **In-Player Episodes Drawer**, **Up-Next Episode Countdown**, **Season Progress Badges**, **VOD Playback Speed (`0.5x` – `2.0x`)**, **Multi-View** with max-connection guards, **Smart Multi-Encoding Subtitles** (`UTF-8`, `UTF-16LE`, `Windows-1256` Arabic, `Latin-1`), customizable subtitle box/position/color/size, and **Subtitle Timing Offset (`-5.0s` to `+5.0s`)**.
-- **Guide Mini-Picture (Mini-PiP), Instant Channel Surfing & Telemetry HUD**:
-  - Live TV **Guide Mini-Picture** with unzoomed AVPlay scaling, 4K TS preservation, 720p ABR cap while minimized, and opt-in VOD Mini-PiP.
+- **Guide Mini-Picture (Mini-PiP), Seamless Resume, Instant Channel Surfing & Telemetry HUD**:
+  - Live TV **Guide Mini-Picture** with unzoomed AVPlay scaling, 4K TS preservation, 720p ABR cap while minimized, and **seamless resume** when returning to or from fullscreen without restarting/rewinding the stream.
+  - **Unified Home Hub & Live Sports & Events Spotlight**: Automatically surfaces live and upcoming sports matches with sport badges, channel logos, countdowns, and progress bars alongside Continue Watching, Favorites, and Quick Jump.
   - **Instant Channel-Surfing Debounce** (rapidly browse channels without stalling the tuner), real-time **Stream Telemetry & Health HUD** (resolution, FPS, HDR/Dolby Vision, audio codec, bitrate, and health badge), fullscreen **Mini-Zap Drawer (`OK`)**, configurable OSD timeout (`3s`–`10s`), and a clean Exit Confirmation modal with proper stream/proxy teardown.
 
 ### 3. 2D Timeline EPG Grid, Global Search, Catch-Up TV & DVR Manager
@@ -72,8 +73,8 @@
 ### 4. Automatic Self-Updates, Customization & Tizen 4.0+ Optimization
 - **Built-In GitHub Releases Self-Updater**:
   - Quietly checks `Rusty24h/VortixTV` Latest Releases in the background (or on-demand via **⬇ Check Updates** in Settings), verifies archive checksums and SHA-256 integrity over local loopback storage, automatically rolls back to the bundled version if an update fails to boot, and alerts you when a release requires a native `.wgt` reinstall via Apps2Samsung.
-- **7 UI Themes, 43 Languages, Integrations & Backup Tools**:
-  - Choose from 7 color themes (`Classic Blue`, `Royal Purple`, `Cyber Cyan`, `Emerald Green`, `Crimson Red`, `Gold Amber`, `Rose Quartz`), full **43-language localization** (including native **RTL** layouts), optional **Reduced Effects** mode (with visual shadows enabled by default), **Trakt.tv** & **TMDB** integrations, 4-digit **Parental PIN** locking, Hide/Pin/Quick Clean categories, **Sleep Timer (`15m`–`120m`)**, **Anti-Burn-In Screensaver**, and full Export/Import configuration backups.
+- **Liquid Glass UI, 7 Accent Themes, 43 Languages, OLED Ambient & Radio Mode**:
+  - Choose between **Classic Dark** and **Liquid Glass (Translucent)** UI surfaces across 7 accent themes (`Classic Blue`, `Royal Purple`, `Cyber Cyan`, `Emerald Green`, `Crimson Red`, `Gold Amber`, `Rose Quartz`), full **43-language localization** (including native **RTL** layouts), optional **Reduced Effects** mode, **Trakt.tv** & **TMDB** integrations, 4-digit **Parental PIN** locking, Hide/Pin/Quick Clean categories, **Sleep Timer (`15m`–`120m`)**, **OLED Ambient Screensaver & Radio Mode** (configurable idle timeout, 8-anchor burn-in-safe pixel drift, live now-playing logo/clock, animated Radio EQ visualizer, and wake-on-any-key), and full Export/Import configuration backups.
 - **Tizen 4.0–9.0 Stability & Modular Strict-ES5 Architecture**:
   - Engineered from 11 strictly validated ES5 source modules for smooth, freeze-free operation even on 2018–2020 Samsung TVs (Chromium 56), with bounded MSE memory buffers, fail-fast faulty channel handling, deferred poster/logo loading, and high-throughput streaming M3U/XMLTV/Xtream parsers.
 

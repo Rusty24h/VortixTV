@@ -3859,11 +3859,15 @@
             var gProg = getProgramForChannelAtSlot(ch.id, slot.startSec, slot.endSec);
             if (!gProg || gProg.isNow) {
                 closeEpgModal();
-                if (window._parentalUnlocked || !isAdultContentItem(ch)) {
-                    setOverlayVisible(false);
+                if (typeof tryResumeAlreadyPlayingItem === 'function' && tryResumeAlreadyPlayingItem(ch)) {
+                    syncLiveChannelCursorOnZap(ch);
+                } else {
+                    if (window._parentalUnlocked || !isAdultContentItem(ch)) {
+                        setOverlayVisible(false);
+                    }
+                    playItem(ch);
+                    syncLiveChannelCursorOnZap(ch);
                 }
-                playItem(ch);
-                syncLiveChannelCursorOnZap(ch);
             } else if (gProg.isPast && ch.archive) {
                 closeEpgModal();
                 playCatchupProgram(ch, gProg);
@@ -3872,11 +3876,15 @@
                 toggleProgramReminder(ch, gProg);
             } else {
                 closeEpgModal();
-                if (window._parentalUnlocked || !isAdultContentItem(ch)) {
-                    setOverlayVisible(false);
+                if (typeof tryResumeAlreadyPlayingItem === 'function' && tryResumeAlreadyPlayingItem(ch)) {
+                    syncLiveChannelCursorOnZap(ch);
+                } else {
+                    if (window._parentalUnlocked || !isAdultContentItem(ch)) {
+                        setOverlayVisible(false);
+                    }
+                    playItem(ch);
+                    syncLiveChannelCursorOnZap(ch);
                 }
-                playItem(ch);
-                syncLiveChannelCursorOnZap(ch);
             }
             return;
         }
@@ -3884,11 +3892,15 @@
         if (prog && epgModalChannel) {
             if (prog.isNow) {
                 closeEpgModal();
-                if (window._parentalUnlocked || !isAdultContentItem(epgModalChannel)) {
-                    setOverlayVisible(false);
+                if (typeof tryResumeAlreadyPlayingItem === 'function' && tryResumeAlreadyPlayingItem(epgModalChannel)) {
+                    syncLiveChannelCursorOnZap(epgModalChannel);
+                } else {
+                    if (window._parentalUnlocked || !isAdultContentItem(epgModalChannel)) {
+                        setOverlayVisible(false);
+                    }
+                    playItem(epgModalChannel);
+                    syncLiveChannelCursorOnZap(epgModalChannel);
                 }
-                playItem(epgModalChannel);
-                syncLiveChannelCursorOnZap(epgModalChannel);
             } else if (prog.isPast && epgModalChannel.archive) {
                 closeEpgModal();
                 playCatchupProgram(epgModalChannel, prog);
@@ -4085,9 +4097,33 @@
         return clean;
     }
 
+    function normalizeUiStyleMode(styleName) {
+        var clean = String(styleName || '').trim().toLowerCase();
+        if (clean === 'liquid_glass' || clean === 'liquid-glass' || clean === 'glass' || clean === 'ios_glass') {
+            return 'liquid_glass';
+        }
+        return 'classic';
+    }
+
+    function applyUiStyleMode(styleName) {
+        var clean = normalizeUiStyleMode(styleName || localStorage.getItem('cfg_ui_style'));
+        var isGlass = (clean === 'liquid_glass');
+        if (document.body && document.body.classList) {
+            document.body.classList.toggle('ui-liquid-glass', isGlass);
+        }
+        safeSetStorage('cfg_ui_style', clean);
+        if (typeof selUiStyleEl !== 'undefined' && selUiStyleEl && selUiStyleEl.value !== clean) {
+            selUiStyleEl.value = clean;
+        }
+        return clean;
+    }
+
     function applyTheme(themeName) {
         var clean = themeName || localStorage.getItem('cfg_theme') || 'blue';
         var uiFont = normalizeUiFontSize(localStorage.getItem('cfg_ui_font_size'));
+        var uiStyle = typeof normalizeUiStyleMode === 'function'
+            ? normalizeUiStyleMode(localStorage.getItem('cfg_ui_style'))
+            : (String(localStorage.getItem('cfg_ui_style') || '').toLowerCase() === 'liquid_glass' ? 'liquid_glass' : 'classic');
         var uiEffects = typeof normalizeUiEffectsMode === 'function'
             ? normalizeUiEffectsMode(localStorage.getItem('cfg_ui_effects'))
             : (String(localStorage.getItem('cfg_ui_effects') || '').toLowerCase() === 'lite' ? 'lite' : 'full');
@@ -4103,7 +4139,9 @@
         var isErrBg = Boolean((typeof uiVisible === 'undefined' || !uiVisible) && typeof hasActivePlaybackError !== 'undefined' && hasActivePlaybackError && !isPlaybackHealthy);
         document.body.className = 'theme-' + clean +
             ' ui-font-' + uiFont +
+            (uiStyle === 'liquid_glass' ? ' ui-liquid-glass' : '') +
             (settingsOpen ? ' settings-section-active' : '') +
+            (typeof homeHubOpen !== 'undefined' && homeHubOpen ? ' home-hub-active' : '') +
             (isLiveBg ? ' playing-live' : '') +
             (isErrBg ? ' playback-error-bg' : '') +
             (uiEffects === 'lite' ? ' ui-lite-effects tizen-legacy-perf' : '') +
@@ -4196,6 +4234,62 @@
         }
     }
 
+    function canResumeAlreadyPlayingItem(entry) {
+        if (!entry || !currentPlayingItem || entry.isSeason || (entry.isSeries && !entry.isEpisode)) {
+            return false;
+        }
+        if (typeof hasActivePlaybackError !== 'undefined' && hasActivePlaybackError) {
+            return false;
+        }
+        var curIsVod = Boolean(currentPlayingItem.isVod || currentPlayingItem.isEpisode);
+        var entryIsVod = Boolean(entry.isVod || entry.isEpisode);
+        if (curIsVod !== entryIsVod) {
+            return false;
+        }
+        if (Boolean(currentPlayingItem.isCatchup) !== Boolean(entry.isCatchup)) {
+            return false;
+        }
+        var sameId = Boolean(
+            currentPlayingItem.id !== undefined && currentPlayingItem.id !== null && String(currentPlayingItem.id) !== '' &&
+            entry.id !== undefined && entry.id !== null && String(entry.id) === String(currentPlayingItem.id)
+        );
+        var sameLiveStream = Boolean(
+            !curIsVod && !currentPlayingItem.isCatchup && (
+                (currentPlayingItem.streamId && entry.streamId && String(currentPlayingItem.streamId) === String(entry.streamId)) ||
+                (currentPlayingItem.cmd && entry.cmd && String(currentPlayingItem.cmd) === String(entry.cmd))
+            )
+        );
+        if (!sameId && !sameLiveStream) {
+            return false;
+        }
+        if ((typeof playbackRetryTimer !== 'undefined' && playbackRetryTimer) ||
+            (typeof shakaDecodeRecoveryTimer !== 'undefined' && shakaDecodeRecoveryTimer)) {
+            return false;
+        }
+        var hasActiveStream = Boolean(
+            (typeof isPlaybackHealthy !== 'undefined' && isPlaybackHealthy) ||
+            (typeof activePlaybackBackend !== 'undefined' && activePlaybackBackend !== 'none') ||
+            (typeof avplayPrepareInFlight !== 'undefined' && avplayPrepareInFlight) ||
+            (typeof shakaInstance !== 'undefined' && shakaInstance)
+        );
+        return hasActiveStream;
+    }
+
+    function tryResumeAlreadyPlayingItem(entry) {
+        if (!canResumeAlreadyPlayingItem(entry)) {
+            return false;
+        }
+        if (typeof isPaused !== 'undefined' && isPaused) {
+            if (typeof togglePlayPause === 'function') {
+                togglePlayPause();
+            } else {
+                isPaused = false;
+            }
+        }
+        setOverlayVisible(false);
+        return true;
+    }
+
     function activateCurrentItemSelection() {
         var sel = currentItems[itemIdx];
         if (!sel) {
@@ -4237,8 +4331,8 @@
         updatePreviewPanel(true);
         if (sel.isSeries && !sel.isEpisode) {
             stepIntoSeries(sel);
-        } else if (currentPlayingItem && String(currentPlayingItem.id) === String(sel.id) && isPlaybackHealthy && !hasActivePlaybackError) {
-            setOverlayVisible(false);
+        } else if (tryResumeAlreadyPlayingItem(sel)) {
+            return;
         } else {
             if ((sel.isVod || sel.isEpisode) && !sel._resumeChoiceResolved && (window._parentalUnlocked || !isAdultContentItem(sel))) {
                 var savedResForPrompt = getResumeInfo(sel.id);

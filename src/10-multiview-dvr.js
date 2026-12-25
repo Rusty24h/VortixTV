@@ -3021,3 +3021,841 @@
             }
         } catch (eBoot) {}
     }
+
+    // --- 11. OLED Ambient Screensaver & Radio Mode (Burn-In Protection) ---
+    var ambientScreensaverActive = false;
+    var ambientRadioModeActive = false;
+    var ambientLastActivityTs = Date.now();
+    var ambientDriftStep = 0;
+    var ambientClockTimer = null;
+    var ambientDriftTimer = null;
+    var ambientIdleMonitorTimer = null;
+    var AMBIENT_DRIFT_ANCHORS = [
+        { xPct: 10, yPct: 14 },
+        { xPct: 50, yPct: 14 },
+        { xPct: 52, yPct: 48 },
+        { xPct: 12, yPct: 48 },
+        { xPct: 30, yPct: 24 },
+        { xPct: 14, yPct: 30 },
+        { xPct: 48, yPct: 30 },
+        { xPct: 32, yPct: 44 }
+    ];
+
+    function normalizeAmbientTimeoutMin(raw) {
+        if (raw === null || typeof raw === 'undefined' || raw === '') {
+            return 5;
+        }
+        var n = parseInt(String(raw), 10);
+        if (n === 0 || n === 2 || n === 5 || n === 10) {
+            return n;
+        }
+        return 5;
+    }
+
+    function getAmbientTimeoutMin() {
+        try {
+            return normalizeAmbientTimeoutMin(localStorage.getItem('cfg_ambient_timeout_min'));
+        } catch (eAmbCfg) {
+            return 5;
+        }
+    }
+
+    function setAmbientTimeoutMin(val, silent) {
+        var norm = normalizeAmbientTimeoutMin(val);
+        safeSetStorage('cfg_ambient_timeout_min', String(norm));
+        var selEl = document.getElementById('sel-ambient-timeout');
+        if (selEl && selEl.value !== String(norm)) {
+            selEl.value = String(norm);
+        }
+        if (norm === 0 && ambientScreensaverActive && !ambientRadioModeActive) {
+            hideAmbientScreensaver(true);
+        }
+        if (!silent && typeof showToast === 'function') {
+            var lbl = norm === 0
+                ? tr('ambient_timeout_off', null, 'Off')
+                : (norm === 2
+                    ? tr('ambient_timeout_2', null, '2 Minutes')
+                    : (norm === 5
+                        ? tr('ambient_timeout_5', null, '5 Minutes (Default)')
+                        : tr('ambient_timeout_10', null, '10 Minutes')));
+            showToast('✨ ' + tr('ambient_timeout_label', null, 'OLED Ambient Screensaver') + ': ' + lbl);
+        }
+        return norm;
+    }
+
+    function computeAmbientDriftPosition(stepIdx) {
+        var idx = Math.abs(parseInt(stepIdx, 10) || 0) % AMBIENT_DRIFT_ANCHORS.length;
+        return {
+            xPct: AMBIENT_DRIFT_ANCHORS[idx].xPct,
+            yPct: AMBIENT_DRIFT_ANCHORS[idx].yPct,
+            index: idx
+        };
+    }
+
+    function isRadioOrAudioOnlyItem(item, catTitle) {
+        if (!item || typeof item !== 'object') {
+            return false;
+        }
+        if (item.isRadio === true || String(item.streamType || '').toLowerCase() === 'radio') {
+            return true;
+        }
+        var foldText = function(raw) {
+            return String(raw || '').toLowerCase()
+                .replace(/[\u00e0\u00e1\u00e2\u00e3\u00e4\u00e5]/g, 'a')
+                .replace(/[\u00e8\u00e9\u00ea\u00eb]/g, 'e')
+                .replace(/[\u00ec\u00ed\u00ee\u00ef]/g, 'i')
+                .replace(/[\u00f2\u00f3\u00f4\u00f5\u00f6]/g, 'o')
+                .replace(/[\u00f9\u00fa\u00fb\u00fc]/g, 'u')
+                .replace(/\u00e7/g, 'c')
+                .replace(/\u00f1/g, 'n')
+                .trim();
+        };
+        var catStr = foldText(catTitle || item.categoryName || item.category || item.group || '');
+        var nameStr = foldText(item.name || item.title || '');
+        if (catStr && (/\b(radio|radios|raadio|fm\s*radio|webradio|audio\s*only|audio\s*channels|music\s*audio|dab\+?)\b/i.test(catStr) || /(?:\u0440\u0430\u0434\u0438\u043e|\u0631\u0627\u062f\u064a\u0648|\u0625\u0630\u0627\u0639\u0629|\u0627\u0630\u0627\u0639\u0629)/.test(catStr))) {
+            return true;
+        }
+        if (nameStr) {
+            if (/\b(webradio|dab\+?|audio\s*only|stingray\s*music|non-?stop\s*music|lounge\s*radio|chill\s*fm)\b/i.test(nameStr)) {
+                return true;
+            }
+            if (/\b\d{2,3}(?:\.\d)?\s*fm\b/i.test(nameStr) || /\bfm\s*\d{2,3}\b/i.test(nameStr)) {
+                return true;
+            }
+            if ((/\b(?:radio|raadio)\b/i.test(nameStr) || /(?:\u0440\u0430\u0434\u0438\u043e|\u0631\u0627\u062f\u064a\u0648|\u0625\u0630\u0627\u0639\u0629|\u0627\u0630\u0627\u0639\u0629)/.test(nameStr)) &&
+                !/\b(radio[-\s]?canada|tele|television|tv|hd|fhd|uhd|4k|news)\b/i.test(nameStr)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    function getActiveCategoryTitleSafe() {
+        try {
+            if (typeof allCategories !== 'undefined' && Array.isArray(allCategories) && typeof catIdx === 'number' && allCategories[catIdx]) {
+                return String(allCategories[catIdx].title || allCategories[catIdx].name || '');
+            }
+        } catch (eCat) {}
+        return '';
+    }
+
+    function getCategoryTitleForAmbientItem(item) {
+        if (item && typeof item === 'object') {
+            var directCat = String(item.categoryName || item.category || item.group || '').trim();
+            if (directCat) {
+                return directCat;
+            }
+            var gid = String(item.genreId || item.categoryId || item.category_id || '').trim();
+            if (gid) {
+                try {
+                    var pools = [];
+                    if (typeof liveGenres !== 'undefined' && Array.isArray(liveGenres)) pools.push(liveGenres);
+                    if (typeof allCategories !== 'undefined' && Array.isArray(allCategories)) pools.push(allCategories);
+                    for (var p = 0; p < pools.length; p++) {
+                        var arr = pools[p];
+                        for (var i = 0; i < arr.length; i++) {
+                            if (arr[i] && String(arr[i].id) === gid) {
+                                var titleFound = String(arr[i].title || arr[i].name || '').trim();
+                                if (titleFound) return titleFound;
+                            }
+                        }
+                    }
+                } catch (eCatLookup) {}
+            }
+        }
+        return getActiveCategoryTitleSafe();
+    }
+
+    function markAmbientUserActivity() {
+        ambientLastActivityTs = Date.now();
+    }
+
+    function isAmbientScreensaverVisible() {
+        return Boolean(ambientScreensaverActive);
+    }
+
+    function formatAmbientClockAndDate(nowDate) {
+        var d = nowDate instanceof Date ? nowDate : new Date();
+        var use12h = (typeof clockFormatPref !== 'undefined' && clockFormatPref === '12h') ||
+            (typeof localStorage !== 'undefined' && localStorage.getItem('cfg_clock_format') === '12h');
+        var hh = d.getHours();
+        var mm = d.getMinutes();
+        var mmStr = mm < 10 ? ('0' + mm) : String(mm);
+        var timeStr = '';
+        if (use12h) {
+            var ampm = hh >= 12 ? 'PM' : 'AM';
+            var h12 = hh % 12;
+            if (h12 === 0) h12 = 12;
+            timeStr = h12 + ':' + mmStr + ' ' + ampm;
+        } else {
+            var hhStr = hh < 10 ? ('0' + hh) : String(hh);
+            timeStr = hhStr + ':' + mmStr;
+        }
+        var dateStr = '';
+        try {
+            var langCode = (typeof VortixI18n !== 'undefined' && typeof VortixI18n.getLang === 'function') ? VortixI18n.getLang() : 'en';
+            dateStr = d.toLocaleDateString(langCode, { weekday: 'long', month: 'short', day: 'numeric' });
+        } catch (eDt) {
+            dateStr = d.toDateString();
+        }
+        return { time: timeStr, date: dateStr };
+    }
+
+    function renderAmbientOverlayContent() {
+        var ov = document.getElementById('ambient-screensaver-overlay');
+        if (!ov) return;
+        var clkEl = document.getElementById('ambient-clock');
+        var dateEl = document.getElementById('ambient-date');
+        var pillEl = document.getElementById('ambient-mode-pill');
+        var lblEl = document.getElementById('ambient-now-label');
+        var titleEl = document.getElementById('ambient-now-title');
+        var subEl = document.getElementById('ambient-now-sub');
+        var imgEl = document.getElementById('ambient-art-img');
+        var fbEl = document.getElementById('ambient-art-fallback');
+
+        var formatted = formatAmbientClockAndDate(new Date());
+        if (clkEl) clkEl.textContent = formatted.time;
+        if (dateEl) dateEl.textContent = formatted.date;
+
+        var item = (typeof currentPlayingItem !== 'undefined' && currentPlayingItem) ? currentPlayingItem : null;
+        var itemCatTitle = getCategoryTitleForAmbientItem(item);
+        var radioNow = ambientRadioModeActive || (item && isRadioOrAudioOnlyItem(item, itemCatTitle));
+        if (ov.classList) {
+            ov.classList.toggle('is-radio', Boolean(radioNow && !isPaused));
+        }
+        if (pillEl) {
+            if (radioNow) {
+                pillEl.textContent = '📻 ' + tr('ambient_badge_radio', null, 'RADIO MODE');
+            } else if (item && isPaused) {
+                pillEl.textContent = '⏸ ' + tr('ambient_badge_paused', null, 'OLED AMBIENT • PAUSED');
+            } else {
+                pillEl.textContent = '✨ ' + tr('ambient_badge_idle', null, 'OLED AMBIENT');
+            }
+        }
+        if (lblEl) {
+            lblEl.textContent = radioNow
+                ? tr('ambient_listening_radio', null, 'LISTENING TO RADIO')
+                : (item && isPaused
+                    ? tr('ambient_paused_label', null, 'PAUSED')
+                    : tr('ambient_now_playing', null, 'NOW PLAYING'));
+        }
+        if (item) {
+            var itemName = String(item.name || item.title || 'VortixTV');
+            var subText = '';
+            try {
+                if (typeof getCurrentEpgProgram === 'function') {
+                    var prog = getCurrentEpgProgram(item);
+                    if (prog && prog.title) {
+                        subText = String(prog.title);
+                    }
+                }
+            } catch (eEpgAmb) {}
+            if (!subText) {
+                if (radioNow) {
+                    subText = tr('ambient_radio_sub', null, 'Audio continues playing while screen dims to protect OLED');
+                } else if (isPaused) {
+                    subText = tr('ambient_paused_sub', null, 'Playback paused — press any key to resume view');
+                } else {
+                    subText = itemCatTitle || 'VortixTV';
+                }
+            }
+            if (titleEl) titleEl.textContent = itemName;
+            if (subEl) subEl.textContent = subText;
+            var artSrc = '';
+            try {
+                var rawArt = item.logo || item.stream_icon || item.cover || item.screenshot_uri || '';
+                if (rawArt) {
+                    artSrc = (typeof resolveLogoUrl === 'function') ? resolveLogoUrl(rawArt) : String(rawArt);
+                }
+            } catch (eArt) {}
+            if (imgEl && fbEl) {
+                if (artSrc) {
+                    imgEl.onerror = function() {
+                        imgEl.style.display = 'none';
+                        fbEl.style.display = 'inline';
+                    };
+                    imgEl.src = artSrc;
+                    imgEl.style.display = 'block';
+                    fbEl.style.display = 'none';
+                } else {
+                    imgEl.style.display = 'none';
+                    fbEl.textContent = radioNow ? '📻' : '📺';
+                    fbEl.style.display = 'inline';
+                }
+            }
+        } else {
+            if (titleEl) titleEl.textContent = 'VortixTV';
+            if (subEl) subEl.textContent = tr('ambient_idle_sub', null, 'Screen dimmed to protect your display');
+            if (imgEl) imgEl.style.display = 'none';
+            if (fbEl) {
+                fbEl.textContent = '✨';
+                fbEl.style.display = 'inline';
+            }
+        }
+    }
+
+    function applyAmbientDriftStep(stepIdx) {
+        var card = document.getElementById('ambient-float-card');
+        if (!card) return null;
+        var pos = computeAmbientDriftPosition(stepIdx);
+        card.style.left = pos.xPct + '%';
+        card.style.top = pos.yPct + '%';
+        return pos;
+    }
+
+    function showAmbientScreensaver(opts) {
+        var o = opts || {};
+        var ov = document.getElementById('ambient-screensaver-overlay');
+        if (!ov) return false;
+        ambientScreensaverActive = true;
+        ambientRadioModeActive = Boolean(o.isRadio || (currentPlayingItem && isRadioOrAudioOnlyItem(currentPlayingItem, getCategoryTitleForAmbientItem(currentPlayingItem))));
+        renderAmbientOverlayContent();
+        applyAmbientDriftStep(ambientDriftStep);
+        ov.classList.add('visible');
+        if (ambientClockTimer) clearInterval(ambientClockTimer);
+        if (ambientDriftTimer) clearInterval(ambientDriftTimer);
+        ambientClockTimer = setInterval(function() {
+            if (!ambientScreensaverActive) return;
+            renderAmbientOverlayContent();
+        }, 1000);
+        ambientDriftTimer = setInterval(function() {
+            if (!ambientScreensaverActive) return;
+            ambientDriftStep = (ambientDriftStep + 1) % AMBIENT_DRIFT_ANCHORS.length;
+            applyAmbientDriftStep(ambientDriftStep);
+        }, 20000);
+        if (typeof notifyLanRemoteStateChanged === 'function') {
+            notifyLanRemoteStateChanged();
+        }
+        return true;
+    }
+
+    function hideAmbientScreensaver(silent) {
+        var wasVisible = ambientScreensaverActive;
+        ambientScreensaverActive = false;
+        ambientRadioModeActive = false;
+        ambientLastActivityTs = Date.now();
+        if (ambientClockTimer) {
+            clearInterval(ambientClockTimer);
+            ambientClockTimer = null;
+        }
+        if (ambientDriftTimer) {
+            clearInterval(ambientDriftTimer);
+            ambientDriftTimer = null;
+        }
+        var ov = document.getElementById('ambient-screensaver-overlay');
+        if (ov && ov.classList) {
+            ov.classList.remove('visible');
+            ov.classList.remove('is-radio');
+        }
+        if (wasVisible && typeof notifyLanRemoteStateChanged === 'function') {
+            notifyLanRemoteStateChanged();
+        }
+        return wasVisible;
+    }
+
+    function toggleAmbientScreensaver(opts) {
+        if (ambientScreensaverActive) {
+            hideAmbientScreensaver(false);
+            return false;
+        }
+        return showAmbientScreensaver(opts || { manual: true });
+    }
+
+    function checkAmbientIdleTick() {
+        if (typeof document !== 'undefined' && document.hidden) {
+            return;
+        }
+        if (ambientScreensaverActive) {
+            renderAmbientOverlayContent();
+            return;
+        }
+        var timeoutMin = getAmbientTimeoutMin();
+        if (timeoutMin <= 0) {
+            return;
+        }
+        var idleMs = Date.now() - ambientLastActivityTs;
+        var playingNow = Boolean(typeof currentPlayingItem !== 'undefined' && currentPlayingItem);
+        var fullscreenActive = Boolean(!uiVisible && playingNow);
+        if (fullscreenActive && !isPaused && isRadioOrAudioOnlyItem(currentPlayingItem, getCategoryTitleForAmbientItem(currentPlayingItem))) {
+            if (idleMs >= 15000) {
+                showAmbientScreensaver({ isRadio: true, reason: 'radio' });
+            }
+            return;
+        }
+        var shouldTriggerIdle = (playingNow && Boolean(isPaused)) || !fullscreenActive;
+        if (shouldTriggerIdle && idleMs >= (timeoutMin * 60000)) {
+            showAmbientScreensaver({ isRadio: false, reason: (playingNow && isPaused) ? 'paused' : 'idle' });
+        }
+    }
+
+    function initAmbientScreensaver() {
+        var selEl = document.getElementById('sel-ambient-timeout');
+        if (selEl) {
+            selEl.value = String(getAmbientTimeoutMin());
+            if (!selEl._ambientBound) {
+                selEl._ambientBound = true;
+                selEl.addEventListener('change', function() {
+                    setAmbientTimeoutMin(selEl.value, false);
+                });
+            }
+        }
+        var ov = document.getElementById('ambient-screensaver-overlay');
+        if (ov && !ov._ambientClickBound) {
+            ov._ambientClickBound = true;
+            ov.addEventListener('click', function(ev) {
+                if (ev && ev.stopPropagation) ev.stopPropagation();
+                hideAmbientScreensaver(false);
+            });
+        }
+        if (!document._ambientActivityBound) {
+            document._ambientActivityBound = true;
+            document.addEventListener('mousedown', markAmbientUserActivity);
+            document.addEventListener('touchstart', markAmbientUserActivity);
+        }
+        if (ambientIdleMonitorTimer) {
+            clearInterval(ambientIdleMonitorTimer);
+        }
+        ambientIdleMonitorTimer = setInterval(checkAmbientIdleTick, 10000);
+    }
+
+    try {
+        window.__VortixAmbient = {
+            normalizeAmbientTimeoutMin: normalizeAmbientTimeoutMin,
+            getAmbientTimeoutMin: getAmbientTimeoutMin,
+            setAmbientTimeoutMin: setAmbientTimeoutMin,
+            isRadioOrAudioOnlyItem: isRadioOrAudioOnlyItem,
+            computeAmbientDriftPosition: computeAmbientDriftPosition,
+            show: showAmbientScreensaver,
+            hide: hideAmbientScreensaver,
+            toggle: toggleAmbientScreensaver,
+            isVisible: isAmbientScreensaverVisible,
+            stepDrift: function() {
+                ambientDriftStep = (ambientDriftStep + 1) % AMBIENT_DRIFT_ANCHORS.length;
+                return applyAmbientDriftStep(ambientDriftStep);
+            },
+            markActivity: markAmbientUserActivity
+        };
+    } catch (eExpAmb) {}
+
+    // --- 12. Phone Remote Control Pad Bridge (over LAN) ---
+    var lanRemotePollTimer = null;
+    var lanRemoteStateTimer = null;
+    var lanRemotePollInFlight = false;
+    var lanRemotePinSynced = false;
+
+    function dispatchSyntheticTvKey(keyCode, keyName) {
+        try {
+            var safeKey = String(keyName || '');
+            var evt = null;
+            if (typeof KeyboardEvent === 'function') {
+                try {
+                    evt = new KeyboardEvent('keydown', {
+                        key: safeKey,
+                        code: safeKey,
+                        keyCode: keyCode,
+                        which: keyCode,
+                        bubbles: true,
+                        cancelable: true
+                    });
+                } catch (eKbdCtor) {
+                    evt = null;
+                }
+            }
+            if (!evt) {
+                evt = document.createEvent('Event');
+                evt.initEvent('keydown', true, true);
+            }
+            try {
+                if (evt.keyCode !== keyCode) {
+                    Object.defineProperty(evt, 'keyCode', { get: function() { return keyCode; } });
+                }
+                if (evt.which !== keyCode) {
+                    Object.defineProperty(evt, 'which', { get: function() { return keyCode; } });
+                }
+                if (evt.key !== safeKey) {
+                    Object.defineProperty(evt, 'key', { get: function() { return safeKey; } });
+                }
+                if (typeof evt.code !== 'string' || !evt.code) {
+                    Object.defineProperty(evt, 'code', { get: function() { return safeKey; } });
+                }
+            } catch (eDef) {
+                try { evt.keyCode = keyCode; } catch (e1) {}
+                try { evt.which = keyCode; } catch (e2) {}
+                try { evt.key = safeKey; } catch (e3) {}
+                try { evt.code = safeKey; } catch (e4) {}
+            }
+            document.dispatchEvent(evt);
+            return true;
+        } catch (eKey) {
+            return false;
+        }
+    }
+
+    function adjustTvAudioVolumeFromRemote(deltaStep) {
+        if (typeof tizen !== 'undefined' && tizen.tvaudiocontrol) {
+            try {
+                if (deltaStep > 0) tizen.tvaudiocontrol.setVolumeUp();
+                else tizen.tvaudiocontrol.setVolumeDown();
+                var vTiz = tizen.tvaudiocontrol.getVolume();
+                showToast('🔊 ' + tr('remote_vol_label', null, 'Volume') + ': ' + vTiz + '%');
+                return true;
+            } catch (eTvVol) {}
+        }
+        if (typeof shakaVideoEl !== 'undefined' && shakaVideoEl) {
+            try {
+                shakaVideoEl.muted = false;
+                var nextV = Math.max(0, Math.min(1, Math.round(((shakaVideoEl.volume || 0) + deltaStep) * 10) / 10));
+                shakaVideoEl.volume = nextV;
+                showToast('🔊 ' + tr('remote_vol_label', null, 'Volume') + ': ' + Math.round(nextV * 100) + '%');
+                return true;
+            } catch (eHtmlVol) {}
+        }
+        return false;
+    }
+
+    function toggleTvMuteFromRemote() {
+        if (typeof tizen !== 'undefined' && tizen.tvaudiocontrol) {
+            try {
+                var nowMuted = !tizen.tvaudiocontrol.isMute();
+                tizen.tvaudiocontrol.setMute(nowMuted);
+                showToast(nowMuted ? ('🔇 ' + tr('remote_muted', null, 'Muted')) : ('🔊 ' + tr('remote_unmuted', null, 'Unmuted')));
+                return nowMuted;
+            } catch (eTvMute) {}
+        }
+        if (typeof shakaVideoEl !== 'undefined' && shakaVideoEl) {
+            try {
+                shakaVideoEl.muted = !shakaVideoEl.muted;
+                showToast(shakaVideoEl.muted ? ('🔇 ' + tr('remote_muted', null, 'Muted')) : ('🔊 ' + tr('remote_unmuted', null, 'Unmuted')));
+                return shakaVideoEl.muted;
+            } catch (eHtmlMute) {}
+        }
+        return false;
+    }
+
+    function findChannelForLanRemoteTune(channelId, channelName) {
+        var cid = String(channelId || '').trim();
+        var cname = String(channelName || '').trim().toLowerCase();
+        var pools = [];
+        if (typeof allChannels !== 'undefined' && Array.isArray(allChannels)) pools.push(allChannels);
+        if (typeof currentItems !== 'undefined' && Array.isArray(currentItems)) pools.push(currentItems);
+        var p, i, ch, chId;
+        if (cid) {
+            for (p = 0; p < pools.length; p++) {
+                for (i = 0; i < pools[p].length; i++) {
+                    ch = pools[p][i];
+                    if (!ch) continue;
+                    chId = String(ch.id || ch.stream_id || ch.cmd || '');
+                    if (chId && chId === cid) return ch;
+                }
+            }
+        }
+        if (cname) {
+            for (p = 0; p < pools.length; p++) {
+                for (i = 0; i < pools[p].length; i++) {
+                    ch = pools[p][i];
+                    if (!ch) continue;
+                    if (String(ch.name || ch.title || '').trim().toLowerCase() === cname) return ch;
+                }
+            }
+            for (p = 0; p < pools.length; p++) {
+                for (i = 0; i < pools[p].length; i++) {
+                    ch = pools[p][i];
+                    if (!ch) continue;
+                    if (String(ch.name || ch.title || '').trim().toLowerCase().indexOf(cname) !== -1) return ch;
+                }
+            }
+        }
+        return null;
+    }
+
+    function executeLanRemoteCommand(cmd) {
+        if (!cmd || typeof cmd !== 'object') return false;
+        markAmbientUserActivity();
+        var act = String(cmd.action || '').toLowerCase();
+        if (act === 'ambient') {
+            var ambMode = String(cmd.mode || 'toggle').toLowerCase();
+            if (ambMode === 'off') {
+                hideAmbientScreensaver(false);
+            } else if (ambMode === 'on') {
+                showAmbientScreensaver({ manual: true, isRadio: false });
+            } else if (ambMode === 'radio') {
+                showAmbientScreensaver({ manual: true, isRadio: true });
+            } else {
+                toggleAmbientScreensaver({ manual: true });
+            }
+            notifyLanRemoteStateChanged();
+            return true;
+        }
+        if (isAmbientScreensaverVisible()) {
+            hideAmbientScreensaver(true);
+        }
+        if (act === 'search') {
+            var q = String(cmd.query || '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 120);
+            if (!q) return false;
+            if (typeof settingsOpen !== 'undefined' && settingsOpen && typeof closeSettings === 'function') {
+                closeSettings();
+            }
+            if (typeof epgModalOpen !== 'undefined' && epgModalOpen && typeof closeEpgModal === 'function') {
+                closeEpgModal();
+            }
+            if (typeof openSearch === 'function') {
+                openSearch();
+            }
+            if (typeof searchInput !== 'undefined' && searchInput) {
+                searchInput.value = q;
+            }
+            if (typeof performSearch === 'function') {
+                performSearch(q, { immediate: true });
+            }
+            if (typeof showToast === 'function') {
+                showToast('📱 ' + tr('remote_search_toast', { query: q }, 'Phone Search: ' + q));
+            }
+            notifyLanRemoteStateChanged();
+            return true;
+        }
+        if (act === 'tune') {
+            var targetCh = findChannelForLanRemoteTune(cmd.channelId, cmd.channelName);
+            if (!targetCh) {
+                if (typeof showToast === 'function') {
+                    showToast('📱 ' + tr('remote_channel_not_found', null, 'Channel not found in active catalog'));
+                }
+                return false;
+            }
+            if (typeof settingsOpen !== 'undefined' && settingsOpen && typeof closeSettings === 'function') {
+                closeSettings();
+            }
+            if (typeof searchOpen !== 'undefined' && searchOpen && typeof closeSearch === 'function') {
+                closeSearch();
+            }
+            if (typeof epgModalOpen !== 'undefined' && epgModalOpen && typeof closeEpgModal === 'function') {
+                closeEpgModal();
+            }
+            if (typeof closeHomeHub === 'function' && typeof homeHubOpen !== 'undefined' && homeHubOpen) {
+                closeHomeHub(true);
+            }
+            if (typeof tryResumeAlreadyPlayingItem === 'function' && tryResumeAlreadyPlayingItem(targetCh)) {
+                if (typeof showToast === 'function') {
+                    showToast('📱 ' + String(targetCh.name || targetCh.title || 'Live TV'));
+                }
+                notifyLanRemoteStateChanged();
+                return true;
+            }
+            if (typeof playItem === 'function') {
+                playItem(targetCh);
+                if (typeof showToast === 'function') {
+                    showToast('📱 ' + String(targetCh.name || targetCh.title || 'Live TV'));
+                }
+                notifyLanRemoteStateChanged();
+                return true;
+            }
+            return false;
+        }
+        if (act === 'key') {
+            var k = String(cmd.key || '').toLowerCase();
+            if (k === 'up') return dispatchSyntheticTvKey(38, 'ArrowUp');
+            if (k === 'down') return dispatchSyntheticTvKey(40, 'ArrowDown');
+            if (k === 'left') return dispatchSyntheticTvKey(37, 'ArrowLeft');
+            if (k === 'right') return dispatchSyntheticTvKey(39, 'ArrowRight');
+            if (k === 'ok') return dispatchSyntheticTvKey(13, 'Enter');
+            if (k === 'back') return dispatchSyntheticTvKey(27, 'Escape');
+            if (k === 'home') {
+                if (typeof settingsOpen !== 'undefined' && settingsOpen && typeof closeSettings === 'function') closeSettings();
+                if (typeof searchOpen !== 'undefined' && searchOpen && typeof closeSearch === 'function') closeSearch();
+                if (typeof epgModalOpen !== 'undefined' && epgModalOpen && typeof closeEpgModal === 'function') closeEpgModal();
+                if (typeof vodDetailsModalOpen !== 'undefined' && vodDetailsModalOpen && typeof closeVodDetailsModal === 'function') closeVodDetailsModal();
+                if (typeof setOverlayVisible === 'function') setOverlayVisible(true);
+                if (typeof openHomeHub === 'function') {
+                    openHomeHub();
+                } else if (typeof switchMode === 'function') {
+                    switchMode('home');
+                }
+                notifyLanRemoteStateChanged();
+                return true;
+            }
+            if (k === 'epg') {
+                if (typeof epgModalOpen !== 'undefined' && epgModalOpen && typeof closeEpgModal === 'function') {
+                    closeEpgModal();
+                } else if (typeof openEpgModal === 'function') {
+                    openEpgModal();
+                } else {
+                    dispatchSyntheticTvKey(458, 'Guide');
+                }
+                return true;
+            }
+            if (k === 'playpause') {
+                if (typeof togglePlayPause === 'function' && currentPlayingItem) {
+                    togglePlayPause();
+                } else {
+                    dispatchSyntheticTvKey(10252, 'MediaPlayPause');
+                }
+                notifyLanRemoteStateChanged();
+                return true;
+            }
+            if (k === 'mute') {
+                toggleTvMuteFromRemote();
+                notifyLanRemoteStateChanged();
+                return true;
+            }
+            if (k === 'ch_up') return dispatchSyntheticTvKey(427, 'ChannelUp');
+            if (k === 'ch_down') return dispatchSyntheticTvKey(428, 'ChannelDown');
+            if (k === 'vol_up') return adjustTvAudioVolumeFromRemote(0.1);
+            if (k === 'vol_down') return adjustTvAudioVolumeFromRemote(-0.1);
+            if (k === 'ambient') {
+                toggleAmbientScreensaver({ manual: true });
+                return true;
+            }
+            if (k === 'search_open') {
+                if (typeof openSearch === 'function') openSearch();
+                return true;
+            }
+        }
+        return false;
+    }
+
+    function buildTvRemoteStateSnapshot() {
+        var np = null;
+        if (typeof currentPlayingItem !== 'undefined' && currentPlayingItem) {
+            var epgSub = '';
+            try {
+                if (typeof getCurrentEpgProgram === 'function') {
+                    var prog = getCurrentEpgProgram(currentPlayingItem);
+                    if (prog && prog.title) epgSub = String(prog.title);
+                }
+            } catch (eNpEpg) {}
+            var npCatTitle = getCategoryTitleForAmbientItem(currentPlayingItem);
+            np = {
+                id: String(currentPlayingItem.id || currentPlayingItem.stream_id || currentPlayingItem.cmd || '').slice(0, 120),
+                title: String(currentPlayingItem.name || currentPlayingItem.title || 'Live TV').slice(0, 120),
+                subtitle: String(epgSub || npCatTitle || '').slice(0, 160),
+                mode: (typeof isPlayingVod !== 'undefined' && isPlayingVod) ? 'vod' : 'live',
+                isRadio: isRadioOrAudioOnlyItem(currentPlayingItem, npCatTitle)
+            };
+        }
+        var quickChannels = [];
+        var seenIds = {};
+        var pushQuick = function(ch, isFav, isRecent) {
+            if (!ch || quickChannels.length >= 40) return;
+            var id = String(ch.id || ch.stream_id || ch.cmd || ch.name || '').trim();
+            var name = String(ch.name || ch.title || '').trim();
+            if (!id || !name || seenIds[id]) return;
+            seenIds[id] = true;
+            quickChannels.push({
+                id: id.slice(0, 120),
+                name: name.slice(0, 96),
+                num: ch.number ? String(ch.number).slice(0, 16) : '',
+                isFav: Boolean(isFav),
+                isRecent: Boolean(isRecent)
+            });
+        };
+        try {
+            if (typeof allChannels !== 'undefined' && Array.isArray(allChannels)) {
+                for (var fi = 0; fi < allChannels.length && quickChannels.length < 18; fi++) {
+                    if (typeof isFavorite === 'function' && isFavorite(allChannels[fi])) {
+                        pushQuick(allChannels[fi], true, false);
+                    }
+                }
+            }
+        } catch (eFavSnap) {}
+        try {
+            if (typeof watchHistory !== 'undefined' && Array.isArray(watchHistory)) {
+                for (var hi = 0; hi < watchHistory.length && quickChannels.length < 28; hi++) {
+                    var hItem = watchHistory[hi];
+                    if (hItem && (!hItem.mode || hItem.mode === 'live')) {
+                        pushQuick(hItem, false, true);
+                    }
+                }
+            }
+        } catch (eHistSnap) {}
+        try {
+            if (typeof allChannels !== 'undefined' && Array.isArray(allChannels)) {
+                for (var ci = 0; ci < allChannels.length && quickChannels.length < 40; ci++) {
+                    pushQuick(allChannels[ci], false, false);
+                }
+            }
+        } catch (eAllSnap) {}
+        return {
+            action: 'push_state',
+            nowPlaying: np,
+            ambientActive: isAmbientScreensaverVisible(),
+            isPaused: Boolean(typeof isPaused !== 'undefined' && isPaused),
+            isMuted: Boolean(typeof shakaVideoEl !== 'undefined' && shakaVideoEl && shakaVideoEl.muted),
+            channels: quickChannels
+        };
+    }
+
+    function pushLanRemoteStateNow() {
+        if (!api || !api.proxyUrl) return;
+        try {
+            var snap = buildTvRemoteStateSnapshot();
+            proxyFetch(api.proxyUrl + '/remote-control', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(snap)
+            }).catch(function() {});
+        } catch (ePushSt) {}
+    }
+
+    function notifyLanRemoteStateChanged() {
+        pushLanRemoteStateNow();
+    }
+
+    function pollLanRemoteControlOnce() {
+        if (lanRemotePollInFlight || !api || !api.proxyUrl) return;
+        if (typeof document !== 'undefined' && document.hidden) return;
+        lanRemotePollInFlight = true;
+        var pinParam = '';
+        try {
+            if (!lanRemotePinSynced && typeof getOrInitLanSetupPin === 'function') {
+                var p = getOrInitLanSetupPin();
+                if (/^\d{4}$/.test(p)) {
+                    pinParam = '&pin=' + encodeURIComponent(p);
+                }
+            }
+        } catch (ePinP) {}
+        proxyFetch(api.proxyUrl + '/remote-control?consume=1' + pinParam)
+            .then(function(r) { return r && r.ok ? r.json() : null; })
+            .then(function(data) {
+                lanRemotePollInFlight = false;
+                if (!data || !data.ok) return;
+                lanRemotePinSynced = true;
+                if (data.pin && /^\d{4}$/.test(String(data.pin))) {
+                    if (typeof lanSetupPin !== 'undefined' && lanSetupPin !== String(data.pin)) {
+                        lanSetupPin = String(data.pin);
+                        try {
+                            sessionStorage.setItem('vortixtv_lan_pin', lanSetupPin);
+                            localStorage.setItem('vortixtv_lan_pin', lanSetupPin);
+                        } catch (ePinSync) {}
+                    }
+                }
+                var cmds = Array.isArray(data.commands) ? data.commands : [];
+                for (var i = 0; i < cmds.length; i++) {
+                    executeLanRemoteCommand(cmds[i]);
+                }
+            })
+            .catch(function() {
+                lanRemotePollInFlight = false;
+            });
+    }
+
+    function startLanRemoteControlBridge() {
+        if (lanRemotePollTimer) clearInterval(lanRemotePollTimer);
+        if (lanRemoteStateTimer) clearInterval(lanRemoteStateTimer);
+        pollLanRemoteControlOnce();
+        setTimeout(pushLanRemoteStateNow, 1200);
+        lanRemotePollTimer = setInterval(pollLanRemoteControlOnce, 850);
+        lanRemoteStateTimer = setInterval(function() {
+            if (typeof document !== 'undefined' && document.hidden) return;
+            pushLanRemoteStateNow();
+        }, 4500);
+    }
+
+    try {
+        window.__VortixRemoteControl = {
+            executeCommand: executeLanRemoteCommand,
+            buildStateSnapshot: buildTvRemoteStateSnapshot,
+            pushStateNow: pushLanRemoteStateNow,
+            pollNow: pollLanRemoteControlOnce,
+            findChannel: findChannelForLanRemoteTune
+        };
+    } catch (eExpRc) {}
+

@@ -3186,6 +3186,11 @@
             if (typeof toggleStatsHud === 'function') {
                 toggleStatsHud();
             }
+        } else if (actionName === 'ambient') {
+            if (typeof toggleAmbientScreensaver === 'function') {
+                exitOsdControlFocus(true);
+                toggleAmbientScreensaver({ manual: true });
+            }
         }
     }
     function activateFocusedOsdControl() {
@@ -3467,6 +3472,7 @@
             activeProfileId: activeProfileId,
             theme: localStorage.getItem('cfg_theme') || 'blue',
             uiFontSize: normalizeUiFontSize(localStorage.getItem('cfg_ui_font_size')),
+            uiStyleMode: typeof normalizeUiStyleMode === 'function' ? normalizeUiStyleMode(localStorage.getItem('cfg_ui_style')) : 'classic',
             uiEffectsMode: normalizeUiEffectsMode(localStorage.getItem('cfg_ui_effects')),
             storage: {}
         };
@@ -3599,6 +3605,10 @@
         }
         if (parsed.uiFontSize && (!parsed.storage || !parsed.storage.cfg_ui_font_size)) {
             safeSetStorage('cfg_ui_font_size', normalizeUiFontSize(parsed.uiFontSize));
+            wroteAnything = true;
+        }
+        if (parsed.uiStyleMode && (!parsed.storage || !parsed.storage.cfg_ui_style)) {
+            safeSetStorage('cfg_ui_style', typeof normalizeUiStyleMode === 'function' ? normalizeUiStyleMode(parsed.uiStyleMode) : 'classic');
             wroteAnything = true;
         }
         if (parsed.uiEffectsMode && (!parsed.storage || !parsed.storage.cfg_ui_effects)) {

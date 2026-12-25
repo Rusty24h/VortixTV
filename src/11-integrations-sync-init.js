@@ -3314,6 +3314,10 @@
         if (inpTraktTokenEl) inpTraktTokenEl.value = localStorage.getItem('cfg_trakt_token') || '';
         if (selClockFormatEl) selClockFormatEl.value = clockFormatPref || (localStorage.getItem('cfg_clock_format') === '12h' ? '12h' : '24h');
         if (selDefaultVodLayoutEl) selDefaultVodLayoutEl.value = (vodViewMode === 'list') ? 'list' : 'grid';
+        var selAmbSyncEl = document.getElementById('sel-ambient-timeout');
+        if (selAmbSyncEl && typeof getAmbientTimeoutMin === 'function') {
+            selAmbSyncEl.value = String(getAmbientTimeoutMin());
+        }
         if (selHideEmptyCatsEl) selHideEmptyCatsEl.value = hideEmptyCatsPref ? 'on' : 'off';
         if (selHideAdultCatsEl) selHideAdultCatsEl.value = hideAdultCatsPref ? 'on' : 'off';
         if (selAudioNightModeEl) selAudioNightModeEl.value = audioNightModePref || 'off';
@@ -3485,6 +3489,10 @@
             safeSetStorage('cfg_backup_reminder_days', String(backupReminderDaysPref));
             if (typeof refreshCacheAndBackupStatusUi === 'function') { refreshCacheAndBackupStatusUi(); }
         }
+        var selAmbPersistEl = document.getElementById('sel-ambient-timeout');
+        if (selAmbPersistEl && typeof setAmbientTimeoutMin === 'function') {
+            setAmbientTimeoutMin(selAmbPersistEl.value, true);
+        }
         applyEpgAndGuideVisualPrefs();
         applyAudioPassthroughAndAfr();
         applyAllChannelOverridesToList(allChannels);
@@ -3585,7 +3593,389 @@
         return false;
     }
 
-    // --- Feature #5: Unified Home Hub ---
+    // --- Feature #5: Unified Home Hub + Live Sports & Events Spotlight ---
+    var SPORTS_DISCIPLINE_RULES = [
+        { key: 'football', icon: '\u26BD', label: 'FOOTBALL', accent: '#22c55e', re: /\b(?:champions\s*league|europa\s*league|conference\s*league|premier\s*league|la\s*liga|laliga|serie\s*a|bundesliga|ligue\s*1|fa\s*cup|carabao\s*cup|copa\s*del\s*rey|coppa\s*italia|dfb[\s-]?pokal|world\s*cup|nations\s*league|afcon|copa\s*am[e\u00e9]rica|eredivisie|primeira\s*liga|\bmls\b|el\s*cl[a\u00e1]sico|soccer|football|futebol|f[u\u00fa]tbol|fussball|calcio)\b/i },
+        { key: 'f1', icon: '\uD83C\uDFCE', label: 'F1 / MOTOR', accent: '#ef4444', re: /\b(?:formula\s*1|f1\b|grand\s*prix|motogp|moto\s*[23]|nascar|indycar|\bwrc\b|rally|le\s*mans|superbike|wsbk|qualifying|sprint\s*race)\b/i },
+        { key: 'nba', icon: '\uD83C\uDFC0', label: 'BASKETBALL', accent: '#f97316', re: /\b(?:nba|wnba|euroleague|basketball|ncaa\s*basketball|fiba|baloncesto)\b/i },
+        { key: 'ufc', icon: '\uD83E\uDD4A', label: 'COMBAT', accent: '#ec4899', re: /\b(?:ufc|mma|bellator|pfl|boxing|fight\s*night|heavyweight|wwe|aew|wrestling|kickboxing|muay\s*thai|one\s*championship)\b/i },
+        { key: 'tennis', icon: '\uD83C\uDFBE', label: 'TENNIS', accent: '#eab308', re: /\b(?:atp|wta|wimbledon|roland\s*garros|french\s*open|australian\s*open|us\s*open\s*tennis|grand\s*slam|davis\s*cup|tennis)\b/i },
+        { key: 'nfl', icon: '\uD83C\uDFC8', label: 'NFL / RUGBY', accent: '#3b82f6', re: /\b(?:nfl|super\s*bowl|college\s*football|rugby|six\s*nations|premiership\s*rugby)\b/i },
+        { key: 'nhl', icon: '\uD83C\uDFD2', label: 'HOCKEY', accent: '#06b6d4', re: /\b(?:nhl|stanley\s*cup|ice\s*hockey|khl|hockey)\b/i },
+        { key: 'cricket', icon: '\uD83C\uDFCF', label: 'CRICKET', accent: '#10b981', re: /\b(?:ipl|cricket|test\s*match|t20|odi\s*cricket|the\s*ashes|big\s*bash)\b/i },
+        { key: 'golf', icon: '\u26F3', label: 'GOLF', accent: '#84cc16', re: /\b(?:pga\s*tour|pga|ryder\s*cup|lpga|liv\s*golf|the\s*masters|golf)\b/i }
+    ];
+    var SPORTS_NETWORK_RE = /\b(?:sports?|espn|bein|dazn|sky\s*sport|tnt\s*sport|bt\s*sport|eurosport|canal\+?\s*sport|fox\s*sport|cbs\s*sport|nbc\s*sport|tsn|sportsnet|sport\s*tv|supersport|arena\s*sport|rmc\s*sport|eleven\s*sport|viaplay\s*sport|setanta|match\s*tv|alkass|ssc\s*sport|abudhabi\s*sport|ad\s*sport|ppv|ufc|nba\s*tv|nfl\s*network|f1\s*tv|football|soccer|tennis\s*channel|golf\s*channel|cricket)\b/i;
+    var SPORTS_MATCHUP_RE = /\b(?:vs\.?|v\.|versus)\b|\s@\s|\bmatchday\b|\bkick[\s-]?off\b|\bgrand\s*prix\b|\bfight\s*night\b|\bquarter[\s-]?final|\bsemi[\s-]?final|\bfinal\b|\blive\s*match\b/i;
+    var SPORTS_NOISE_RE = /\b(?:evening\s*news|news\s*at\s*\d|world\s*news|weather\s*forecast|teleshopping|infomercial|paid\s*programming|off[\s-]?air|no\s*broadcast|test\s*card|cartoon|kids\s*club|cooking\s*show|soap\s*opera|movie\s*:|film\s*:)\b/i;
+    var SPORTS_PLACEHOLDER_CHANNEL_RE = /\b(?:no\s*(?:match|event|events|game|games|live|live\s*event|signal|broadcast|program|schedule)|sin\s*(?:evento|partido)|aucun\s*(?:match|evenement|\u00e9v\u00e9nement)|pas\s*de\s*(?:match|evenement|\u00e9v\u00e9nement)|kein\s*(?:spiel|event)|offline|off[\s-]?air|not\s*active|standby|info\s*channel)\b/i;
+
+    function isSportsPlaceholderOrBannerChannel(chName) {
+        var s = String(chName || '').trim();
+        if (!s) return true;
+        if (/(?:[#=*_~\u2022\u2500\u2550\u2588]{3,}|-{4,})/.test(s)) return true;
+        if (/^[#*=\u2022\u2500\u2550\u2588]{2,}.*[#*=\u2022\u2500\u2550\u2588]{2,}$/.test(s)) return true;
+        if (SPORTS_PLACEHOLDER_CHANNEL_RE.test(s)) return true;
+        return false;
+    }
+
+    function isSportsChannelOrCategory(ch, catTitle) {
+        var chName = ch && ch.name ? String(ch.name) : '';
+        var catStr = catTitle ? String(catTitle) : '';
+        var combined = (chName + ' ' + catStr).trim();
+        if (!combined) return false;
+        if (SPORTS_NETWORK_RE.test(combined)) return true;
+        for (var i = 0; i < SPORTS_DISCIPLINE_RULES.length; i++) {
+            if (SPORTS_DISCIPLINE_RULES[i].re.test(combined)) return true;
+        }
+        return false;
+    }
+
+    function detectSportsEventMeta(progTitle, progDesc, channelName, catTitle) {
+        var titleStr = String(progTitle || '').trim();
+        var descStr = String(progDesc || '').trim();
+        var chStr = String(channelName || '').trim();
+        var catStr = String(catTitle || '').trim();
+        if (!titleStr) return null;
+        if (SPORTS_NOISE_RE.test(titleStr)) return null;
+
+        var progCombined = titleStr + (descStr ? (' ' + descStr) : '');
+        var isSportsNet = isSportsChannelOrCategory({ name: chStr }, catStr);
+        var isMatchup = SPORTS_MATCHUP_RE.test(titleStr);
+        var matchedRule = null;
+
+        for (var i = 0; i < SPORTS_DISCIPLINE_RULES.length; i++) {
+            if (SPORTS_DISCIPLINE_RULES[i].re.test(progCombined)) {
+                matchedRule = SPORTS_DISCIPLINE_RULES[i];
+                break;
+            }
+        }
+        if (!matchedRule && isSportsNet) {
+            var netCombined = chStr + ' ' + catStr;
+            for (var j = 0; j < SPORTS_DISCIPLINE_RULES.length; j++) {
+                if (SPORTS_DISCIPLINE_RULES[j].re.test(netCombined)) {
+                    matchedRule = SPORTS_DISCIPLINE_RULES[j];
+                    break;
+                }
+            }
+        }
+
+        if (!matchedRule && !isSportsNet) {
+            return null;
+        }
+        if (!matchedRule && isSportsNet && !isMatchup && titleStr.length < 4) {
+            return null;
+        }
+
+        var score = 0;
+        if (matchedRule) score += 25;
+        if (isMatchup) score += 35;
+        if (isSportsNet) score += 15;
+        if (/\blive\b/i.test(titleStr)) score += 12;
+
+        return {
+            matched: true,
+            sportKey: matchedRule ? matchedRule.key : 'sports',
+            icon: matchedRule ? matchedRule.icon : '\uD83C\uDFC6',
+            sportLabel: matchedRule ? matchedRule.label : 'SPORTS',
+            accent: matchedRule ? matchedRule.accent : '#38bdf8',
+            isMatchup: isMatchup,
+            score: score
+        };
+    }
+
+    function scoreSportsChannelQuality(chName) {
+        var s = String(chName || '').toUpperCase();
+        if (/\b(?:4K|UHD|2160P?)\b/.test(s)) return 4;
+        if (/\b(?:FHD|1080P?|RAW|HEVC)\b/.test(s)) return 3;
+        if (/\b(?:HD|720P?)\b/.test(s)) return 2;
+        return 1;
+    }
+
+    function normalizeSportsEventDedupKey(title, sportKey) {
+        return String(sportKey || 'sports') + '|' + String(title || '').toLowerCase()
+            .replace(/\b(?:live|replay|repeat|hd|fhd|uhd|4k|sd)\b/g, ' ')
+            .replace(/[^a-z0-9]+/g, ' ')
+            .trim();
+    }
+
+    function collectLiveSportsSpotlightItems(opts) {
+        var cfg = opts || {};
+        var channels = Array.isArray(cfg.channels) ? cfg.channels : [];
+        var genreNameById = (cfg.genreNameById && typeof cfg.genreNameById === 'object') ? cfg.genreNameById : {};
+        var lookupPrograms = (typeof cfg.lookupPrograms === 'function') ? cfg.lookupPrograms : null;
+        var nowSec = (typeof cfg.nowSec === 'number' && isFinite(cfg.nowSec)) ? cfg.nowSec : Math.floor(Date.now() / 1000);
+        var hiddenCatMap = (cfg.hiddenCatMap && typeof cfg.hiddenCatMap === 'object') ? cfg.hiddenCatMap : {};
+        var hiddenItemMap = (cfg.hiddenItemMap && typeof cfg.hiddenItemMap === 'object') ? cfg.hiddenItemMap : {};
+        var favLiveMap = (cfg.favLiveMap && typeof cfg.favLiveMap === 'object') ? cfg.favLiveMap : {};
+        var hideAdult = cfg.hideAdult !== false;
+        var maxItems = Math.max(1, Math.min(20, Number(cfg.maxItems) || 12));
+        var lookaheadSec = (typeof cfg.lookaheadSec === 'number' && cfg.lookaheadSec > 0) ? cfg.lookaheadSec : (8 * 3600);
+        var formatClockFn = (typeof cfg.formatClockFn === 'function') ? cfg.formatClockFn : function(ms) {
+            var d = new Date(ms);
+            var hh = d.getHours();
+            var mm = d.getMinutes();
+            return (hh < 10 ? '0' : '') + hh + ':' + (mm < 10 ? '0' : '') + mm;
+        };
+
+        var sportsFirst = [];
+        var sportsCatOnly = [];
+        var otherPool = [];
+        for (var i = 0; i < channels.length; i++) {
+            var ch = channels[i];
+            if (!ch || !ch.id || !ch.name || ch.isVod || ch.isSeries) continue;
+            if (isSportsPlaceholderOrBannerChannel(ch.name)) continue;
+            if (hideAdult && (Number(ch.censored) === 1 || (typeof isAdultContentItem === 'function' && isAdultContentItem(ch)))) continue;
+            var gid = String(ch.genreId || ch.categoryId || '');
+            if (gid && hiddenCatMap[gid]) continue;
+            if (hiddenItemMap[String(ch.id)]) continue;
+            var catTitle = gid && genreNameById[gid] ? String(genreNameById[gid]) : '';
+            if (SPORTS_NETWORK_RE.test(String(ch.name || ''))) {
+                sportsFirst.push({ ch: ch, catTitle: catTitle, isSportsNet: true, isNamedSportsNet: true });
+            } else if (isSportsChannelOrCategory(ch, catTitle)) {
+                sportsCatOnly.push({ ch: ch, catTitle: catTitle, isSportsNet: true, isNamedSportsNet: false });
+            } else if (otherPool.length < 400) {
+                otherPool.push({ ch: ch, catTitle: catTitle, isSportsNet: false, isNamedSportsNet: false });
+            }
+        }
+
+        var scanPool = sportsFirst.concat(sportsCatOnly).slice(0, 1200).concat(otherPool);
+        var liveCandidates = [];
+        var upcomingCandidates = [];
+        var fallbackChannels = [];
+
+        for (var s = 0; s < scanPool.length; s++) {
+            var entry = scanPool[s];
+            var c = entry.ch;
+            var rawProgs = lookupPrograms ? lookupPrograms(c) : [];
+            var hasEpgList = Array.isArray(rawProgs) && rawProgs.length > 0;
+            var matchedAnyEpg = false;
+
+            if (hasEpgList) {
+                var normList = (typeof normalizeEpgEntries === 'function') ? normalizeEpgEntries(rawProgs, c) : rawProgs;
+                var bestUpcoming = null;
+                for (var p = 0; p < normList.length; p++) {
+                    var pr = normList[p];
+                    if (!pr) continue;
+                    var pName = String(pr.name || pr.title || '').trim();
+                    if (!pName) continue;
+                    var stTs = Number(pr.start_timestamp || pr.startTs || 0);
+                    var spTs = Number(pr.stop_timestamp || pr.stopTs || 0);
+                    if (!stTs || !spTs || spTs <= stTs) continue;
+                    if ((spTs - stTs) > (8 * 3600)) continue;
+
+                    var isLiveNow = (stTs <= nowSec && spTs > nowSec);
+                    var isUpcomingSoon = (!isLiveNow && stTs > nowSec && stTs <= nowSec + lookaheadSec);
+                    if (!isLiveNow && !isUpcomingSoon) continue;
+
+                    var meta = detectSportsEventMeta(pName, pr.descr || pr.desc || '', c.name, entry.catTitle);
+                    if (!meta) continue;
+                    matchedAnyEpg = true;
+
+                    var qScore = scoreSportsChannelQuality(c.name);
+                    var favBoost = favLiveMap[String(c.id)] ? 15 : 0;
+
+                    if (isLiveNow) {
+                        var pct = Math.max(2, Math.min(99, Math.round(((nowSec - stTs) / (spTs - stTs)) * 100)));
+                        var remMin = Math.max(1, Math.ceil((spTs - nowSec) / 60));
+                        liveCandidates.push({
+                            status: 'live',
+                            eventTitle: pName,
+                            channel: c,
+                            sportMeta: meta,
+                            progressPct: pct,
+                            remMin: remMin,
+                            startsInMin: 0,
+                            startTs: stTs,
+                            stopTs: spTs,
+                            kickoffShort: formatClockFn(stTs * 1000),
+                            timeWindow: formatClockFn(stTs * 1000) + '–' + formatClockFn(spTs * 1000),
+                            qualityScore: qScore,
+                            rankScore: 200 + meta.score + (qScore * 3) + favBoost
+                        });
+                    } else if (isUpcomingSoon) {
+                        if (!bestUpcoming || stTs < bestUpcoming.startTs) {
+                            var inMin = Math.max(1, Math.round((stTs - nowSec) / 60));
+                            bestUpcoming = {
+                                status: 'upcoming',
+                                eventTitle: pName,
+                                channel: c,
+                                sportMeta: meta,
+                                progressPct: 0,
+                                remMin: 0,
+                                startsInMin: inMin,
+                                startTs: stTs,
+                                stopTs: spTs,
+                                kickoffShort: formatClockFn(stTs * 1000),
+                                timeWindow: formatClockFn(stTs * 1000) + '–' + formatClockFn(spTs * 1000),
+                                qualityScore: qScore,
+                                rankScore: 100 + meta.score + (qScore * 3) + favBoost
+                            };
+                        }
+                    }
+                }
+                if (bestUpcoming) {
+                    upcomingCandidates.push(bestUpcoming);
+                }
+            }
+
+            if (!matchedAnyEpg && entry.isSportsNet && fallbackChannels.length < 36) {
+                var netMeta = detectSportsEventMeta(c.name, '', c.name, entry.catTitle) || {
+                    matched: true,
+                    sportKey: 'sports',
+                    icon: '\uD83C\uDFC6',
+                    sportLabel: 'SPORTS',
+                    accent: '#38bdf8',
+                    isMatchup: false,
+                    score: 10
+                };
+                var fqScore = scoreSportsChannelQuality(c.name);
+                var fFavBoost = favLiveMap[String(c.id)] ? 20 : 0;
+                var fNamedBoost = entry.isNamedSportsNet ? 18 : 0;
+                fallbackChannels.push({
+                    status: 'channel',
+                    eventTitle: String(c.name || ''),
+                    channel: c,
+                    sportMeta: netMeta,
+                    progressPct: 0,
+                    remMin: 0,
+                    startsInMin: 0,
+                    startTs: 0,
+                    stopTs: 0,
+                    kickoffShort: '',
+                    timeWindow: '',
+                    qualityScore: fqScore,
+                    rankScore: 20 + netMeta.score + (fqScore * 4) + fFavBoost + fNamedBoost
+                });
+            }
+        }
+
+        var dedupBest = function(list, sortFn) {
+            list.sort(sortFn);
+            var out = [];
+            var seenEvent = {};
+            var seenCh = {};
+            for (var d = 0; d < list.length; d++) {
+                var item = list[d];
+                var cid = String(item.channel.id);
+                var eKey = normalizeSportsEventDedupKey(item.eventTitle, item.sportMeta.sportKey);
+                if (seenCh[cid] || (eKey && seenEvent[eKey])) continue;
+                seenCh[cid] = true;
+                if (eKey) seenEvent[eKey] = true;
+                out.push(item);
+            }
+            return out;
+        };
+
+        var liveSorted = dedupBest(liveCandidates, function(a, b) {
+            if (b.rankScore !== a.rankScore) return b.rankScore - a.rankScore;
+            return a.startTs - b.startTs;
+        });
+        var upcomingSorted = dedupBest(upcomingCandidates, function(a, b) {
+            if (a.startTs !== b.startTs) return a.startTs - b.startTs;
+            return b.rankScore - a.rankScore;
+        });
+
+        var combined = [];
+        var usedChIds = {};
+        for (var li = 0; li < liveSorted.length && combined.length < maxItems; li++) {
+            combined.push(liveSorted[li]);
+            usedChIds[String(liveSorted[li].channel.id)] = true;
+        }
+        for (var ui = 0; ui < upcomingSorted.length && combined.length < maxItems; ui++) {
+            var upId = String(upcomingSorted[ui].channel.id);
+            if (usedChIds[upId]) continue;
+            combined.push(upcomingSorted[ui]);
+            usedChIds[upId] = true;
+        }
+        if (combined.length < 6 && fallbackChannels.length > 0) {
+            fallbackChannels.sort(function(a, b) {
+                return b.rankScore - a.rankScore;
+            });
+            var fallbackCap = Math.min(maxItems, 8);
+            var usedFallbackNames = {};
+            for (var fi = 0; fi < fallbackChannels.length && combined.length < fallbackCap; fi++) {
+                var fbId = String(fallbackChannels[fi].channel.id);
+                var fbNameKey = normalizeSportsEventDedupKey(fallbackChannels[fi].channel.name, 'ch');
+                if (usedChIds[fbId] || (fbNameKey && usedFallbackNames[fbNameKey])) continue;
+                combined.push(fallbackChannels[fi]);
+                usedChIds[fbId] = true;
+                if (fbNameKey) usedFallbackNames[fbNameKey] = true;
+            }
+        }
+        return combined;
+    }
+
+    var sportsEpgHydrationStamp = {};
+    function hydrateSportsSpotlightEpg() {
+        var profId = activeProfileId || 'default';
+        var nowMs = Date.now();
+        if (sportsEpgHydrationStamp[profId] && (nowMs - sportsEpgHydrationStamp[profId]) < 300000) {
+            return;
+        }
+        if (!Array.isArray(allChannels) || allChannels.length === 0 || !api || typeof api.fetchShortEpg !== 'function') {
+            return;
+        }
+        var loadedXml = (api && typeof api.getLoadedXmltvCatalog === 'function') ? api.getLoadedXmltvCatalog() : (api && api.xmltvCatalog ? api.xmltvCatalog : null);
+        var genreMap = {};
+        if (Array.isArray(liveGenres)) {
+            for (var g = 0; g < liveGenres.length; g++) {
+                if (liveGenres[g] && liveGenres[g].id !== undefined) {
+                    genreMap[String(liveGenres[g].id)] = String(liveGenres[g].title || liveGenres[g].name || '');
+                }
+            }
+        }
+        var primaryTargets = [];
+        var secondaryTargets = [];
+        for (var i = 0; i < allChannels.length && primaryTargets.length < 8; i++) {
+            var ch = allChannels[i];
+            if (!ch || !ch.id || !ch.name) continue;
+            if (isSportsPlaceholderOrBannerChannel(ch.name)) continue;
+            var gid = String(ch.genreId || ch.categoryId || '');
+            var catLbl = gid ? genreMap[gid] : '';
+            var isNamedNet = SPORTS_NETWORK_RE.test(String(ch.name || ''));
+            if (!isNamedNet && !isSportsChannelOrCategory(ch, catLbl)) continue;
+            var cached = (typeof shortEpgCache === 'object' && shortEpgCache) ? shortEpgCache[String(ch.id)] : null;
+            if (cached && Array.isArray(cached.list) && cached.list.length > 0) continue;
+            if (loadedXml && typeof lookupXmltvChannelPrograms === 'function') {
+                var xmlHas = lookupXmltvChannelPrograms(loadedXml, ch, true);
+                if (xmlHas && xmlHas.length > 0) continue;
+            }
+            if (isNamedNet) {
+                primaryTargets.push(ch);
+            } else if (secondaryTargets.length < 8) {
+                secondaryTargets.push(ch);
+            }
+        }
+        var targets = primaryTargets.concat(secondaryTargets).slice(0, 8);
+        if (targets.length === 0) return;
+        sportsEpgHydrationStamp[profId] = nowMs;
+        var promises = [];
+        for (var t = 0; t < targets.length; t++) {
+            promises.push(api.fetchShortEpg(targets[t].id, true).catch(function() { return []; }));
+        }
+        Promise.all(promises).then(function() {
+            if (activeProfileId === profId && typeof homeHubOpen !== 'undefined' && homeHubOpen && typeof renderHomeHub === 'function') {
+                renderHomeHub();
+            }
+        }).catch(function() {});
+    }
+
+    function homeHubTr(key, fallback, vars) {
+        if (typeof tr === 'function') {
+            return tr(key, vars || null, fallback);
+        }
+        var out = String(fallback || '');
+        if (vars && typeof vars === 'object') {
+            for (var k in vars) {
+                if (Object.prototype.hasOwnProperty.call(vars, k)) {
+                    out = out.replace('{' + k + '}', String(vars[k]));
+                }
+            }
+        }
+        return out;
+    }
+
     function buildHomeHubShelvesModel(inputs) {
         var data = inputs || {};
         var shelves = [];
@@ -3609,6 +3999,57 @@
             }
             if (contCards.length > 0) {
                 shelves.push({ id: 'continue', title: 'Continue Watching', cards: contCards });
+            }
+        }
+        var sportsEvents = Array.isArray(data.sportsEvents) ? data.sportsEvents : [];
+        if (sportsEvents.length > 0) {
+            var sportsCards = [];
+            for (var si = 0; si < sportsEvents.length && sportsCards.length < 12; si++) {
+                var spEv = sportsEvents[si];
+                if (!spEv || !spEv.channel || !spEv.eventTitle) continue;
+                var sMeta = spEv.sportMeta || { icon: '\uD83C\uDFC6', sportLabel: 'SPORTS', accent: '#38bdf8' };
+                var statusLabel = '';
+                var timeDetail = '';
+                if (spEv.status === 'live') {
+                    statusLabel = homeHubTr('home_sports_live_now', 'LIVE');
+                    timeDetail = spEv.remMin > 0
+                        ? (spEv.timeWindow ? (spEv.timeWindow + ' \u00B7 ') : '') + homeHubTr('home_sports_min_left', '{n}m left', { n: spEv.remMin })
+                        : (spEv.timeWindow || statusLabel);
+                } else if (spEv.status === 'upcoming') {
+                    statusLabel = spEv.kickoffShort || homeHubTr('home_sports_starts_at', 'UPCOMING');
+                    if (spEv.startsInMin > 0 && spEv.startsInMin < 180) {
+                        timeDetail = homeHubTr('home_sports_starts_at', 'Starts {t}', { t: spEv.kickoffShort || '' }) + ' \u00B7 ' + homeHubTr('home_sports_in_min', 'in {n}m', { n: spEv.startsInMin });
+                    } else {
+                        timeDetail = homeHubTr('home_sports_starts_at', 'Starts {t}', { t: spEv.kickoffShort || '' });
+                    }
+                } else {
+                    statusLabel = homeHubTr('home_sports_live_now', 'LIVE');
+                    timeDetail = homeHubTr('home_sports_live_broadcast', 'Live Sports Channel');
+                }
+                sportsCards.push({
+                    kind: 'sports',
+                    item: spEv.channel,
+                    title: String(spEv.eventTitle || ''),
+                    channelName: String(spEv.channel.name || ''),
+                    status: spEv.status || 'channel',
+                    statusLabel: statusLabel,
+                    timeDetail: timeDetail,
+                    kickoffShort: String(spEv.kickoffShort || ''),
+                    sportIcon: String(sMeta.icon || '\uD83C\uDFC6'),
+                    sportLabel: String(sMeta.sportLabel || 'SPORTS'),
+                    sportAccent: String(sMeta.accent || '#38bdf8'),
+                    poster: String(spEv.channel.logo || ''),
+                    progressPct: (typeof spEv.progressPct === 'number' && isFinite(spEv.progressPct)) ? Math.max(0, Math.min(100, Math.round(spEv.progressPct))) : 0,
+                    startTs: Number(spEv.startTs || 0)
+                });
+            }
+            if (sportsCards.length > 0) {
+                shelves.push({
+                    id: 'sports',
+                    title: homeHubTr('home_sports_shelf_title', 'Live Sports & Events'),
+                    isSports: true,
+                    cards: sportsCards
+                });
             }
         }
         var favLive = Array.isArray(data.favLiveItems) ? data.favLiveItems : [];
@@ -3731,6 +4172,43 @@
             }
         } catch (eCont) {}
 
+        var sportsEvents = [];
+        try {
+            var loadedXmlSp = (api && typeof api.getLoadedXmltvCatalog === 'function') ? api.getLoadedXmltvCatalog() : (api && api.xmltvCatalog ? api.xmltvCatalog : null);
+            var genreNameMap = {};
+            if (Array.isArray(liveGenres)) {
+                for (var gi = 0; gi < liveGenres.length; gi++) {
+                    if (liveGenres[gi] && liveGenres[gi].id !== undefined) {
+                        genreNameMap[String(liveGenres[gi].id)] = String(liveGenres[gi].title || liveGenres[gi].name || '');
+                    }
+                }
+            }
+            var hiddenCatMapSp = (typeof getHiddenCatMap === 'function') ? getHiddenCatMap('live') : {};
+            var hiddenItemMapSp = (typeof getHiddenItemMap === 'function') ? getHiddenItemMap('live') : {};
+            var favLiveMapSp = (typeof getFavLookupMap === 'function') ? getFavLookupMap('live') : {};
+            var poolChannels = (Array.isArray(allChannels) && allChannels.length > 0) ? allChannels : [];
+            if (poolChannels.length > 0) {
+                sportsEvents = collectLiveSportsSpotlightItems({
+                    channels: poolChannels,
+                    genreNameById: genreNameMap,
+                    lookupPrograms: function(ch) {
+                        if (loadedXmlSp && typeof lookupXmltvChannelPrograms === 'function') {
+                            var xList = lookupXmltvChannelPrograms(loadedXmlSp, ch, true);
+                            if (xList && xList.length > 0) return xList;
+                        }
+                        var cachedShort = (typeof shortEpgCache === 'object' && shortEpgCache) ? shortEpgCache[String(ch.id)] : null;
+                        return (cachedShort && Array.isArray(cachedShort.list)) ? cachedShort.list : [];
+                    },
+                    hiddenCatMap: hiddenCatMapSp,
+                    hiddenItemMap: hiddenItemMapSp,
+                    favLiveMap: favLiveMapSp,
+                    hideAdult: true,
+                    formatClockFn: (typeof formatClockHHMM === 'function') ? formatClockHHMM : null,
+                    maxItems: 12
+                });
+            }
+        } catch (eSp) {}
+
         var favLiveItems = [];
         try {
             var resolvedFavLive = (typeof resolveFavoriteLiveChannels === 'function') ? resolveFavoriteLiveChannels() : [];
@@ -3785,6 +4263,7 @@
 
         return buildHomeHubShelvesModel({
             continueItems: continueItems,
+            sportsEvents: sportsEvents,
             favLiveItems: favLiveItems,
             favMediaItems: favMediaItems,
             recentItems: recentItems
@@ -4060,7 +4539,8 @@
         for (var si = 0; si < homeHubShelves.length; si++) {
             var sh = homeHubShelves[si];
             var shelfEl = document.createElement('div');
-            shelfEl.className = 'home-shelf';
+            shelfEl.className = 'home-shelf' + (sh.isSports ? ' home-shelf-sports' : '');
+            shelfEl.setAttribute('data-shelf-id', sh.id || '');
             var titleRow = document.createElement('div');
             titleRow.className = 'home-shelf-title-row';
             var h3 = document.createElement('h3');
@@ -4094,6 +4574,83 @@
                         cardEl.appendChild(ic);
                         cardEl.appendChild(tt);
                         cardEl.appendChild(ds);
+                    } else if (cardData.kind === 'sports') {
+                        var isLiveSp = (cardData.status === 'live' || cardData.status === 'channel');
+                        cardEl.className = 'home-sports-card' + (isLiveSp ? ' is-live' : ' is-upcoming') + (isFoc ? ' focused' : '');
+                        cardEl.setAttribute('data-sports-status', cardData.status || 'channel');
+                        cardEl.setAttribute('role', 'button');
+                        cardEl.setAttribute('aria-label', (cardData.title || '') + ' — ' + (cardData.channelName || ''));
+
+                        var spTop = document.createElement('div');
+                        spTop.className = 'home-sports-top';
+                        var spStatus = document.createElement('span');
+                        spStatus.className = 'home-sports-status' + (isLiveSp ? ' is-live' : ' is-upcoming');
+                        if (isLiveSp) {
+                            var spDot = document.createElement('span');
+                            spDot.className = 'home-sports-dot';
+                            spStatus.appendChild(spDot);
+                        }
+                        var spStatusTxt = document.createElement('span');
+                        spStatusTxt.textContent = cardData.statusLabel || 'LIVE';
+                        spStatus.appendChild(spStatusTxt);
+
+                        var spDiscipline = document.createElement('span');
+                        spDiscipline.className = 'home-sports-discipline';
+                        spDiscipline.textContent = (cardData.sportIcon ? (cardData.sportIcon + ' ') : '') + (cardData.sportLabel || 'SPORTS');
+                        spTop.appendChild(spStatus);
+                        spTop.appendChild(spDiscipline);
+
+                        var spMain = document.createElement('div');
+                        spMain.className = 'home-sports-main';
+                        var spLogoBox = document.createElement('div');
+                        spLogoBox.className = 'home-sports-logo';
+                        if (cardData.poster && /^https?:\/\//i.test(cardData.poster)) {
+                            var spImg = document.createElement('img');
+                            spImg.alt = cardData.channelName || '';
+                            spImg.src = (typeof proxyPosterUrl === 'function') ? proxyPosterUrl(cardData.poster) : cardData.poster;
+                            spImg.onerror = function() {
+                                this.style.display = 'none';
+                            };
+                            spLogoBox.appendChild(spImg);
+                        } else {
+                            var spFallback = document.createElement('span');
+                            spFallback.className = 'home-sports-logo-icon';
+                            spFallback.textContent = cardData.sportIcon || '\uD83C\uDFC6';
+                            spLogoBox.appendChild(spFallback);
+                        }
+                        var spCopy = document.createElement('div');
+                        spCopy.className = 'home-sports-copy';
+                        var spTitle = document.createElement('div');
+                        spTitle.className = 'home-sports-title';
+                        spTitle.textContent = cardData.title || '';
+                        var spCh = document.createElement('div');
+                        spCh.className = 'home-sports-channel';
+                        spCh.textContent = cardData.channelName || '';
+                        spCopy.appendChild(spTitle);
+                        spCopy.appendChild(spCh);
+                        spMain.appendChild(spLogoBox);
+                        spMain.appendChild(spCopy);
+
+                        var spFoot = document.createElement('div');
+                        spFoot.className = 'home-sports-footer';
+                        var spTime = document.createElement('span');
+                        spTime.className = 'home-sports-time';
+                        spTime.textContent = cardData.timeDetail || '';
+                        spFoot.appendChild(spTime);
+
+                        cardEl.appendChild(spTop);
+                        cardEl.appendChild(spMain);
+                        cardEl.appendChild(spFoot);
+
+                        if (cardData.progressPct > 0) {
+                            var spTrack = document.createElement('div');
+                            spTrack.className = 'home-card-progress-track';
+                            var spFill = document.createElement('div');
+                            spFill.className = 'home-card-progress-fill home-sports-progress-fill';
+                            spFill.style.width = cardData.progressPct + '%';
+                            spTrack.appendChild(spFill);
+                            cardEl.appendChild(spTrack);
+                        }
                     } else {
                         cardEl.className = 'home-card' + (isFoc ? ' focused' : '');
                         var mediaEl = document.createElement('div');
@@ -4154,7 +4711,7 @@
             frag.appendChild(shelfEl);
         }
         container.appendChild(frag);
-        var focusedNode = container.querySelector('.home-card.focused, .home-quick-card.focused');
+        var focusedNode = container.querySelector('.home-card.focused, .home-quick-card.focused, .home-sports-card.focused');
         if (focusedNode && typeof focusedNode.scrollIntoView === 'function') {
             try {
                 focusedNode.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -4189,6 +4746,9 @@
                 hydrateUnresolvedFavorites('all');
             }, 350);
         }
+        setTimeout(function() {
+            hydrateSportsSpotlightEpg();
+        }, 450);
     }
 
     function closeHomeHub(skipModeRestore) {
@@ -4246,15 +4806,22 @@
             updateColumnFocusClasses();
             return;
         }
-        if (card.kind === 'media' && card.item) {
+        if ((card.kind === 'media' || card.kind === 'sports') && card.item) {
             var it = card.item;
             var isLiveCard = !it.isVod && !it.isSeries && !it.isEpisode;
             if (isLiveCard && typeof resolveLiveItemWithCatalogMeta === 'function') {
                 it = resolveLiveItemWithCatalogMeta(it) || it;
             }
+            if (card.kind === 'sports' && card.status === 'upcoming' && typeof showToast === 'function') {
+                showToast((card.sportIcon ? (card.sportIcon + ' ') : '') + homeHubTr('home_sports_tuned_upcoming', 'Starts {t} — tuned to {ch}', { t: card.kickoffShort || '', ch: it.name || '' }));
+            }
             closeHomeHub(false);
             if ((it.isVod || it.isSeries) && !it.isEpisode && typeof openVodDetailsModal === 'function') {
                 openVodDetailsModal(it);
+                return;
+            }
+            if (isLiveCard && typeof tryResumeAlreadyPlayingItem === 'function' && tryResumeAlreadyPlayingItem(it)) {
+                syncLiveChannelCursorOnZap(it);
                 return;
             }
             setOverlayVisible(false);
@@ -4440,7 +5007,24 @@
                 })(qaBtns[qi]);
             }
         }
-        bindClick('guide-pip-badge', function() { setOverlayVisible(false); });
+        bindClick('guide-pip-badge', function() {
+            if (typeof tryResumeAlreadyPlayingItem === 'function' && currentPlayingItem && tryResumeAlreadyPlayingItem(currentPlayingItem)) {
+                return;
+            }
+            setOverlayVisible(false);
+        });
+        if (shakaVideoEl && !shakaVideoEl._guidePipClickBound) {
+            shakaVideoEl._guidePipClickBound = true;
+            shakaVideoEl.addEventListener('click', function(ev) {
+                if (uiVisible && shakaVideoEl.classList && shakaVideoEl.classList.contains('guide-mini-pip')) {
+                    if (ev && ev.stopPropagation) { ev.stopPropagation(); }
+                    if (typeof tryResumeAlreadyPlayingItem === 'function' && currentPlayingItem && tryResumeAlreadyPlayingItem(currentPlayingItem)) {
+                        return;
+                    }
+                    setOverlayVisible(false);
+                }
+            });
+        }
         bindClick('dvr-tab-clips', function() { switchDvrModalTab('clips'); });
         bindClick('dvr-tab-rules', function() { switchDvrModalTab('rules'); });
         bindClick('btn-dvr-rule-add', addWatchlistRuleFromInputs);
@@ -4608,6 +5192,12 @@
                     persistTiviMateSettingsFromInputs(profiles[editingProfileIndex]);
                 });
             }
+        }
+        if (typeof initAmbientScreensaver === 'function') {
+            initAmbientScreensaver();
+        }
+        if (typeof startLanRemoteControlBridge === 'function') {
+            startLanRemoteControlBridge();
         }
     }
 

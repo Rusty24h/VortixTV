@@ -365,11 +365,18 @@
             scheduleBackupSyncToProxy();
         };
     }
+    if (selUiStyleEl) {
+        selUiStyleEl.onchange = function() {
+            var appliedStyle = applyUiStyleMode(selUiStyleEl.value);
+            var styleLabel = appliedStyle === 'liquid_glass' ? tr('ui_style_liquid_glass', null, 'Liquid Glass (Translucent)') : tr('ui_style_classic', null, 'Classic Dark (Default)');
+            showToast('✨ ' + tr('ui_surface_style_label', null, 'UI Surface Style') + ': ' + styleLabel);
+            scheduleBackupSyncToProxy();
+        };
+    }
     if (selUiEffectsEl) {
         selUiEffectsEl.onchange = function() {
             var appliedFx = applyUiEffectsMode(selUiEffectsEl.value);
-            var fxLabel = appliedFx === 'lite' ? 'Reduced Effects — Low-Lag UI (No Shadows)' : 'Full Effects & Shadows (Default)';
-            showToast('✨ UI Visual Effects: ' + fxLabel);
+            showToast('✨ UI Visual Effects: ' + (appliedFx === 'lite' ? 'Reduced Effects — Low-Lag UI (No Shadows)' : 'Full Effects & Shadows (Default)'));
             scheduleBackupSyncToProxy();
         };
     }
@@ -1011,7 +1018,7 @@
     if (btnProfileDelEl) {
         btnProfileDelEl.onclick = function() { deleteCurrentProfileInSettings(); };
     }
-    var VORTIX_APP_VERSION = '2.3.1';
+    var VORTIX_APP_VERSION = '2.3.2';
 
     function refreshSettingsVersionBadge() {
         var verLabel = 'v' + VORTIX_APP_VERSION;
@@ -2275,15 +2282,10 @@
         renderLanguagePickerGrid(languageOptionEls.length > 0);
         switchSettingsCategory('general', false);
         setSettingsConnStatus(isProfileConfigured(profiles[editingProfileIndex]) ? tr('status_configured', null, 'Configured') : tr('status_not_configured', null, 'Not Configured'), '');
-        if (selThemeEl) {
-            selThemeEl.value = localStorage.getItem('cfg_theme') || 'blue';
-        }
-        if (selUiFontSizeEl) {
-            selUiFontSizeEl.value = normalizeUiFontSize(localStorage.getItem('cfg_ui_font_size'));
-        }
-        if (selUiEffectsEl) {
-            selUiEffectsEl.value = normalizeUiEffectsMode(localStorage.getItem('cfg_ui_effects'));
-        }
+        if (selThemeEl) { selThemeEl.value = localStorage.getItem('cfg_theme') || 'blue'; }
+        if (selUiFontSizeEl) { selUiFontSizeEl.value = normalizeUiFontSize(localStorage.getItem('cfg_ui_font_size')); }
+        if (selUiStyleEl) { selUiStyleEl.value = normalizeUiStyleMode(localStorage.getItem('cfg_ui_style')); }
+        if (selUiEffectsEl) { selUiEffectsEl.value = normalizeUiEffectsMode(localStorage.getItem('cfg_ui_effects')); }
         if (selBufferModeEl) {
             selBufferModeEl.value = bufferModePref || localStorage.getItem('cfg_buffer_mode') || 'balanced';
         }
@@ -2919,15 +2921,10 @@
             }
         }
 
-        if (selThemeEl) {
-            applyTheme(selThemeEl.value);
-        }
-        if (selUiFontSizeEl) {
-            applyUiFontSize(selUiFontSizeEl.value);
-        }
-        if (selUiEffectsEl) {
-            applyUiEffectsMode(selUiEffectsEl.value);
-        }
+        if (selThemeEl) { applyTheme(selThemeEl.value); }
+        if (selUiFontSizeEl) { applyUiFontSize(selUiFontSizeEl.value); }
+        if (selUiStyleEl) { applyUiStyleMode(selUiStyleEl.value); }
+        if (selUiEffectsEl) { applyUiEffectsMode(selUiEffectsEl.value); }
         if (inpPinEl && inpPinEl.value.trim().length > 0) {
             var newPin = inpPinEl.value.trim();
             if (!/^\d{4}$/.test(newPin)) {
@@ -3609,11 +3606,15 @@
             if (chosen.epgProg && !chosen.epgProg.isNow && !chosen.epgProg.isPast && chosen.channelRef) {
                 openEpgModal(chosen.channelRef, chosen.epgProg.start_timestamp || chosen.startTs || 0);
             } else if (chosen.channelRef) {
-                if (window._parentalUnlocked || !isAdultContentItem(chosen.channelRef)) {
-                    setOverlayVisible(false);
+                if (typeof tryResumeAlreadyPlayingItem === 'function' && tryResumeAlreadyPlayingItem(chosen.channelRef)) {
+                    syncLiveChannelCursorOnZap(chosen.channelRef);
+                } else {
+                    if (window._parentalUnlocked || !isAdultContentItem(chosen.channelRef)) {
+                        setOverlayVisible(false);
+                    }
+                    playItem(chosen.channelRef);
+                    syncLiveChannelCursorOnZap(chosen.channelRef);
                 }
-                playItem(chosen.channelRef);
-                syncLiveChannelCursorOnZap(chosen.channelRef);
             }
         } else if (chosen.isSeries) {
             jumpToSeriesFromSearch(chosen);
@@ -3626,12 +3627,18 @@
                 openVodDetailsModal(chosen);
             }
         } else {
-            if (window._parentalUnlocked || !isAdultContentItem(chosen)) {
-                setOverlayVisible(false);
-            }
-            playItem(chosen);
-            if (!chosen.isVod && !chosen.isSeries) {
-                syncLiveChannelCursorOnZap(chosen);
+            if (typeof tryResumeAlreadyPlayingItem === 'function' && tryResumeAlreadyPlayingItem(chosen)) {
+                if (!chosen.isVod && !chosen.isSeries) {
+                    syncLiveChannelCursorOnZap(chosen);
+                }
+            } else {
+                if (window._parentalUnlocked || !isAdultContentItem(chosen)) {
+                    setOverlayVisible(false);
+                }
+                playItem(chosen);
+                if (!chosen.isVod && !chosen.isSeries) {
+                    syncLiveChannelCursorOnZap(chosen);
+                }
             }
         }
     }
@@ -5453,8 +5460,12 @@
                 if (miniZapOpen) {
                     closeMiniZapDrawer();
                 }
-                playItem(fastMatch);
-                syncLiveChannelCursorOnZap(fastMatch);
+                if (typeof tryResumeAlreadyPlayingItem === 'function' && tryResumeAlreadyPlayingItem(fastMatch)) {
+                    syncLiveChannelCursorOnZap(fastMatch);
+                } else {
+                    playItem(fastMatch);
+                    syncLiveChannelCursorOnZap(fastMatch);
+                }
                 return;
             }
             for (var i = 0; i < allChannels.length; i++) {
@@ -5462,8 +5473,12 @@
                     if (miniZapOpen) {
                         closeMiniZapDrawer();
                     }
-                    playItem(allChannels[i]);
-                    syncLiveChannelCursorOnZap(allChannels[i]);
+                    if (typeof tryResumeAlreadyPlayingItem === 'function' && tryResumeAlreadyPlayingItem(allChannels[i])) {
+                        syncLiveChannelCursorOnZap(allChannels[i]);
+                    } else {
+                        playItem(allChannels[i]);
+                        syncLiveChannelCursorOnZap(allChannels[i]);
+                    }
                     break;
                 }
             }

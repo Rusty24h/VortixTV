@@ -1575,12 +1575,13 @@
 
     function isGuideMiniPipTransitionBlockingModalOpen() {
         return Boolean(
-            (typeof settingsOpen !== 'undefined' && settingsOpen) ||
-            (typeof epgModalOpen !== 'undefined' && epgModalOpen) ||
-            (typeof multiViewOpen !== 'undefined' && multiViewOpen) ||
-            (typeof trailerModalOpen !== 'undefined' && trailerModalOpen) ||
-            (typeof vodDetailsModalOpen !== 'undefined' && vodDetailsModalOpen) ||
-            (typeof exitModalOpen !== 'undefined' && exitModalOpen) ||
+            (typeof settingsOpen !== 'undefined' && settingsOpen) || (typeof epgModalOpen !== 'undefined' && epgModalOpen) ||
+            (typeof multiViewOpen !== 'undefined' && multiViewOpen) || (typeof trailerModalOpen !== 'undefined' && trailerModalOpen) ||
+            (typeof vodDetailsModalOpen !== 'undefined' && vodDetailsModalOpen) || (typeof exitModalOpen !== 'undefined' && exitModalOpen) ||
+            (typeof homeHubOpen !== 'undefined' && homeHubOpen) || (typeof dvrModalOpen !== 'undefined' && dvrModalOpen) ||
+            (typeof catPrefixModalOpen !== 'undefined' && catPrefixModalOpen) || (typeof customGroupsOpen !== 'undefined' && customGroupsOpen) ||
+            (typeof channelEditorOpen !== 'undefined' && channelEditorOpen) || (typeof keymapModalOpen !== 'undefined' && keymapModalOpen) ||
+            (typeof syncCodeModalOpen !== 'undefined' && syncCodeModalOpen) || (typeof profilePickerOpen !== 'undefined' && profilePickerOpen) ||
             (typeof isAppExiting !== 'undefined' && isAppExiting)
         );
     }
@@ -1840,12 +1841,13 @@
             } catch (eSt) {}
             if (curAvState === 'IDLE' || curAvState === 'READY' || curAvState === 'PLAYING' || curAvState === 'PAUSED') {
                 var isOpaqueCoveringModalOpen = Boolean(
-                    ((typeof settingsOpen !== 'undefined' && settingsOpen) ||
-                    (typeof trailerModalOpen !== 'undefined' && trailerModalOpen) ||
-                    (typeof vodDetailsModalOpen !== 'undefined' && vodDetailsModalOpen) ||
-                    (typeof exitModalOpen !== 'undefined' && exitModalOpen)) &&
-                    !(typeof epgModalOpen !== 'undefined' && epgModalOpen) &&
-                    !(typeof multiViewOpen !== 'undefined' && multiViewOpen)
+                    ((typeof settingsOpen !== 'undefined' && settingsOpen) || (typeof trailerModalOpen !== 'undefined' && trailerModalOpen) ||
+                    (typeof vodDetailsModalOpen !== 'undefined' && vodDetailsModalOpen) || (typeof exitModalOpen !== 'undefined' && exitModalOpen) ||
+                    (typeof homeHubOpen !== 'undefined' && homeHubOpen) || (typeof dvrModalOpen !== 'undefined' && dvrModalOpen) ||
+                    (typeof catPrefixModalOpen !== 'undefined' && catPrefixModalOpen) || (typeof customGroupsOpen !== 'undefined' && customGroupsOpen) ||
+                    (typeof channelEditorOpen !== 'undefined' && channelEditorOpen) || (typeof keymapModalOpen !== 'undefined' && keymapModalOpen) ||
+                    (typeof syncCodeModalOpen !== 'undefined' && syncCodeModalOpen) || (typeof profilePickerOpen !== 'undefined' && profilePickerOpen)) &&
+                    !(typeof epgModalOpen !== 'undefined' && epgModalOpen) && !(typeof multiViewOpen !== 'undefined' && multiViewOpen)
                 );
                 // Never corrupt an active Mini-PiP hardware scaler surface to fullscreen+LETTER_BOX
                 // behind an opaque modal like Settings (which blocks IDLE reopen); returning to Live TV
@@ -1868,12 +1870,12 @@
                     targetRect.mode === avplayPreparedRectMode &&
                     nativeModeMatchesTarget
                 );
-                if (samePreparedModeWhilePlaying && typeof clearAvPlayRectReopenTimer === 'function') {
+                if (typeof clearAvPlayRectReopenTimer === 'function') {
                     clearAvPlayRectReopenTimer();
                 }
                 // Avoid redundant PLAYING setDisplayRect calls during callback resyncs (onbufferingcomplete)
                 // when the exact Mini-PiP rect is already applied, preventing AVPlay scaler flushes/buffering.
-                if (o.rectOnly && samePreparedModeWhilePlaying && lastAppliedKey && lastAppliedKey === nextRectKey) {
+                if (o.rectOnly && !o.forceRect && samePreparedModeWhilePlaying && lastAppliedKey && lastAppliedKey === nextRectKey) {
                     return targetRect;
                 }
                 var shouldSetMethodFirst = Boolean(
@@ -1892,28 +1894,25 @@
                         avplayLastAppliedRectKey = nextRectKey;
                     }
                 };
+                var appliedCleanly = false;
                 try {
                     applyNativeRectAndMethod();
+                    appliedCleanly = true;
                 } catch (ex) {
                     if (curAvState === 'PLAYING' && typeof webapis.avplay.pause === 'function' && typeof webapis.avplay.play === 'function') {
                         try {
                             webapis.avplay.pause();
                             applyNativeRectAndMethod();
                             webapis.avplay.play();
+                            appliedCleanly = true;
                         } catch (exPauseRetry) {}
                     }
                 }
-                if (o.preparingSession || curAvState === 'IDLE' || curAvState === 'READY') {
+                // Keep the live AVPlay stream running continuously across fullscreen <-> guide_pip
+                // transitions without closing/reopening the session (avoids ~3s live-edge rewind).
+                if (appliedCleanly || o.preparingSession || curAvState === 'IDLE' || curAvState === 'READY') {
                     avplayPreparedRectKey = nextRectKey;
                     avplayPreparedRectMode = targetRect.mode;
-                } else if (!o.skipReopen && !overrideRect && !isDeferredResync &&
-                    (curAvState === 'PLAYING' || curAvState === 'PAUSED') &&
-                    ((avplayPreparedRectMode && targetRect.mode !== avplayPreparedRectMode) || !nativeModeMatchesTarget) &&
-                    (targetRect.mode === 'guide_pip' || avplayPreparedRectMode === 'guide_pip' || appliedNativeMode === 'guide_pip')) {
-                    // Many Samsung 4K Tizen models silently ignore dynamic setDisplayRect() while PLAYING
-                    // on Live TS/HLS streams. Re-open cleanly in IDLE so setDisplayMethod + setDisplayRect
-                    // scales the full frame.
-                    scheduleAvPlayRectReopen();
                 }
             }
         }
@@ -1923,7 +1922,7 @@
                 avplayDisplayRectSyncTimer = setTimeout(function() {
                     avplayDisplayRectSyncTimer = null;
                     if (activePlaybackBackend === 'avplay' && currentPlayingItem) {
-                        applyAvPlayDisplayRect(null, true, { skipReopen: true, rectOnly: true });
+                        applyAvPlayDisplayRect(null, true, { skipReopen: true, rectOnly: true, forceRect: true });
                     }
                 }, 150);
             }
@@ -4824,16 +4823,6 @@
                         syncGuideMiniPipState({ skipReopen: true, skipRectApply: true });
                     }
                     var readyDesiredRect = computeCurrentTargetAvPlayRect();
-                    if (avplayPreparedRectMode && readyDesiredRect.mode !== avplayPreparedRectMode &&
-                        (readyDesiredRect.mode === 'guide_pip' || avplayPreparedRectMode === 'guide_pip') &&
-                        !isGuideMiniPipTransitionBlockingModalOpen() && currentPlaybackRawUrl) {
-                        avplayRectReopenInFlight = true;
-                        if (item) {
-                            item._isRectReopen = true;
-                        }
-                        playUrl(currentPlaybackRawUrl, item, activeSession);
-                        return;
-                    }
                     applyAvPlayDisplayRect(null, false, { preparingSession: true, skipReopen: true });
                     try {
                         if (webapis.avplay.setSilentSubtitle) { webapis.avplay.setSilentSubtitle(!subtitlesEnabled); }

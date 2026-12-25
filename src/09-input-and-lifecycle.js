@@ -40,6 +40,16 @@
         var repeatThrottleMs = isLegacyTizen4Device ? 55 : 38;
         document.addEventListener('keydown', function(e) {
             userInteractedSinceBoot = true;
+            if (typeof markAmbientUserActivity === 'function') {
+                markAmbientUserActivity();
+            }
+            if (typeof isAmbientScreensaverVisible === 'function' && isAmbientScreensaverVisible()) {
+                e.preventDefault();
+                if (typeof hideAmbientScreensaver === 'function') {
+                    hideAmbientScreensaver(false);
+                }
+                return;
+            }
             var code = e.keyCode;
             var key = e.key || '';
             var isInputFocused = Boolean(document.activeElement && document.activeElement.tagName === 'INPUT');
@@ -810,6 +820,15 @@
                         var ufLabel = nextUF === 'xlarge' ? 'Extra Large (Small TV)' : (nextUF === 'compact' ? 'Standard (Large TV)' : 'Large (Default)');
                         showToast('🔤 UI Font Size: ' + ufLabel);
                         scheduleBackupSyncToProxy();
+                    } else if (typeof selUiStyleEl !== 'undefined' && focusedEl === selUiStyleEl) {
+                        var nextUiStyle = (normalizeUiStyleMode(selUiStyleEl.value) === 'liquid_glass') ? 'classic' : 'liquid_glass';
+                        selUiStyleEl.value = nextUiStyle;
+                        applyUiStyleMode(nextUiStyle);
+                        var styleToastLabel = nextUiStyle === 'liquid_glass'
+                            ? tr('ui_style_liquid_glass', null, 'Liquid Glass (Translucent)')
+                            : tr('ui_style_classic', null, 'Classic Dark (Default)');
+                        showToast('✨ ' + tr('ui_surface_style_label', null, 'UI Surface Style') + ': ' + styleToastLabel);
+                        scheduleBackupSyncToProxy();
                     } else if (typeof selUiEffectsEl !== 'undefined' && focusedEl === selUiEffectsEl) {
                         var nextFx = (normalizeUiEffectsMode(selUiEffectsEl.value) === 'lite') ? 'full' : 'lite';
                         selUiEffectsEl.value = nextFx;
@@ -1384,8 +1403,12 @@
                         renderItems();
                     }
                     closeMiniZapDrawer();
-                    playItem(selectedZapCh);
-                    syncLiveChannelCursorOnZap(selectedZapCh);
+                    if (typeof tryResumeAlreadyPlayingItem === 'function' && tryResumeAlreadyPlayingItem(selectedZapCh)) {
+                        syncLiveChannelCursorOnZap(selectedZapCh);
+                    } else {
+                        playItem(selectedZapCh);
+                        syncLiveChannelCursorOnZap(selectedZapCh);
+                    }
                 }
                 return;
             }
@@ -2554,6 +2577,7 @@
         restoreSavedExternalSubtitle();
         applyTheme(localStorage.getItem('cfg_theme') || 'blue');
         applyUiFontSize(localStorage.getItem('cfg_ui_font_size') || 'large');
+        applyUiStyleMode(localStorage.getItem('cfg_ui_style') || 'classic');
         applyUiEffectsMode(localStorage.getItem('cfg_ui_effects') || 'full');
         var savedDefAspect = localStorage.getItem('cfg_default_aspect');
         if (savedDefAspect) {
@@ -2695,7 +2719,7 @@
             applySubtitleAppearance: applySubtitleAppearance
         };
         window.__tizenIptvApp = {
-            version: '2.3.1',
+            version: '2.3.2',
             toggleStatsHud: toggleStatsHud,
             openSyncCodeModal: openSyncCodeModal,
             closeSyncCodeModal: closeSyncCodeModal,

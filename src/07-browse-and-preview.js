@@ -424,8 +424,12 @@
                         renderItems();
                     }
                     closeMiniZapDrawer();
-                    playItem(zapTargetCh);
-                    syncLiveChannelCursorOnZap(zapTargetCh);
+                    if (typeof tryResumeAlreadyPlayingItem === 'function' && tryResumeAlreadyPlayingItem(zapTargetCh)) {
+                        syncLiveChannelCursorOnZap(zapTargetCh);
+                    } else {
+                        playItem(zapTargetCh);
+                        syncLiveChannelCursorOnZap(zapTargetCh);
+                    }
                 }
             }
         };

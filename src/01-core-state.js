@@ -1244,6 +1244,7 @@
     var lanSetupUrlEl = document.getElementById('lan-setup-url');
     var selThemeEl = document.getElementById('sel-theme');
     var selUiFontSizeEl = document.getElementById('sel-ui-font-size');
+    var selUiStyleEl = document.getElementById('sel-ui-style');
     var selUiEffectsEl = document.getElementById('sel-ui-effects');
     var inpPinEl = document.getElementById('inp-pin');
     var selStartupModeEl = document.getElementById('sel-startup-mode');
@@ -1446,7 +1447,7 @@
         inpM3uUrlEl, btnM3uFileEl, btnM3uClearEl,
         inpEpgUrlEl, selUaPresetEl, inpProfileUaEl, inpProfileRefererEl,
         selEpgOffsetEl, selBufferModeEl,
-        selThemeEl, selUiFontSizeEl, selUiEffectsEl, inpPinEl, selHideLockedPreviewsEl, selStartupModeEl, selOsdTimeoutEl,
+        selThemeEl, selUiFontSizeEl, selUiStyleEl, selUiEffectsEl, inpPinEl, selHideLockedPreviewsEl, selStartupModeEl, selOsdTimeoutEl,
         selEpgTransparencyEl, selEpgMiniPlayerEl, selGuideOverlayModeEl, selMergedPlaylistsEl,
         selClockFormatEl, selDefaultVodLayoutEl, selHideEmptyCatsEl, selHideAdultCatsEl,
         selPrefAudioLangEl, selPrefSubLangEl, selAutoOnlineSubEl, selSubDualEnabledEl, selSubSecondaryLangEl,
@@ -1715,7 +1716,8 @@
         var rows = [];
         if (activeSettingsCat === 'appearance') {
             rows.push([selThemeEl, selUiFontSizeEl].filter(Boolean));
-            rows.push([typeof selUiEffectsEl !== 'undefined' ? selUiEffectsEl : null, typeof selDefaultVodLayoutEl !== 'undefined' ? selDefaultVodLayoutEl : null].filter(Boolean));
+            rows.push([typeof selUiStyleEl !== 'undefined' ? selUiStyleEl : null, typeof selUiEffectsEl !== 'undefined' ? selUiEffectsEl : null].filter(Boolean));
+            rows.push([typeof selDefaultVodLayoutEl !== 'undefined' ? selDefaultVodLayoutEl : null].filter(Boolean));
             rows.push([selStartupModeEl, selOsdTimeoutEl].filter(Boolean));
             rows.push([typeof selEpgTransparencyEl !== 'undefined' ? selEpgTransparencyEl : null, typeof selEpgMiniPlayerEl !== 'undefined' ? selEpgMiniPlayerEl : null].filter(Boolean));
             rows.push([typeof selGuideOverlayModeEl !== 'undefined' ? selGuideOverlayModeEl : null, typeof selMergedPlaylistsEl !== 'undefined' ? selMergedPlaylistsEl : null].filter(Boolean));
