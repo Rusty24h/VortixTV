@@ -2719,7 +2719,7 @@
             applySubtitleAppearance: applySubtitleAppearance
         };
         window.__tizenIptvApp = {
-            version: '2.3.2',
+            version: '2.3.3',
             toggleStatsHud: toggleStatsHud,
             openSyncCodeModal: openSyncCodeModal,
             closeSyncCodeModal: closeSyncCodeModal,

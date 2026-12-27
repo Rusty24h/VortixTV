@@ -3430,6 +3430,16 @@
             localStorage.removeItem('stalker_live');
         } catch (ex) {}
         api.resetProviderCaches();
+        if (typeof resetHlsEnginePrefs === 'function') {
+            resetHlsEnginePrefs();
+        }
+        if (api && api.proxyUrl) {
+            proxyFetch(api.proxyUrl + '/cookie-refresh', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ action: 'clear' })
+            }).catch(function() {});
+        }
         var activeProf = getActiveProfile();
         if (activeProf && activeProf.id) {
             if (activeProf.type === 'm3u' && activeProf.m3uUrl && activeProf.m3uUrl.indexOf('local://') !== 0) {
@@ -3934,9 +3944,14 @@
         if (uiVisible) {
             if (osdBar.classList.contains('visible')) { osdBar.classList.remove('visible'); }
             if (osdTimeout) { clearTimeout(osdTimeout); osdTimeout = null; }
+            if (typeof syncLiveOsdTelemetryTimer === 'function') { syncLiveOsdTelemetryTimer(false); }
             return;
         }
         if (!osdBar.classList.contains('visible')) { osdBar.classList.add('visible'); }
+        if (!isSurfingOsd) {
+            if (typeof updateOsdStreamTelemetry === 'function') { updateOsdStreamTelemetry(); }
+            if (typeof syncLiveOsdTelemetryTimer === 'function') { syncLiveOsdTelemetryTimer(true); }
+        }
         if (typeof shouldKeepOsdPinned === 'function' && shouldKeepOsdPinned()) {
             if (osdTimeout) { clearTimeout(osdTimeout); osdTimeout = null; }
             return;
@@ -3955,6 +3970,7 @@
             if (typeof shouldKeepOsdPinned === 'function' && shouldKeepOsdPinned()) { return; }
             if (!liveTimeshiftPaused && (!seekDebounceTimer || (!isPlayingVod && !isPlayingCatchup))) {
                 osdBar.classList.remove('visible');
+                if (typeof syncLiveOsdTelemetryTimer === 'function') { syncLiveOsdTelemetryTimer(false); }
                 if (osdControlsFocused) { exitOsdControlFocus(false); }
             } else if (!liveTimeshiftPaused && seekDebounceTimer && (isPlayingVod || isPlayingCatchup)) {
                 scheduleOsdAutoHide(1500);

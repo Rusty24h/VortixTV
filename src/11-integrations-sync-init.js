@@ -1340,15 +1340,32 @@
         return label || chStr;
     }
 
+    function isSamsungTizenTv() {
+        try {
+            if (typeof tizen !== 'undefined' || (typeof webapis !== 'undefined' && webapis && webapis.avplay)) {
+                return true;
+            }
+            if (typeof navigator !== 'undefined' && navigator && navigator.userAgent) {
+                return /Tizen|SMART-TV|SamsungBrowser.*TV/i.test(String(navigator.userAgent));
+            }
+        } catch (eTzDet) {}
+        return false;
+    }
+
     function detectHdrBadgeFromContext(ctx) {
         var hdrRaw = String((ctx && ctx.hdr) || '').trim().toUpperCase();
         var codecRaw = String((ctx && ctx.videoCodec) || '').trim().toUpperCase();
         var titleRaw = String((ctx && ctx.title) || '').trim().toUpperCase();
         var combined = hdrRaw + ' ' + codecRaw + ' ' + titleRaw;
+        var isSamsungTv = (ctx && ctx.isSamsungTizen !== undefined) ? Boolean(ctx.isSamsungTizen) : (typeof isSamsungTizenTv === 'function' ? isSamsungTizenTv() : false);
+        var supportsDv = Boolean(ctx && ctx.supportsDolbyVision === true);
         if (/\b(DV|DOLBY\s*VISION|DOVI)\b/.test(combined) || codecRaw.indexOf('DVH1') !== -1 || codecRaw.indexOf('DVHE') !== -1) {
+            if (isSamsungTv && !supportsDv) {
+                return /\bHDR10\+(?!\w)/.test(combined) ? 'HDR10+' : 'HDR10';
+            }
             return 'DOLBY VISION';
         }
-        if (/\bHDR10\+\b/.test(combined)) {
+        if (/\bHDR10\+(?!\w)/.test(combined)) {
             return 'HDR10+';
         }
         if (/\bHDR10\b/.test(combined) || /\bPQ\b/.test(hdrRaw) || /\bSMPTE2084\b/.test(hdrRaw)) {
@@ -1363,8 +1380,170 @@
         return '';
     }
 
+    function queryAvPlayCurrentBitrateBps() {
+        try {
+            if (typeof webapis === 'undefined' || !webapis.avplay || typeof webapis.avplay.getStreamingProperty !== 'function') {
+                return 0;
+            }
+            var propNames = ['CURRENT_BANDWITH', 'CURRENT_BANDWIDTH'];
+            for (var pi = 0; pi < propNames.length; pi++) {
+                try {
+                    var raw = webapis.avplay.getStreamingProperty(propNames[pi]);
+                    var n = Number(String(raw || '').replace(/[^\d.]/g, '')) || 0;
+                    if (n >= 100000) {
+                        return n;
+                    }
+                } catch (eProp) {}
+            }
+        } catch (eAvBwQ) {}
+        return 0;
+    }
+
+    function resolveEffectiveAvPlayVideoMeta(avMeta, hlsVariants, liveBitrateBps, lockedVariantMeta) {
+        var meta = avMeta || {};
+        var w = Number(meta.width || 0);
+        var h = Number(meta.height || 0);
+        var fps = Number(meta.fps || 0);
+        var bitrateBps = Math.max(Number(meta.bitrateBps || 0), Number(liveBitrateBps || 0));
+        var videoCodec = String(meta.videoCodec || '').trim();
+        var hdr = String(meta.hdr || '').trim();
+        if (lockedVariantMeta && typeof lockedVariantMeta === 'object' && Number(lockedVariantMeta.height) > 0) {
+            var lh = Number(lockedVariantMeta.height);
+            var lw = Number(lockedVariantMeta.width) || (lh >= 2160 ? 3840 : (lh >= 1080 ? 1920 : (lh >= 720 ? 1280 : (lh >= 480 ? 854 : 640))));
+            if (h <= 0 || Math.abs(h - lh) >= 120) {
+                w = lw;
+                h = lh;
+            }
+            if (!fps && Number(lockedVariantMeta.frameRate) >= 23) fps = Number(lockedVariantMeta.frameRate);
+            if (!hdr && lockedVariantMeta.videoRange && lockedVariantMeta.videoRange !== 'SDR') hdr = String(lockedVariantMeta.videoRange);
+            if (!videoCodec && lockedVariantMeta.codecs) videoCodec = String(lockedVariantMeta.codecs);
+            if (bitrateBps <= 0 && Number(lockedVariantMeta.bandwidth) > 0) bitrateBps = Number(lockedVariantMeta.bandwidth);
+        }
+        var vars = Array.isArray(hlsVariants) ? hlsVariants : [];
+        if (vars.length > 0 && bitrateBps >= 150000) {
+            var bestVar = null;
+            var bestDiff = Infinity;
+            for (var vi = 0; vi < vars.length; vi++) {
+                var v = vars[vi];
+                if (!v || !(Number(v.height) > 0)) continue;
+                var vBw = Number(v.bandwidth || v.peakBandwidth || 0);
+                if (vBw <= 0) continue;
+                var diff = Math.abs(vBw - bitrateBps);
+                var ratio = bitrateBps / vBw;
+                if (ratio >= 0.5 && ratio <= 1.85 && diff < bestDiff) {
+                    bestDiff = diff;
+                    bestVar = v;
+                }
+            }
+            if (!bestVar) {
+                for (var vj = 0; vj < vars.length; vj++) {
+                    var v2 = vars[vj];
+                    var v2Bw = Number(v2 && (v2.bandwidth || v2.peakBandwidth) || 0);
+                    if (v2 && Number(v2.height) > 0 && v2Bw > 0 && bitrateBps >= v2Bw * 0.8) {
+                        bestVar = v2;
+                        break;
+                    }
+                }
+            }
+            if (bestVar && (h <= 0 || (Number(bestVar.height) > h && (h <= 540 || bitrateBps >= Number(bestVar.bandwidth || 0) * 0.8)))) {
+                h = Number(bestVar.height);
+                w = Number(bestVar.width) || (h >= 2160 ? 3840 : (h >= 1080 ? 1920 : (h >= 720 ? 1280 : (h >= 480 ? 854 : 640))));
+                if (!fps && Number(bestVar.frameRate) >= 23) fps = Number(bestVar.frameRate);
+                if (!hdr && bestVar.videoRange && bestVar.videoRange !== 'SDR') hdr = String(bestVar.videoRange);
+                if (!videoCodec && bestVar.codecs) videoCodec = String(bestVar.codecs);
+            }
+        } else if (bitrateBps >= 2000000 && (h <= 0 || h <= 480)) {
+            if (bitrateBps >= 9500000) {
+                w = 3840;
+                h = 2160;
+            } else if (bitrateBps >= 4200000) {
+                w = 1920;
+                h = 1080;
+            } else {
+                w = 1280;
+                h = 720;
+            }
+        }
+        return {
+            width: w,
+            height: h,
+            bitrateBps: bitrateBps,
+            fps: fps,
+            videoCodec: videoCodec,
+            hdr: hdr
+        };
+    }
+
+    function applyResolvedAvPlayTelemetryToCtx(telCtx) {
+        if (!telCtx || activePlaybackBackend === 'shaka') return telCtx;
+        var liveBw = queryAvPlayCurrentBitrateBps();
+        var vars = (typeof getActiveHlsMasterVariants === 'function') ? getActiveHlsMasterVariants() : [];
+        var lockedMeta = (typeof currentPlayingItem !== 'undefined' && currentPlayingItem && currentPlayingItem._avplayLockedVariantMeta) ? currentPlayingItem._avplayLockedVariantMeta : null;
+        var eff = resolveEffectiveAvPlayVideoMeta(telCtx, vars, liveBw, lockedMeta);
+        if (eff.width) telCtx.width = eff.width;
+        if (eff.height) telCtx.height = eff.height;
+        if (eff.bitrateBps >= 150000) telCtx.bitrateBps = eff.bitrateBps;
+        if (eff.fps >= 23 && eff.fps <= 120) telCtx.fps = eff.fps;
+        if (eff.videoCodec && !telCtx.videoCodec) telCtx.videoCodec = eff.videoCodec;
+        if (eff.hdr && !telCtx.hdr) telCtx.hdr = eff.hdr;
+        return telCtx;
+    }
+
+    function isStreamActivelyBuffering(bufferSecNum) {
+        if (activePlaybackBackend === 'avplay') {
+            var avBufFlag = Boolean(typeof avplayBufferingActive !== 'undefined' && avplayBufferingActive);
+            if (!avBufFlag) {
+                if (typeof isPlaybackHealthy !== 'undefined' && isPlaybackHealthy) {
+                    return false;
+                }
+                try {
+                    if (typeof webapis !== 'undefined' && webapis.avplay && typeof webapis.avplay.getState === 'function' && webapis.avplay.getState() === 'PLAYING') {
+                        return false;
+                    }
+                } catch (eAvSt) {}
+                return Boolean(typeof liveBufferRetryTimer !== 'undefined' && liveBufferRetryTimer);
+            }
+            return true;
+        }
+        if (activePlaybackBackend === 'shaka') {
+            if (typeof shakaVideoEl !== 'undefined' && shakaVideoEl) {
+                if (!shakaVideoEl.paused && shakaVideoEl.readyState < 3 && (typeof bufferSecNum !== 'number' || bufferSecNum < 0 || bufferSecNum < 0.8)) {
+                    return true;
+                }
+                if (shakaVideoEl.readyState >= 3 && (typeof bufferSecNum !== 'number' || bufferSecNum < 0 || bufferSecNum >= 1.0)) {
+                    return false;
+                }
+            }
+            return Boolean(typeof liveBufferRetryTimer !== 'undefined' && liveBufferRetryTimer);
+        }
+        return false;
+    }
+
+    var osdLiveTelemetryTimer = null;
+    function syncLiveOsdTelemetryTimer(isVisible) {
+        if (osdLiveTelemetryTimer) {
+            clearInterval(osdLiveTelemetryTimer);
+            osdLiveTelemetryTimer = null;
+        }
+        if (!isVisible || activePlaybackBackend === 'none') {
+            return;
+        }
+        osdLiveTelemetryTimer = setInterval(function() {
+            if (!osdBar || !osdBar.classList || !osdBar.classList.contains('visible') || activePlaybackBackend === 'none') {
+                if (osdLiveTelemetryTimer) {
+                    clearInterval(osdLiveTelemetryTimer);
+                    osdLiveTelemetryTimer = null;
+                }
+                return;
+            }
+            if (typeof updateOsdStreamTelemetry === 'function') {
+                updateOsdStreamTelemetry();
+            }
+        }, 1500);
+    }
+
     function evaluateStreamHealthStatus(bufferSec, isBuffering, droppedFrames) {
-        var buf = (typeof bufferSec === 'number' && !isNaN(bufferSec) && isFinite(bufferSec)) ? Math.max(0, bufferSec) : -1;
+        var buf = (typeof bufferSec === 'number' && !isNaN(bufferSec) && isFinite(bufferSec) && bufferSec >= 0) ? bufferSec : -1;
         var drops = Number(droppedFrames || 0);
         if (isBuffering) {
             return {
@@ -1501,10 +1680,7 @@
         var linkTxt = (currentPlayingItem && Array.isArray(currentPlayingItem.cmds) && currentPlayingItem.cmds.length > 1)
             ? (((currentPlayingItem._cmdIdx || 0) % currentPlayingItem.cmds.length) + 1) + ' / ' + currentPlayingItem.cmds.length
             : '1 / 1';
-        var isBufferingNow = Boolean(
-            (osdStatus && osdStatus.textContent && String(osdStatus.textContent).toUpperCase().indexOf('BUFFER') !== -1) ||
-            (typeof liveBufferRetryTimer !== 'undefined' && liveBufferRetryTimer)
-        );
+        var isBufferingNow = isStreamActivelyBuffering(-1);
         if (activePlaybackBackend === 'shaka' && shakaInstance) {
             try {
                 var st = (typeof shakaInstance.getStats === 'function') ? shakaInstance.getStats() : null;
@@ -1533,9 +1709,7 @@
                     bufferSecNum = Math.max(0, endT - curT);
                     bufTxt = bufferSecNum.toFixed(1) + ' s';
                 }
-                if (shakaVideoEl && shakaVideoEl.readyState < 3 && !shakaVideoEl.paused) {
-                    isBufferingNow = true;
-                }
+                isBufferingNow = isStreamActivelyBuffering(bufferSecNum);
             } catch (eShHud) {}
         } else if (activePlaybackBackend === 'shaka' && shakaVideoEl) {
             try {
@@ -1548,25 +1722,35 @@
                     bufferSecNum = Math.max(0, htmlEndT - htmlCurT);
                     bufTxt = bufferSecNum.toFixed(1) + ' s';
                 }
-                if (shakaVideoEl.readyState < 3 && !shakaVideoEl.paused) {
-                    isBufferingNow = true;
-                }
+                isBufferingNow = isStreamActivelyBuffering(bufferSecNum);
             } catch (eHtmlHud) {}
         } else if (activePlaybackBackend === 'avplay' && typeof webapis !== 'undefined' && webapis.avplay) {
             try {
+                var rawAvMeta = { width: 0, height: 0, bitrateBps: 0, fps: 0, videoCodec: '', hdr: '' };
                 var aStreams = webapis.avplay.getCurrentStreamInfo ? (webapis.avplay.getCurrentStreamInfo() || []) : [];
                 for (var ai = 0; ai < aStreams.length; ai++) {
                     if (aStreams[ai] && String(aStreams[ai].type || '').toUpperCase() === 'VIDEO' && aStreams[ai].extra_info) {
                         var vInf = typeof aStreams[ai].extra_info === 'object' ? aStreams[ai].extra_info : JSON.parse(aStreams[ai].extra_info);
-                        var w = Number(vInf.Width || vInf.width || 0);
-                        var h = Number(vInf.Height || vInf.height || 0);
-                        if (w && h) resTxt = w + 'x' + h;
-                        if (vInf.fourCC || vInf.codec) codecTxt = normalizeVideoCodecBadge(vInf.fourCC || vInf.codec) || String(vInf.fourCC || vInf.codec).toUpperCase();
+                        rawAvMeta.width = Number(vInf.Width || vInf.width || rawAvMeta.width || 0);
+                        rawAvMeta.height = Number(vInf.Height || vInf.height || rawAvMeta.height || 0);
+                        if (vInf.fourCC || vInf.codec) rawAvMeta.videoCodec = String(vInf.fourCC || vInf.codec);
                         var bRate = Number(vInf.Bit_rate || vInf.bit_rate || vInf.bitrate || 0);
-                        if (bRate > 10000) bwTxt = (bRate / 1000000).toFixed(2) + ' Mbps';
+                        if (bRate > rawAvMeta.bitrateBps) rawAvMeta.bitrateBps = bRate;
                         var rawFps = Number(vInf.Frame_rate || vInf.frame_rate || vInf.framerate || vInf.fps || 0);
-                        if (rawFps >= 23 && rawFps <= 120) fpsTxt = Math.round(rawFps) + ' fps';
+                        if (rawFps >= 23 && rawFps <= 120) rawAvMeta.fps = rawFps;
                     }
+                }
+                var liveAvBw = queryAvPlayCurrentBitrateBps();
+                var activeHlsVars = (typeof getActiveHlsMasterVariants === 'function') ? getActiveHlsMasterVariants() : [];
+                var lockedVarMeta = (currentPlayingItem && currentPlayingItem._avplayLockedVariantMeta) ? currentPlayingItem._avplayLockedVariantMeta : null;
+                var effAv = resolveEffectiveAvPlayVideoMeta(rawAvMeta, activeHlsVars, liveAvBw, lockedVarMeta);
+                if (effAv.width && effAv.height) resTxt = effAv.width + 'x' + effAv.height;
+                if (effAv.videoCodec) codecTxt = normalizeVideoCodecBadge(effAv.videoCodec) || String(effAv.videoCodec).toUpperCase();
+                if (effAv.bitrateBps > 10000) bwTxt = (effAv.bitrateBps / 1000000).toFixed(2) + ' Mbps';
+                if (effAv.fps >= 23 && effAv.fps <= 120) fpsTxt = Math.round(effAv.fps) + ' fps';
+                isBufferingNow = isStreamActivelyBuffering(-1);
+                if (bufferSecNum < 0 && !isBufferingNow && typeof isPlaybackHealthy !== 'undefined' && isPlaybackHealthy) {
+                    bufTxt = 'Active (HW)';
                 }
             } catch (eAvHud) {}
         }
@@ -1739,6 +1923,10 @@
     }
     try {
         window.__vortixStreamTelemetry = {
+            isSamsungTizenTv: isSamsungTizenTv,
+            detectHdrBadgeFromContext: detectHdrBadgeFromContext,
+            resolveEffectiveAvPlayVideoMeta: resolveEffectiveAvPlayVideoMeta,
+            isStreamActivelyBuffering: isStreamActivelyBuffering,
             buildOsdQualityBadges: buildOsdQualityBadges,
             evaluateStreamHealthStatus: evaluateStreamHealthStatus,
             normalizeVideoCodecBadge: normalizeVideoCodecBadge,
@@ -1746,6 +1934,7 @@
             collectLiveStreamTelemetry: collectLiveStreamTelemetry,
             renderStatsHud: renderStatsHud,
             toggleStatsHud: toggleStatsHud,
+            syncLiveOsdTelemetryTimer: syncLiveOsdTelemetryTimer,
             isHudVisible: function() { return Boolean(statsHudVisible); }
         };
     } catch (eExposeTel) {}
@@ -3330,6 +3519,7 @@
         if (selSubSecondaryLangEl) selSubSecondaryLangEl.value = subtitleSecondaryLang || 'eng';
         if (selSubOffsetPxEl) selSubOffsetPxEl.value = String(subtitleOffsetPx || 0);
         if (selEpgRefreshIntervalEl) selEpgRefreshIntervalEl.value = String(typeof epgRefreshIntervalHoursPref === 'number' ? epgRefreshIntervalHoursPref : 12);
+        if (selCookieRefreshIntervalEl && typeof getCookieRefreshIntervalMin === 'function') selCookieRefreshIntervalEl.value = String(getCookieRefreshIntervalMin());
         if (selHideLockedPreviewsEl) selHideLockedPreviewsEl.value = hideLockedPreviewsPref ? 'on' : 'off';
         if (selBackupReminderEl) selBackupReminderEl.value = String(backupReminderDaysPref || 0);
         if (typeof refreshCacheAndBackupStatusUi === 'function') { refreshCacheAndBackupStatusUi(); }
@@ -3492,6 +3682,9 @@
         var selAmbPersistEl = document.getElementById('sel-ambient-timeout');
         if (selAmbPersistEl && typeof setAmbientTimeoutMin === 'function') {
             setAmbientTimeoutMin(selAmbPersistEl.value, true);
+        }
+        if (selCookieRefreshIntervalEl && typeof setCookieRefreshIntervalMin === 'function') {
+            setCookieRefreshIntervalMin(selCookieRefreshIntervalEl.value, true);
         }
         applyEpgAndGuideVisualPrefs();
         applyAudioPassthroughAndAfr();
@@ -5195,6 +5388,9 @@
         }
         if (typeof initAmbientScreensaver === 'function') {
             initAmbientScreensaver();
+        }
+        if (typeof initCookieRefreshSettings === 'function') {
+            initCookieRefreshSettings();
         }
         if (typeof startLanRemoteControlBridge === 'function') {
             startLanRemoteControlBridge();

@@ -87,6 +87,7 @@
         if (inpProfileRefererEl) {
             inpProfileRefererEl.value = sanitizeHeaderString(p.httpReferer);
         }
+        if (typeof syncCustomProxyUrlField === 'function') { syncCustomProxyUrlField(); }
         if (selEpgOffsetEl) {
             selEpgOffsetEl.value = String(Number(p.epgOffsetHours) || 0);
         }
@@ -1018,7 +1019,7 @@
     if (btnProfileDelEl) {
         btnProfileDelEl.onclick = function() { deleteCurrentProfileInSettings(); };
     }
-    var VORTIX_APP_VERSION = '2.3.2';
+    var VORTIX_APP_VERSION = '2.3.3';
 
     function refreshSettingsVersionBadge() {
         var verLabel = 'v' + VORTIX_APP_VERSION;
@@ -2804,6 +2805,7 @@
         prof.epgUrl = (inpEpgUrlEl && inpEpgUrlEl.value.trim()) || '';
         prof.userAgent = (inpProfileUaEl && sanitizeHeaderString(inpProfileUaEl.value)) || '';
         prof.httpReferer = (inpProfileRefererEl && sanitizeHeaderString(inpProfileRefererEl.value)) || '';
+        if (typeof saveCustomProxyUrlFromSettings === 'function') { saveCustomProxyUrlFromSettings(); }
         prof.epgOffsetHours = selEpgOffsetEl ? (Number(selEpgOffsetEl.value) || 0) : (Number(prof.epgOffsetHours) || 0);
         cachedEpgOffsetSec = Math.round(prof.epgOffsetHours * 3600);
 

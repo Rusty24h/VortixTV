@@ -1762,13 +1762,59 @@
             var isAutoAbr = shakaManualHeightPref <= 0;
             if (activePlaybackBackend === 'avplay' && !isDashPlaylistItem(activeOrSelectedItem)) {
                 var avInfoSnap = (typeof collectLiveStreamTelemetry === 'function') ? collectLiveStreamTelemetry() : null;
-                qualItems.push({
-                    id: 'qual_avplay_info',
-                    kind: 'info',
-                    label: 'Native AVPlay Hardware Stream',
-                    meta: [avInfoSnap && avInfoSnap.resolution, avInfoSnap && avInfoSnap.bitrate].filter(Boolean).join(' • ') || 'HARDWARE',
-                    checked: true
-                });
+                var isAvHls = Boolean(
+                    (typeof isHlsManifestUrlLike === 'function' && isHlsManifestUrlLike(currentPlaybackRawUrl || (activeOrSelectedItem && activeOrSelectedItem.cmd) || '')) ||
+                    (activeOrSelectedItem && (activeOrSelectedItem.manifestType === 'hls' || activeOrSelectedItem.mimeType === 'application/vnd.apple.mpegurl')) ||
+                    (typeof getActiveHlsMasterVariants === 'function' && getActiveHlsMasterVariants().length > 0)
+                );
+                var avVariants = (typeof getActiveHlsMasterVariants === 'function') ? getActiveHlsMasterVariants() : [];
+                if (isAvHls && avVariants.length === 0 && typeof fetchActiveHlsVariantsForStream === 'function') {
+                    fetchActiveHlsVariantsForStream(currentPlaybackRawUrl || (activeOrSelectedItem && activeOrSelectedItem.cmd) || '', activeOrSelectedItem, function(loadedVars) {
+                        if (loadedVars && loadedVars.length > 0 && tracksModalOpen && tracksModalMode === 'quality') {
+                            openTracksModal('quality', { preserveFocus: true });
+                        }
+                    });
+                }
+                if (isAvHls && avVariants.length > 0) {
+                    var curAvManualH = (typeof avplayManualHeightPref === 'number' && avplayManualHeightPref > 0) ? avplayManualHeightPref : 0;
+                    var isAvAutoAbr = curAvManualH <= 0;
+                    var curActiveResLbl = (avInfoSnap && avInfoSnap.resolution && avInfoSnap.resolution !== '—') ? (' • ' + avInfoSnap.resolution.split('x')[1] + 'p') : '';
+                    qualItems.push({
+                        id: 'qual_av_auto',
+                        kind: 'avplay_quality',
+                        height: 0,
+                        variantUrl: '',
+                        checked: isAvAutoAbr,
+                        label: 'Auto (Adaptive Bitrate)' + curActiveResLbl,
+                        meta: isAvAutoAbr ? 'ACTIVE' : 'ABR'
+                    });
+                    for (var avVi = 0; avVi < avVariants.length; avVi++) {
+                        var avV = avVariants[avVi];
+                        var avH = Number(avV.height) || 0;
+                        if (avH <= 0) continue;
+                        var isAvLocked = (!isAvAutoAbr && curAvManualH === avH);
+                        var avQBadge = avH >= 2160 ? '4K UHD' : (avH >= 1080 ? 'FHD' : (avH >= 720 ? 'HD' : 'SD'));
+                        var avBwNum = Number(avV.bandwidth || avV.peakBandwidth || 0);
+                        var avMbps = avBwNum >= 150000 ? ((avBwNum / 1000000).toFixed(1) + ' Mbps') : avQBadge;
+                        qualItems.push({
+                            id: 'qual_av_' + avH,
+                            kind: 'avplay_quality',
+                            height: avH,
+                            variantUrl: String(avV.url || ''),
+                            checked: isAvLocked,
+                            label: avH + 'p ' + avQBadge,
+                            meta: isAvLocked ? (avMbps + ' • LOCKED') : avMbps
+                        });
+                    }
+                } else {
+                    qualItems.push({
+                        id: 'qual_avplay_info',
+                        kind: 'info',
+                        label: 'Native AVPlay Hardware Stream',
+                        meta: [avInfoSnap && avInfoSnap.resolution, avInfoSnap && avInfoSnap.bitrate].filter(Boolean).join(' • ') || 'HARDWARE',
+                        checked: true
+                    });
+                }
                 if (activeOrSelectedItem && Array.isArray(activeOrSelectedItem.cmds) && activeOrSelectedItem.cmds.length > 1) {
                     var curAvLink = ((activeOrSelectedItem._cmdIdx || 0) % activeOrSelectedItem.cmds.length) + 1;
                     qualItems.push({
@@ -2379,6 +2425,13 @@
         );
         if (entry.kind === 'quality') {
             selectShakaVideoQuality(entry.height || 0);
+            closeTracksModal();
+            return;
+        }
+        if (entry.kind === 'avplay_quality') {
+            if (typeof selectAvPlayHlsQuality === 'function') {
+                selectAvPlayHlsQuality(entry.height || 0, entry.variantUrl || '');
+            }
             closeTracksModal();
             return;
         }

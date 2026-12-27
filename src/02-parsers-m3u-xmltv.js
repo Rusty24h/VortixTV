@@ -84,7 +84,7 @@
     }
 
     function shouldFallbackShakaHlsToAvPlay(eventType) {
-        return /SHAKA_BUFFER_TIMEOUT|SHAKA_STALL_TIMEOUT|SHAKA_LIVE_ENDED|SHAKA_LOAD_ERR|SHAKA_ATTACH_ERR|SHAKA_FATAL|SHAKA_DECODE_|SHAKA_(?:ERR_)?(?:3014|3015|3016|4000|4012|4020|4024|4032|4036)\b/i.test(String(eventType || ''));
+        return /SHAKA_BUFFER_TIMEOUT|SHAKA_STALL_TIMEOUT|SHAKA_LIVE_ENDED|SHAKA_LOAD_ERR|SHAKA_ATTACH_ERR|SHAKA_FATAL|SHAKA_DECODE_|SHAKA_(?:ERR_)?(?:1011|3014|3015|3016|4000|4012|4020|4024|4032|4036)\b/i.test(String(eventType || ''));
     }
 
     var hlsEnginePrefByUrlKey = {};
@@ -112,42 +112,30 @@
 
     function getHlsEnginePref(rawUrl) {
         var key = normalizeHlsEnginePrefKey(rawUrl);
-        if (key && hlsEnginePrefByUrlKey[key]) {
-            return hlsEnginePrefByUrlKey[key];
-        }
-        var hm = key ? key.match(/^https?:\/\/([^\/:?#]+(?::\d+)?)/i) : null;
-        var hostKey = (hm && hm[1]) ? ('host:' + hm[1].toLowerCase()) : '';
-        return (hostKey && hlsEnginePrefByUrlKey[hostKey]) ? hlsEnginePrefByUrlKey[hostKey] : '';
+        return (key && hlsEnginePrefByUrlKey[key]) ? hlsEnginePrefByUrlKey[key] : '';
     }
 
     function setHlsEnginePref(rawUrl, engine) {
         var key = normalizeHlsEnginePrefKey(rawUrl);
-        var hm = key ? key.match(/^https?:\/\/([^\/:?#]+(?::\d+)?)/i) : null;
-        var hostKey = (hm && hm[1]) ? ('host:' + hm[1].toLowerCase()) : '';
         if (!key) {
             return;
         }
         if (engine === 'shaka' || engine === 'avplay') {
             hlsEnginePrefByUrlKey[key] = engine;
-            if (hostKey) {
-                if (engine === 'shaka') {
-                    hlsEnginePrefByUrlKey[hostKey] = 'shaka';
-                } else if (hlsEnginePrefByUrlKey[hostKey] === 'shaka') {
-                    delete hlsEnginePrefByUrlKey[hostKey];
-                } else {
-                    hlsEnginePrefByUrlKey[hostKey] = 'avplay';
-                }
-            }
         } else {
             delete hlsEnginePrefByUrlKey[key];
-            if (hostKey) {
-                delete hlsEnginePrefByUrlKey[hostKey];
-            }
         }
     }
 
     function resetHlsEnginePrefs() {
         hlsEnginePrefByUrlKey = {};
+    }
+
+    function isLikely4kOrHdrHlsForAvPlay(streamUrl, item) {
+        var combined = ((item && (item.name || item.title) ? String(item.name || item.title) : '') + ' ' +
+            (item && item.quality ? String(item.quality) : '') + ' ' +
+            String(streamUrl || '')).toUpperCase();
+        return /(?:^|[\s\[\(\|_\-\/\.])(4K|UHD|2160P|3840X2160|HDR|HDR10\+?|DV|DOLBY\s*VISION|HEVC|H\.?265)(?:$|[\s\]\)\|_\-\/\.])/.test(combined);
     }
 
     function hasAvPlayHeaderProtectedHls(item) {
@@ -197,7 +185,8 @@
         if (!isHls) {
             return wd;
         }
-        return Math.min(wd, 6000);
+        var capMs = isLikely4kOrHdrHlsForAvPlay(rawU, item) ? 9000 : 6000;
+        return Math.min(wd, capMs);
     }
 
     function applySessionHlsEnginePref(streamUrl, item) {
@@ -356,15 +345,19 @@
             return '';
         }
         var lowK = String(hKey || '').toLowerCase();
+        var isCookieKey = (lowK === 'cookie' || lowK === 'http-cookie');
         var preservePlus = (
-            lowK === 'cookie' ||
-            lowK === 'http-cookie' ||
+            isCookieKey ||
             lowK === 'authorization' ||
             lowK === 'drmlicense' ||
             lowK.indexOf('x-') === 0
         );
         try {
             if (val.indexOf('%') !== -1) {
+                if (isCookieKey) {
+                    var isOuterEncodedCookie = (val.indexOf('=') === -1 && /%3d/i.test(val)) || /^[^=;\s]+%3d/i.test(val);
+                    return isOuterEncodedCookie ? decodeURIComponent(val) : val;
+                }
                 return decodeURIComponent(preservePlus ? val : val.replace(/\+/g, '%20'));
             }
             if (!preservePlus && lowK === 'user-agent' && val.indexOf('+') !== -1 && val.indexOf(' ') === -1) {
@@ -867,8 +860,20 @@
             mergedStreamHeaders = mergeHeadersCI(mergedStreamHeaders, effectiveState.streamHeaders);
         }
         if (pipeInfo && pipeInfo.headers) {
-            mergedStreamHeaders = mergeHeadersCI(mergedStreamHeaders, pipeInfo.headers);
-            mergedDrmHeaders = mergeHeadersCI(mergedDrmHeaders, pipeInfo.headers);
+            var pipeHdrsToMerge = pipeInfo.headers;
+            var prevStreamCookie = mergedStreamHeaders.Cookie || mergedStreamHeaders.cookie || '';
+            var nextPipeCookie = pipeInfo.headers.Cookie || pipeInfo.headers.cookie || '';
+            if (prevStreamCookie && nextPipeCookie && prevStreamCookie.indexOf('%') !== -1 && nextPipeCookie.indexOf('%') === -1) {
+                try {
+                    if (decodeURIComponent(prevStreamCookie) === nextPipeCookie) {
+                        pipeHdrsToMerge = extendObj(pipeInfo.headers, null);
+                        delete pipeHdrsToMerge.Cookie;
+                        delete pipeHdrsToMerge.cookie;
+                    }
+                } catch (ePipeCkCmp) {}
+            }
+            mergedStreamHeaders = mergeHeadersCI(mergedStreamHeaders, pipeHdrsToMerge);
+            mergedDrmHeaders = mergeHeadersCI(mergedDrmHeaders, pipeHdrsToMerge);
         }
         if (effectiveState && effectiveState.drmHeaders) {
             mergedDrmHeaders = mergeHeadersCI(mergedDrmHeaders, effectiveState.drmHeaders);

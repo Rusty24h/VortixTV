@@ -3859,3 +3859,617 @@
         };
     } catch (eExpRc) {}
 
+    /* =========================================================================
+       AUTO COOKIE REFRESH (CDN PROBE) — Issue #14
+       Periodically probes the CDN in the background via local proxy.js to
+       refresh expiring stream cookies (10-15 min TTL) without interrupting
+       active AVPlay or Shaka playback.
+       ========================================================================= */
+    var COOKIE_REFRESH_STORAGE_KEY = 'cfg_cookie_refresh_min';
+    var cookieRefreshSessionActive = false;
+    var cookieRefreshPollTimer = null;
+    var cookieRefreshLastAuthQuery = '';
+
+    function normalizeCookieRefreshIntervalMin(val) {
+        if (val === 0 || val === '0' || val === false) {
+            return 0;
+        }
+        var low = String(val === undefined || val === null ? '' : val).trim().toLowerCase();
+        if (low === 'off' || low === 'disabled' || low === 'none' || low === 'false') {
+            return 0;
+        }
+        if (!low) {
+            return 10;
+        }
+        var num = Number(low);
+        if (!isFinite(num) || num < 0) {
+            return 10;
+        }
+        if (num === 0) {
+            return 0;
+        }
+        var allowed = [5, 8, 10, 12, 15];
+        var best = allowed[0];
+        var bestDiff = Math.abs(num - best);
+        for (var i = 1; i < allowed.length; i++) {
+            var diff = Math.abs(num - allowed[i]);
+            if (diff < bestDiff) {
+                best = allowed[i];
+                bestDiff = diff;
+            }
+        }
+        return best;
+    }
+
+    function getCookieRefreshIntervalMin() {
+        var stored = null;
+        try {
+            stored = localStorage.getItem(COOKIE_REFRESH_STORAGE_KEY);
+        } catch (eCrGet) {}
+        if (stored === null || stored === undefined || stored === '') {
+            return 10;
+        }
+        return normalizeCookieRefreshIntervalMin(stored);
+    }
+
+    function setCookieRefreshIntervalMin(val, silent) {
+        var prev = getCookieRefreshIntervalMin();
+        var next = normalizeCookieRefreshIntervalMin(val);
+        safeSetStorage(COOKIE_REFRESH_STORAGE_KEY, String(next));
+        var selEl = document.getElementById('sel-cookie-refresh-interval');
+        if (selEl) {
+            selEl.value = String(next);
+        }
+        if (next === 0 && cookieRefreshSessionActive) {
+            stopStreamCookieRefreshSession();
+        }
+        if (!silent && prev !== next && typeof showToast === 'function') {
+            var optLabel = next === 0 ? tr('cookie_refresh_off', null, 'Off') :
+                (next === 5 ? tr('cookie_refresh_5', null, 'Every 5 Minutes') :
+                (next === 8 ? tr('cookie_refresh_8', null, 'Every 8 Minutes') :
+                (next === 10 ? tr('cookie_refresh_10', null, 'Every 10 Minutes (Default)') :
+                (next === 12 ? tr('cookie_refresh_12', null, 'Every 12 Minutes') :
+                tr('cookie_refresh_15', null, 'Every 15 Minutes')))));
+            showToast(tr('cookie_refresh_label', null, 'Auto Cookie Refresh (CDN Probe)') + ': ' + optLabel);
+        }
+        return next;
+    }
+
+    function extractCookieHeaderValueClient(hdrs, item) {
+        if (hdrs) {
+            if (hdrs.cookie) return String(hdrs.cookie).trim();
+            if (hdrs.Cookie) return String(hdrs.Cookie).trim();
+            var hKeys = Object.keys(hdrs);
+            for (var hi = 0; hi < hKeys.length; hi++) {
+                if (String(hKeys[hi]).toLowerCase() === 'cookie' && hdrs[hKeys[hi]]) {
+                    return String(hdrs[hKeys[hi]]).trim();
+                }
+            }
+        }
+        if (item && item.streamHeaders) {
+            var sKeys = Object.keys(item.streamHeaders);
+            for (var si = 0; si < sKeys.length; si++) {
+                if (String(sKeys[si]).toLowerCase() === 'cookie' && item.streamHeaders[sKeys[si]]) {
+                    return String(item.streamHeaders[sKeys[si]]).trim();
+                }
+            }
+        }
+        return '';
+    }
+
+    function itemUsesCookiesOrToken(effHdrs, item, streamUrl) {
+        if (extractCookieHeaderValueClient(effHdrs, item)) {
+            return true;
+        }
+        if (item && item.authQuery && String(item.authQuery).trim()) {
+            return true;
+        }
+        var u = String(streamUrl || (item && item.url) || '').trim();
+        if (u && (/(?:__hdnea__|hdnea|hdntl|hdnts|cloudfront-|hmac|exp|policy|signature)=/i.test(u) || /\|[^#]*cookie=/i.test(u))) {
+            return true;
+        }
+        return false;
+    }
+
+    function shouldUseProxyForCookieRefresh(effHdrs, item, streamUrl) {
+        if (getCookieRefreshIntervalMin() <= 0) {
+            return false;
+        }
+        return itemUsesCookiesOrToken(effHdrs, item, streamUrl);
+    }
+
+    function resolveActivePlaylistUrlForCookieRefresh() {
+        try {
+            var prof = typeof getActiveProfile === 'function' ? getActiveProfile() : null;
+            if (!prof) return '';
+            var cand = String(prof.m3uUrl || (prof.providerType === 'm3u' ? prof.url : '') || '').trim();
+            return /^https?:\/\//i.test(cand) ? cand : '';
+        } catch (ePlUrl) {
+            return '';
+        }
+    }
+
+    function stopStreamCookieRefreshSession() {
+        if (cookieRefreshPollTimer) {
+            clearInterval(cookieRefreshPollTimer);
+            cookieRefreshPollTimer = null;
+        }
+        cookieRefreshLastAuthQuery = '';
+        if (!cookieRefreshSessionActive) {
+            return;
+        }
+        cookieRefreshSessionActive = false;
+        if (typeof api !== 'undefined' && api && api.proxyUrl && isLocalProxyReachable) {
+            try {
+                proxyFetch(api.proxyUrl + '/cookie-refresh', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ action: 'stop' })
+                }).catch(function() {});
+            } catch (eCrStop) {}
+        }
+    }
+
+    function startStreamCookieRefreshSession(rawStreamUrl, item, effHdrs, onAuthQueryUpdate) {
+        if (cookieRefreshPollTimer) {
+            clearInterval(cookieRefreshPollTimer);
+            cookieRefreshPollTimer = null;
+        }
+        cookieRefreshLastAuthQuery = '';
+        var intervalMin = getCookieRefreshIntervalMin();
+        var cleanUrl = String(rawStreamUrl || '').trim();
+        if (intervalMin <= 0 || !cleanUrl || !/^https?:\/\//i.test(cleanUrl) || !isLocalProxyReachable || typeof api === 'undefined' || !api || !api.proxyUrl) {
+            stopStreamCookieRefreshSession();
+            return false;
+        }
+        var hasCookieOrToken = itemUsesCookiesOrToken(effHdrs, item, cleanUrl);
+        var isShakaDriven = typeof onAuthQueryUpdate === 'function';
+        if (!hasCookieOrToken) {
+            stopStreamCookieRefreshSession();
+            return false;
+        }
+        var hdrUa = (effHdrs && (effHdrs.userAgent || effHdrs['User-Agent'] || effHdrs['user-agent'])) || '';
+        var hdrRef = (effHdrs && (effHdrs.referer || effHdrs.Referer)) || '';
+        var hdrOrigin = (effHdrs && (effHdrs.origin || effHdrs.Origin)) || '';
+        var hdrCookie = extractCookieHeaderValueClient(effHdrs, item);
+        var payload = {
+            action: 'start',
+            streamUrl: cleanUrl,
+            intervalMin: intervalMin,
+            ua: String(hdrUa || ''),
+            referer: String(hdrRef || ''),
+            origin: String(hdrOrigin || ''),
+            cookie: String(hdrCookie || ''),
+            playlistUrl: resolveActivePlaylistUrlForCookieRefresh(),
+            channelName: String((item && (item.name || item.title)) || '').trim(),
+            channelId: String((item && (item.epgId || item.tvgId || item.id)) || '').trim(),
+            mac: String((api && api.mac) || '').trim()
+        };
+        cookieRefreshSessionActive = true;
+        try {
+            proxyFetch(api.proxyUrl + '/cookie-refresh', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            }).catch(function() {});
+        } catch (eCrStart) {}
+        if (isShakaDriven) {
+            cookieRefreshPollTimer = setInterval(function() {
+                if (!cookieRefreshSessionActive || !isLocalProxyReachable || !api || !api.proxyUrl) {
+                    return;
+                }
+                proxyFetch(api.proxyUrl + '/cookie-refresh')
+                    .then(function(r) { return r && r.ok ? r.json() : null; })
+                    .then(function(st) {
+                        if (st && st.active && st.updatedAuthQuery && st.updatedAuthQuery !== cookieRefreshLastAuthQuery) {
+                            cookieRefreshLastAuthQuery = st.updatedAuthQuery;
+                            try {
+                                onAuthQueryUpdate(st.updatedAuthQuery);
+                            } catch (eAqCb) {}
+                        }
+                    })
+                    .catch(function() {});
+            }, 30000);
+        }
+        return true;
+    }
+
+    function initCookieRefreshSettings() {
+        var selEl = document.getElementById('sel-cookie-refresh-interval');
+        if (selEl) {
+            selEl.value = String(getCookieRefreshIntervalMin());
+            if (!selEl._vortixCrBound) {
+                selEl._vortixCrBound = true;
+                selEl.addEventListener('change', function() {
+                    setCookieRefreshIntervalMin(selEl.value, false);
+                });
+            }
+        }
+    }
+
+    var activeHlsMasterVariants = [];
+    var activeHlsMasterVariantsUrl = '';
+    var avplayManualHeightPref = 0;
+
+    function normalizeHlsVariantLookupUrl(rawUrl) {
+        var s = String(rawUrl || '').trim();
+        if (!s) return '';
+        if (typeof unwrapProxyStreamUrl === 'function') {
+            s = unwrapProxyStreamUrl(s);
+        }
+        return s.split('#')[0].split('?')[0].toLowerCase();
+    }
+
+    function parseAvPlayAvailableBitratesToVariants(rawStr) {
+        var s = String(rawStr || '').trim();
+        if (!s) return [];
+        var nums = s.match(/\d{5,9}/g) || [];
+        var seenBw = {};
+        var out = [];
+        for (var i = 0; i < nums.length; i++) {
+            var bw = Number(nums[i]) || 0;
+            if (bw < 150000 || seenBw[bw]) continue;
+            seenBw[bw] = true;
+            var estH = bw >= 8500000 ? 2160 : (bw >= 3800000 ? 1080 : (bw >= 1800000 ? 720 : (bw >= 900000 ? 480 : 360)));
+            var estW = estH === 2160 ? 3840 : (estH === 1080 ? 1920 : (estH === 720 ? 1280 : (estH === 480 ? 854 : 640)));
+            out.push({
+                bandwidth: bw,
+                peakBandwidth: bw,
+                width: estW,
+                height: estH,
+                frameRate: 0,
+                codecs: '',
+                videoRange: '',
+                url: ''
+            });
+        }
+        out.sort(function(a, b) {
+            if ((b.height || 0) !== (a.height || 0)) return (b.height || 0) - (a.height || 0);
+            return (b.bandwidth || 0) - (a.bandwidth || 0);
+        });
+        return out;
+    }
+
+    function deduplicateHlsVariantsByHeight(variants) {
+        if (!Array.isArray(variants) || variants.length === 0) return [];
+        var byHeight = {};
+        var noHeight = [];
+        for (var i = 0; i < variants.length; i++) {
+            var v = variants[i];
+            if (!v || typeof v !== 'object') continue;
+            var h = Number(v.height) || 0;
+            if (h <= 0) {
+                noHeight.push(v);
+                continue;
+            }
+            if (!byHeight[h] || (Number(v.bandwidth) || 0) > (Number(byHeight[h].bandwidth) || 0)) {
+                byHeight[h] = v;
+            }
+        }
+        var out = [];
+        var hKeys = Object.keys(byHeight);
+        for (var k = 0; k < hKeys.length; k++) {
+            out.push(byHeight[hKeys[k]]);
+        }
+        out.sort(function(a, b) {
+            if ((b.height || 0) !== (a.height || 0)) return (b.height || 0) - (a.height || 0);
+            return (b.bandwidth || 0) - (a.bandwidth || 0);
+        });
+        return out.length > 0 ? out : noHeight;
+    }
+
+    function getActiveHlsMasterVariants() {
+        return activeHlsMasterVariants.slice();
+    }
+
+    function resetActiveHlsMasterVariants() {
+        activeHlsMasterVariants = [];
+        activeHlsMasterVariantsUrl = '';
+    }
+
+    function resetPerItemPlaybackState(item, hadPrevError) {
+        avplayManualHeightPref = 0;
+        resetActiveHlsMasterVariants();
+        if (!item) return;
+        item._cookieRefreshRecoveryTried = false;
+        item._avplayLockedVariantUrl = '';
+        item._avplayLockedVariantMeta = null;
+        item._avplayMasterHlsUrl = '';
+        if (hadPrevError || item._hadShaka1011) {
+            item._hadShaka1011 = false;
+            if (typeof setHlsEnginePref === 'function') {
+                setHlsEnginePref(item.cmd || item.url || '', '');
+            }
+        }
+    }
+
+    function fetchActiveHlsVariantsForStream(rawStreamUrl, item, onLoaded) {
+        var cb = typeof onLoaded === 'function' ? onLoaded : function() {};
+        var cleanUrl = String(rawStreamUrl || '').trim();
+        if (typeof unwrapProxyStreamUrl === 'function') {
+            cleanUrl = unwrapProxyStreamUrl(cleanUrl);
+        }
+        var normKey = normalizeHlsVariantLookupUrl(cleanUrl);
+        if (!cleanUrl || !normKey) {
+            cb([]);
+            return;
+        }
+        if (normKey === activeHlsMasterVariantsUrl && activeHlsMasterVariants.length > 0) {
+            cb(activeHlsMasterVariants.slice());
+            return;
+        }
+        var fallbackFromAvPlay = function() {
+            try {
+                if (typeof webapis !== 'undefined' && webapis.avplay && typeof webapis.avplay.getStreamingProperty === 'function') {
+                    var rawAvBw = webapis.avplay.getStreamingProperty('AVAILABLE_BITRATE');
+                    var parsedAv = deduplicateHlsVariantsByHeight(parseAvPlayAvailableBitratesToVariants(rawAvBw));
+                    if (parsedAv.length > 0) {
+                        activeHlsMasterVariantsUrl = normKey;
+                        activeHlsMasterVariants = parsedAv;
+                        cb(parsedAv.slice());
+                        return;
+                    }
+                }
+            } catch (eAvBw) {}
+            cb([]);
+        };
+        if (typeof api === 'undefined' || !api || !api.proxyUrl || !isLocalProxyReachable || !/^https?:\/\//i.test(cleanUrl)) {
+            fallbackFromAvPlay();
+            return;
+        }
+        var effHdrs = (typeof resolveEffectivePortalHeaders === 'function' && typeof getActiveProfile === 'function') ?
+            resolveEffectivePortalHeaders(getActiveProfile(), item) : {};
+        var qUrl = api.proxyUrl + '/hls-variants?url=' + encodeURIComponent(cleanUrl) + '&fetch=1';
+        if (typeof appendProxyHeaderQuery === 'function') {
+            qUrl = appendProxyHeaderQuery(qUrl, effHdrs);
+        }
+        proxyFetch(qUrl)
+            .then(function(r) { return r && r.ok ? r.json() : null; })
+            .then(function(data) {
+                var list = (data && Array.isArray(data.variants)) ? deduplicateHlsVariantsByHeight(data.variants) : [];
+                if (list.length > 0) {
+                    activeHlsMasterVariantsUrl = normKey;
+                    activeHlsMasterVariants = list;
+                    cb(list.slice());
+                    if (typeof updateOsdStreamTelemetry === 'function') {
+                        updateOsdStreamTelemetry();
+                    }
+                } else {
+                    fallbackFromAvPlay();
+                }
+            })
+            .catch(function() {
+                fallbackFromAvPlay();
+            });
+    }
+
+    function selectAvPlayHlsQuality(targetHeight, explicitVariantUrl) {
+        var hNum = Number(targetHeight) || 0;
+        avplayManualHeightPref = hNum > 0 ? hNum : 0;
+        var item = (typeof currentPlayingItem !== 'undefined') ? currentPlayingItem : null;
+        if (!item) {
+            if (typeof showToast === 'function') {
+                showToast('Video Quality: ' + (avplayManualHeightPref > 0 ? (avplayManualHeightPref + 'p') : 'Auto ABR'));
+            }
+            return;
+        }
+        var masterUrl = String(item._avplayMasterHlsUrl || currentPlaybackRawUrl || item.cmd || '').trim();
+        if (typeof unwrapProxyStreamUrl === 'function') {
+            masterUrl = unwrapProxyStreamUrl(masterUrl);
+        }
+        if (masterUrl && !item._avplayMasterHlsUrl) {
+            item._avplayMasterHlsUrl = masterUrl;
+        }
+        if (avplayManualHeightPref <= 0) {
+            var wasLockedUrl = Boolean(item._avplayLockedVariantUrl);
+            item._avplayLockedVariantUrl = '';
+            item._avplayLockedVariantMeta = null;
+            try {
+                if (typeof webapis !== 'undefined' && webapis.avplay && typeof webapis.avplay.setStreamingProperty === 'function') {
+                    webapis.avplay.setStreamingProperty('ADAPTIVE_INFO', 'STARTBITRATE=HIGHEST');
+                }
+            } catch (eAbrReset) {}
+            if (wasLockedUrl && masterUrl && typeof playUrl === 'function') {
+                var autoSession = ++playSessionId;
+                playUrl(masterUrl, item, autoSession);
+            }
+            if (typeof updateOsdStreamTelemetry === 'function') updateOsdStreamTelemetry();
+            if (typeof showOSD === 'function' && typeof formatOsdTitle === 'function') {
+                showOSD(formatOsdTitle(item), 'Quality: Auto ABR');
+            }
+            if (typeof showToast === 'function') showToast('Quality: Auto (Adaptive Bitrate)');
+            return;
+        }
+        var chosen = null;
+        var vars = activeHlsMasterVariants || [];
+        for (var i = 0; i < vars.length; i++) {
+            if (explicitVariantUrl && vars[i].url === explicitVariantUrl) {
+                chosen = vars[i];
+                break;
+            }
+            if (Number(vars[i].height) === avplayManualHeightPref) {
+                chosen = vars[i];
+                break;
+            }
+        }
+        if (!chosen && vars.length > 0) {
+            for (var j = 0; j < vars.length; j++) {
+                if (Number(vars[j].height) <= avplayManualHeightPref) {
+                    chosen = vars[j];
+                    break;
+                }
+            }
+            if (!chosen) chosen = vars[vars.length - 1];
+        }
+        var variantTargetUrl = String(explicitVariantUrl || (chosen && chosen.url) || '').trim();
+        item._avplayLockedVariantMeta = chosen || { height: avplayManualHeightPref, width: 0, bandwidth: 0 };
+        var qLabel = avplayManualHeightPref >= 2160 ? '4K UHD' : (avplayManualHeightPref >= 1080 ? '1080p FHD' : (avplayManualHeightPref >= 720 ? '720p HD' : (avplayManualHeightPref + 'p SD')));
+        if (variantTargetUrl && /^https?:\/\//i.test(variantTargetUrl) && typeof playUrl === 'function') {
+            item._avplayLockedVariantUrl = variantTargetUrl;
+            var lockSession = ++playSessionId;
+            playUrl(masterUrl || variantTargetUrl, item, lockSession);
+        } else if (chosen && chosen.bandwidth > 0) {
+            try {
+                if (typeof webapis !== 'undefined' && webapis.avplay && typeof webapis.avplay.setStreamingProperty === 'function') {
+                    var minB = Math.max(100000, Math.round(chosen.bandwidth * 0.8));
+                    var maxB = Math.round(chosen.bandwidth * 1.25);
+                    webapis.avplay.setStreamingProperty('ADAPTIVE_INFO', 'BITRATES=' + minB + '~' + maxB + '|STARTBITRATE=HIGHEST');
+                }
+            } catch (eAbrLock) {}
+        }
+        if (typeof updateOsdStreamTelemetry === 'function') updateOsdStreamTelemetry();
+        if (typeof showOSD === 'function' && typeof formatOsdTitle === 'function') {
+            showOSD(formatOsdTitle(item), 'Quality: ' + qLabel);
+        }
+        if (typeof showToast === 'function') showToast('Quality Locked: ' + qLabel);
+    }
+
+    function attemptCookieRefreshRecoveryForPlayback(item, failedUrl, reason, activeSession, onRecovered, onExhausted) {
+        var failCb = typeof onExhausted === 'function' ? onExhausted : function() {};
+        var okCb = typeof onRecovered === 'function' ? onRecovered : function() {};
+        if (!item || item._cookieRefreshRecoveryTried || (item._pendingSingleProxyFallback && !item._triedProxyOnce) || typeof api === 'undefined' || !api || !api.proxyUrl || !isLocalProxyReachable) {
+            return false;
+        }
+        var rawUrl = (typeof unwrapProxyStreamUrl === 'function') ? unwrapProxyStreamUrl(String(failedUrl || item.cmd || item.url || '')) : String(failedUrl || item.cmd || item.url || '');
+        if (!rawUrl || !/^https?:\/\//i.test(rawUrl)) {
+            return false;
+        }
+        var effHdrs = (typeof resolveEffectivePortalHeaders === 'function' && typeof getActiveProfile === 'function') ?
+            resolveEffectivePortalHeaders(getActiveProfile(), item) : {};
+        var reasonStr = String(reason || '').toUpperCase();
+        var isShaka1011 = reasonStr.indexOf('1011') !== -1;
+        var isAuthOrLateDrop = isShaka1011 ||
+            reasonStr.indexOf('1001') !== -1 ||
+            reasonStr.indexOf('401') !== -1 ||
+            reasonStr.indexOf('403') !== -1 ||
+            reasonStr.indexOf('LIVE_STREAM_EOF') !== -1 ||
+            reasonStr.indexOf('CONNECTION_FAILED') !== -1 ||
+            reasonStr.indexOf('PLAYER_ERROR_GENERIC') !== -1;
+        if (!isAuthOrLateDrop || !itemUsesCookiesOrToken(effHdrs, item, rawUrl)) {
+            return false;
+        }
+        item._cookieRefreshRecoveryTried = true;
+        if (typeof showOSD === 'function' && typeof formatOsdTitle === 'function') {
+            showOSD(formatOsdTitle(item), 'Refreshing Session Cookies...');
+        }
+        var probeBody = {
+            action: 'probe',
+            streamUrl: rawUrl,
+            ua: String((effHdrs && (effHdrs.userAgent || effHdrs['User-Agent'])) || ''),
+            referer: String((effHdrs && (effHdrs.referer || effHdrs.Referer)) || ''),
+            origin: String((effHdrs && (effHdrs.origin || effHdrs.Origin)) || ''),
+            cookie: extractCookieHeaderValueClient(effHdrs, item),
+            playlistUrl: resolveActivePlaylistUrlForCookieRefresh(),
+            channelName: String(item.name || item.title || '').trim(),
+            channelId: String(item.epgId || item.tvgId || item.id || '').trim(),
+            mac: String((api && api.mac) || '').trim()
+        };
+        proxyFetch(api.proxyUrl + '/cookie-refresh', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(probeBody)
+        })
+            .then(function(r) { return r && r.ok ? r.json() : null; })
+            .then(function(data) {
+                if (typeof playSessionId !== 'undefined' && activeSession !== playSessionId) {
+                    return;
+                }
+                if (data && data.refreshed) {
+                    if (data.updatedCookie) {
+                        if (!item.streamHeaders || typeof item.streamHeaders !== 'object') {
+                            item.streamHeaders = {};
+                        }
+                        var existingCookieVal = extractCookieHeaderValueClient(item.streamHeaders, null);
+                        var mergedCookieMap = {};
+                        var mergedCookieOrder = [];
+                        var applyCookieSegs = function(rawStr) {
+                            var segs = String(rawStr || '').split(';');
+                            for (var ci = 0; ci < segs.length; ci++) {
+                                var seg = segs[ci].trim();
+                                var eq = seg.indexOf('=');
+                                if (eq <= 0) continue;
+                                var ck = seg.slice(0, eq).trim();
+                                var cv = seg.slice(eq + 1).trim();
+                                if (!ck) continue;
+                                if (!Object.prototype.hasOwnProperty.call(mergedCookieMap, ck)) {
+                                    mergedCookieOrder.push(ck);
+                                }
+                                mergedCookieMap[ck] = cv;
+                            }
+                        };
+                        applyCookieSegs(existingCookieVal);
+                        applyCookieSegs(String(data.updatedCookie));
+                        var mergedPairs = [];
+                        for (var mi = 0; mi < mergedCookieOrder.length; mi++) {
+                            mergedPairs.push(mergedCookieOrder[mi] + '=' + mergedCookieMap[mergedCookieOrder[mi]]);
+                        }
+                        if (mergedPairs.length > 0) {
+                            item.streamHeaders.Cookie = mergedPairs.join('; ');
+                        }
+                    }
+                    if (data.updatedAuthQuery) {
+                        item.authQuery = String(data.updatedAuthQuery);
+                    }
+                    var nextUrl = (data.updatedStreamUrl && /^https?:\/\//i.test(String(data.updatedStreamUrl))) ? String(data.updatedStreamUrl) : rawUrl;
+                    if (data.updatedStreamUrl && /^https?:\/\//i.test(String(data.updatedStreamUrl))) {
+                        item.cmd = String(data.updatedStreamUrl);
+                        if (item.url) item.url = String(data.updatedStreamUrl);
+                    }
+                    var isNonClearKeyHlsAfter1011 = Boolean(
+                        isShaka1011 &&
+                        !item._hadHealthyLiveDrop &&
+                        typeof webapis !== 'undefined' && webapis.avplay &&
+                        !(item.drmType && String(item.drmType).toLowerCase() === 'clearkey') &&
+                        (typeof isHlsManifestUrlLike === 'function' ? isHlsManifestUrlLike(nextUrl) : /\.m3u8(?:$|[?#])/i.test(nextUrl))
+                    );
+                    item._preferShakaHls = false;
+                    item._triedShakaHls = false;
+                    item._triedAvPlayHls = false;
+                    item._preferAvPlayLegacyDrm = isNonClearKeyHlsAfter1011;
+                    item._hadShaka1011 = false;
+                    if (typeof setHlsEnginePref === 'function') {
+                        setHlsEnginePref(rawUrl, '');
+                        if (nextUrl !== rawUrl) setHlsEnginePref(nextUrl, '');
+                    }
+                    okCb(nextUrl, data);
+                    return;
+                }
+                failCb();
+            })
+            .catch(function() {
+                if (typeof playSessionId !== 'undefined' && activeSession !== playSessionId) {
+                    return;
+                }
+                failCb();
+            });
+        return true;
+    }
+
+    try {
+        window.__VortixCookieRefresh = {
+            normalizeIntervalMin: normalizeCookieRefreshIntervalMin,
+            getIntervalMin: getCookieRefreshIntervalMin,
+            setIntervalMin: setCookieRefreshIntervalMin,
+            itemUsesCookiesOrToken: itemUsesCookiesOrToken,
+            shouldUseProxyForCookieRefresh: shouldUseProxyForCookieRefresh,
+            startSession: startStreamCookieRefreshSession,
+            stopSession: stopStreamCookieRefreshSession,
+            attemptRecovery: attemptCookieRefreshRecoveryForPlayback
+        };
+        window.__VortixHlsQuality = {
+            parseAvPlayAvailableBitratesToVariants: parseAvPlayAvailableBitratesToVariants,
+            deduplicateHlsVariantsByHeight: deduplicateHlsVariantsByHeight,
+            getActiveVariants: getActiveHlsMasterVariants,
+            setActiveVariantsForTest: function(urlStr, list) {
+                activeHlsMasterVariantsUrl = normalizeHlsVariantLookupUrl(urlStr);
+                activeHlsMasterVariants = deduplicateHlsVariantsByHeight(list || []);
+            },
+            resetActiveVariants: resetActiveHlsMasterVariants,
+            fetchVariants: fetchActiveHlsVariantsForStream,
+            selectAvPlayHlsQuality: selectAvPlayHlsQuality,
+            getManualHeightPref: function() { return avplayManualHeightPref; },
+            setManualHeightPref: function(h) { avplayManualHeightPref = Number(h) || 0; }
+        };
+    } catch (eExpCr) {}
+
+

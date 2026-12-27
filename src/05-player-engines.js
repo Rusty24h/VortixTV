@@ -591,6 +591,7 @@
         }
         stopExternalSubtitleTicker();
         stopPlaybackSubtitlePoll();
+        if (!preserveRectReopen && typeof stopStreamCookieRefreshSession === 'function') { stopStreamCookieRefreshSession(); }
         currentExternalSubActive = false;
         clearSubtitleBox();
         if (!preserveRectReopen && osdTechBadgesEl) {
@@ -1937,10 +1938,7 @@
         var badges = [];
         var telCtx = {
             title: currentPlayingItem ? String(currentPlayingItem.name || '') : '',
-            isBuffering: Boolean(
-                (osdStatus && String(osdStatus.textContent || '').toUpperCase().indexOf('BUFFER') !== -1) ||
-                (typeof liveBufferRetryTimer !== 'undefined' && liveBufferRetryTimer)
-            )
+            isBuffering: (typeof isStreamActivelyBuffering === 'function') ? isStreamActivelyBuffering(-1) : false
         };
         if (activePlaybackBackend === 'shaka' && shakaInstance) {
             try {
@@ -1972,6 +1970,7 @@
                 }
                 if (shakaVideoEl && shakaVideoEl.buffered && shakaVideoEl.buffered.length > 0) {
                     telCtx.bufferSec = Math.max(0, shakaVideoEl.buffered.end(shakaVideoEl.buffered.length - 1) - (shakaVideoEl.currentTime || 0));
+                    if (typeof isStreamActivelyBuffering === 'function') telCtx.isBuffering = isStreamActivelyBuffering(telCtx.bufferSec);
                 }
             } catch (eShTelemetry) {}
             var shakaUrlLower = String(currentPlaybackRawUrl || '').toLowerCase();
@@ -2010,6 +2009,7 @@
                         if (avACh > 0 && !telCtx.audioChannels) telCtx.audioChannels = avACh;
                     }
                 }
+                if (typeof applyResolvedAvPlayTelemetryToCtx === 'function') { applyResolvedAvPlayTelemetryToCtx(telCtx); }
             }
         } catch (ex) {}
         if (audioTracks.length > 0 && audioTracks[audioIdx]) {
@@ -2182,7 +2182,7 @@
             // On Samsung Tizen TVs, native AVPlay plays standard non-DRM HLS (.m3u8) directly in hardware:
             // zero JS transmuxing, zero CORS failures, ~1-2s startup instead of ~5s, and zero MSE RAM bloat.
             // Explicit DVR HLS streams (index-dvr.m3u8, /timeshift/, dvr=true) route to Shaka for sliding-window stability.
-            var isDvrHls = ((typeof isLikelyDvrLiveStream === 'function') && isLikelyDvrLiveStream(streamUrl, item)) || ((typeof hasAvPlayHeaderProtectedHls === 'function') && hasAvPlayHeaderProtectedHls(item));
+            var isDvrHls = (typeof isLikelyDvrLiveStream === 'function') && isLikelyDvrLiveStream(streamUrl, item);
             if (typeof webapis !== 'undefined' && webapis.avplay && !(item && item._preferShakaHls) && !isDvrHls) {
                 return false;
             }
@@ -3145,8 +3145,10 @@
         var wantsProxyInitially = Boolean(item && !item._bypassDashProxy && (item._useDashProxy || item._useLicenseProxy));
         var checkProxyPromise = (wantsProxyInitially && !isLocalProxyReachable && item && !item._proxyCheckedOnce && !item._bypassDashProxy) ?
             verifyProxyReachable(4, { silent: true }).then(function(ok) {
+                if (ok) { if (item) { item._proxyCheckedOnce = true; } return true; }
+                if (typeof wakeLocalService === 'function') { return wakeLocalService({ silent: true }).then(function(wOk) { if (item) { item._proxyCheckedOnce = true; } return Boolean(wOk); }); }
                 if (item) { item._proxyCheckedOnce = true; }
-                return ok;
+                return false;
             }) :
             Promise.resolve(isLocalProxyReachable);
 
@@ -3263,6 +3265,7 @@
                     var authQuery = (item && item.authQuery) ||
                         (item && item.streamHeaders ? extractAuthQueryFromHeaders(item.streamHeaders) : '');
                     var runtimeAuthQuery = mergeAuthQueryStrings(authQuery, extractAuthQueryFromUrl(streamUrl));
+                    if (typeof startStreamCookieRefreshSession === 'function') { startStreamCookieRefreshSession(streamUrl, item, effectiveStreamHeaders, function(nq) { runtimeAuthQuery = mergeAuthQueryStrings(runtimeAuthQuery, nq); }); }
                     var netEngine = localPlayer.getNetworkingEngine();
                     if (netEngine) {
                         netEngine.registerRequestFilter(function(type, request) {
@@ -3469,7 +3472,7 @@
                         isLegacyTizen4Device,
                         typeof lastSpeedDiagEvaluation !== 'undefined' ? lastSpeedDiagEvaluation : null
                     );
-                    if (!isLegacyTizen4Device && playerCfg.streaming.segmentPrefetchLimit < 3) {
+                    if (!isLegacyTizen4Device && (isPlayingVod || isPlayingCatchup) && playerCfg.streaming.segmentPrefetchLimit < 3) {
                         playerCfg.streaming.segmentPrefetchLimit = 3;
                     }
                     var useDvrSafeDelay = Boolean(!(isPlayingVod || isPlayingCatchup) && ((item && item._dvrSafeDelay) || isLikelyDvrLiveStream(streamUrl, item)));
@@ -3595,7 +3598,7 @@
                             return;
                         }
                         if (!isPlayingVod && !isPlayingCatchup && !isHlsStream &&
-                            eCode === 1001 && (httpStatus === 404 || httpStatus === 410) &&
+                            (eCode === 1011 || (eCode === 1001 && (httpStatus === 404 || httpStatus === 410))) &&
                             item && !item._dvrSafeDelay) {
                             shakaInstanceHandled = true;
                             item._dvrSafeDelay = true;
@@ -3625,7 +3628,7 @@
                         var evHttpCode = (err && Array.isArray(err.data) && Number(err.data[1])) || 0;
                         var evErrLabel = (eCode === 1001 && evHttpCode === 511) ?
                             'HTTP 511 — Stream Blocked by Provider (IP/VPN Lock)' :
-                            ('SHAKA_ERR_' + (eCode || 'UNKNOWN'));
+                            (eCode === 1001 && evHttpCode > 0 ? ('SHAKA_ERR_1001 (HTTP ' + evHttpCode + (typeof formatShakaDirectErrorTag === 'function' ? formatShakaDirectErrorTag(useDashProxy) : (useDashProxy ? ' PROXY)' : ' DIRECT)'))) : ('SHAKA_ERR_' + (eCode || 'UNKNOWN')));
                         handlePlaybackErrorOrRetry(item, streamUrl, evErrLabel, activeSession);
                     });
 
@@ -3996,7 +3999,7 @@
                         }
                         var loadErrStatus = (loadErr && Array.isArray(loadErr.data) && Number(loadErr.data[1])) || 0;
                         if (!isPlayingVod && !isPlayingCatchup && !isHlsStream &&
-                            eCode === 1001 && (loadErrStatus === 404 || loadErrStatus === 410) &&
+                            (eCode === 1011 || (eCode === 1001 && (loadErrStatus === 404 || loadErrStatus === 410))) &&
                             item && !item._dvrSafeDelay) {
                             shakaInstanceHandled = true;
                             item._dvrSafeDelay = true;
@@ -4029,7 +4032,7 @@
                         var loadHttpCode = (loadErr && Array.isArray(loadErr.data) && Number(loadErr.data[1])) || 0;
                         var loadErrLabel = (eCode === 1001 && loadHttpCode === 511) ?
                             'HTTP 511 — Stream Blocked by Provider (IP/VPN Lock)' :
-                            ('SHAKA_' + (eCode || (loadErr && loadErr.message) || 'LOAD_ERR'));
+                            (eCode === 1001 && loadHttpCode > 0 ? ('SHAKA_1001 (HTTP ' + loadHttpCode + (typeof formatShakaDirectErrorTag === 'function' ? formatShakaDirectErrorTag(useDashProxy) : (useDashProxy ? ' PROXY)' : ' DIRECT)'))) : ('SHAKA_' + (eCode || (loadErr && loadErr.message) || 'LOAD_ERR')));
                         handlePlaybackErrorOrRetry(item, streamUrl, loadErrLabel, activeSession);
                         });
                     }).catch(function(attachErr) {
@@ -4395,15 +4398,20 @@
         currentPlaybackRawUrl = String(rawUnproxiedUrl || streamUrl || '').trim();
         var isAvPlayHlsStream = isHlsManifestUrlLike(streamUrl) ||
             Boolean(item && (item.mimeType === 'application/vnd.apple.mpegurl' || item.manifestType === 'hls'));
+        if (isAvPlayHlsStream && item && item._avplayLockedVariantUrl && /^https?:\/\//i.test(item._avplayLockedVariantUrl)) {
+            streamUrl = item._avplayLockedVariantUrl;
+        }
         if (!isProxyStreamUrl && item && item.authQuery) {
             streamUrl = withAuthQuery(streamUrl, item.authQuery);
         }
         var effPreAvHdrs = resolveEffectivePortalHeaders(getActiveProfile(), item);
         var shouldProxyLiveForTizen4 = Boolean(isLegacyTizen4Device && !isPlayingVod && !isPlayingCatchup && !isAvPlayHlsStream);
-        if (!isProxyStreamUrl && isLocalProxyReachable && /^https?:\/\//i.test(streamUrl) && (shouldProxyLiveForTizen4 || needsAvPlayHeaderProxy(effPreAvHdrs, item))) {
+        if (!isProxyStreamUrl && isLocalProxyReachable && /^https?:\/\//i.test(streamUrl) && (shouldProxyLiveForTizen4 || needsAvPlayHeaderProxy(effPreAvHdrs, item) || (typeof shouldUseProxyForCookieRefresh === 'function' && shouldUseProxyForCookieRefresh(effPreAvHdrs, item, streamUrl)))) {
             var liveFlagQuery = (!isPlayingVod && !isPlayingCatchup) ? '&live=1' : '';
             streamUrl = appendProxyHeaderQuery(api.proxyUrl + '/stream?url=' + encodeURIComponent(streamUrl) + liveFlagQuery, effPreAvHdrs);
         }
+        if (typeof startStreamCookieRefreshSession === 'function') { startStreamCookieRefreshSession(rawUnproxiedUrl, item, effPreAvHdrs); }
+        if (isAvPlayHlsStream && typeof fetchActiveHlsVariantsForStream === 'function') { fetchActiveHlsVariantsForStream(rawUnproxiedUrl, item); }
 
         function openAvPlaySession() {
             if (activeSession !== playSessionId) {
@@ -4674,6 +4682,9 @@
                     oncurrentplaytime: function(currentTimeMs) {
                         if (activeSession !== playSessionId) return;
                         avplayBufferingActive = false;
+                        if (osdStatus && osdStatus.textContent && String(osdStatus.textContent).toUpperCase().indexOf('BUFFER') !== -1) {
+                            osdStatus.textContent = isPlayingCatchup ? 'CATCH-UP' : (isPlayingVod ? 'VOD' : 'LIVE');
+                        }
                         if (!avplayFirstFrameRectSynced) {
                             avplayFirstFrameRectSynced = true;
                             if (document.body && document.body.classList &&
@@ -4696,6 +4707,7 @@
                             clearBufferingWatchdog();
                         }
                         if (retryCount > 0 && playbackStartedAt > 0 && (Date.now() - playbackStartedAt) > 10000) retryCount = 0;
+                        if (item && item._cookieRefreshRecoveryTried && playbackStartedAt > 0 && (Date.now() - playbackStartedAt) > 20000) item._cookieRefreshRecoveryTried = false;
                         // Defer track-info IPC off the native oncurrentplaytime callback (and skip 3.5s retry on 4K Live TV) to prevent Tizen AVPlay IPC deadlocks.
                         if (!hasSyncedTracksOnBuffer || (!isLive4kStream && audioTracks.length === 0 && avplayTrackSyncAttempts < 2 && (Date.now() - avplayLastTrackSyncAt) >= 3500)) {
                             hasSyncedTracksOnBuffer = true;
@@ -4781,6 +4793,9 @@
                             stopPlayback();
                             setOverlayVisible(true);
                         }
+                    },
+                    onevent: function() {
+                        if (activeSession === playSessionId && typeof updateOsdStreamTelemetry === 'function') { updateOsdStreamTelemetry(); }
                     },
                     onerror: function(eventType) {
                         if (activeSession !== playSessionId) { return; }
@@ -5018,6 +5033,7 @@
         if (isPlayingVod && item.id && vodCurrentMs > 15000 && vodDurationMs > 0) {
             saveResumeTime(item.id, Math.floor(vodCurrentMs / 1000), Math.floor(vodDurationMs / 1000));
         }
+        if (!(item._pendingSingleProxyFallback && !item._triedProxyOnce) && typeof attemptCookieRefreshRecoveryForPlayback === 'function' && attemptCookieRefreshRecoveryForPlayback(item, failedUrl, reason, activeSession, function(nextUrl) { playUrl(nextUrl, item, activeSession); }, function() { handlePlaybackErrorOrRetry(item, failedUrl, reason, activeSession); })) { return; }
         if (typeof resolveHlsFallbackAction === 'function') {
             var fbRawUrl = unwrapProxyStreamUrl(currentPlaybackRawUrl || failedUrl);
             var fbAction = resolveHlsFallbackAction({
@@ -5031,7 +5047,8 @@
             if (fbAction === 'shaka' || fbAction === 'avplay') {
                 item._triedShakaHls = true; item._triedAvPlayHls = true;
                 item._preferShakaHls = (fbAction === 'shaka'); item._preferAvPlayLegacyDrm = (fbAction === 'avplay');
-                if (typeof setHlsEnginePref === 'function') { setHlsEnginePref(fbRawUrl, fbAction); }
+                var isLateAuthDrop = Boolean(fbAction === 'shaka' && wasHealthyLiveDrop && playbackStartedAt > 0 && (Date.now() - playbackStartedAt) > 15000);
+                if (typeof setHlsEnginePref === 'function' && !isLateAuthDrop) { setHlsEnginePref(fbRawUrl, fbAction); }
                 showOSD(formatOsdTitle(item), fbAction === 'shaka' ? 'Switching to Adaptive Player...' : 'Switching to Native Player...');
                 playUrl(fbRawUrl, item, activeSession);
                 return;
@@ -5254,37 +5271,24 @@
         stopPlayback();
         currentPlayingItem = item;
         syncPlayingRowIndicators();
+        var prevHadPlaybackErr = Boolean(hasActivePlaybackError);
         isPlaybackHealthy = false;
         hasActivePlaybackError = false;
         isPlayingVod = Boolean(item.isVod || item.isEpisode);
         isPlayingCatchup = false;
         currentPlaybackSpeed = 1;
-        vodDurationMs = 0;
-        vodCurrentMs = 0;
-        if (typeof vodSessionResumedFromMs !== 'undefined') {
-            vodSessionResumedFromMs = 0;
-        }
-        retryCount = 0;
-        shakaDecodeRecoveryCount = 0;
-        shakaEndedLoopCount = 0;
-        shakaLastEndedAt = 0;
-        if (shakaDecodeRecoveryTimer) {
-            clearTimeout(shakaDecodeRecoveryTimer);
-            shakaDecodeRecoveryTimer = null;
-        }
+        vodDurationMs = 0; vodCurrentMs = 0;
+        if (typeof vodSessionResumedFromMs !== 'undefined') { vodSessionResumedFromMs = 0; }
+        retryCount = 0; shakaDecodeRecoveryCount = 0; shakaEndedLoopCount = 0; shakaLastEndedAt = 0;
+        if (shakaDecodeRecoveryTimer) { clearTimeout(shakaDecodeRecoveryTimer); shakaDecodeRecoveryTimer = null; }
         playbackStartedAt = 0;
-        item._shakaDecodeRecoveries = 0;
-        item._hadHealthyLiveDrop = false;
-        item._prefetchedClearKeys = null;
-        item._prefetchedClearKeysAt = 0;
-        item._prefetchedClearKeyDummy = false;
-        item._triedProxyOnce = false;
-        item._proxyCheckedOnce = false;
-        item._bypassDashProxy = false;
-        item._pendingSingleProxyFallback = false;
-        item._preferAvPlayLegacyDrm = false;
+        item._shakaDecodeRecoveries = 0; item._hadHealthyLiveDrop = false;
+        item._prefetchedClearKeys = null; item._prefetchedClearKeysAt = 0; item._prefetchedClearKeyDummy = false;
+        item._triedProxyOnce = false; item._proxyCheckedOnce = false; item._bypassDashProxy = false;
+        item._pendingSingleProxyFallback = false; item._preferAvPlayLegacyDrm = false;
         item._preferShakaHls = false; item._triedShakaHls = false; item._triedAvPlayHls = false;
         item._relaxShakaRestrictions = false;
+        if (typeof resetPerItemPlaybackState === 'function') { resetPerItemPlaybackState(item, prevHadPlaybackErr); }
         item._triedBackupLinkIndices = {};
         try { delete item._isRectReopen; } catch (eClrPlayReopen) { item._isRectReopen = false; }
         try { delete item._pendingRectSeekMs; } catch (eClrPlaySeek) { item._pendingRectSeekMs = 0; }

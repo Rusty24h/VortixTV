@@ -253,6 +253,9 @@
     var lastPlayItemAt = 0;
     var isLocalProxyReachable = false;
     var lastProxyHealthyAt = 0;
+    var lastProxyWakeError = '';
+    var activeWrtServiceHandle = null;
+    var cachedTvLanIp = '';
     var serviceBannerAutoHideTimer = null;
     var proxyRecoveryTimer = null;
     var proxyRecoveryAttempts = 0;
@@ -1239,6 +1242,7 @@
     var selUaPresetEl = document.getElementById('sel-ua-preset');
     var inpProfileUaEl = document.getElementById('inp-profile-ua');
     var inpProfileRefererEl = document.getElementById('inp-profile-referer');
+    var inpCustomProxyUrlEl = document.getElementById('inp-custom-proxy-url');
     var selEpgOffsetEl = document.getElementById('sel-epg-offset');
     var selBufferModeEl = document.getElementById('sel-buffer-mode');
     var lanSetupUrlEl = document.getElementById('lan-setup-url');
@@ -1326,6 +1330,7 @@
     var selSubSecondaryLangEl = document.getElementById('sel-sub-secondary-lang');
     var selSubOffsetPxEl = document.getElementById('sel-sub-offset-px');
     var selEpgRefreshIntervalEl = document.getElementById('sel-epg-refresh-interval');
+    var selCookieRefreshIntervalEl = document.getElementById('sel-cookie-refresh-interval');
     var selHideLockedPreviewsEl = document.getElementById('sel-hide-locked-previews');
     var btnClearEpgPosterCacheEl = document.getElementById('btn-clear-epg-poster-cache');
     var selBackupReminderEl = document.getElementById('sel-backup-reminder');
@@ -1445,7 +1450,7 @@
         inpPortalEl, inpMacEl,
         inpXtreamUrlEl, inpXtreamUserEl, inpXtreamPassEl, btnXtreamPassToggleEl,
         inpM3uUrlEl, btnM3uFileEl, btnM3uClearEl,
-        inpEpgUrlEl, selUaPresetEl, inpProfileUaEl, inpProfileRefererEl,
+        inpEpgUrlEl, selUaPresetEl, inpProfileUaEl, inpProfileRefererEl, inpCustomProxyUrlEl,
         selEpgOffsetEl, selBufferModeEl,
         selThemeEl, selUiFontSizeEl, selUiStyleEl, selUiEffectsEl, inpPinEl, selHideLockedPreviewsEl, selStartupModeEl, selOsdTimeoutEl,
         selEpgTransparencyEl, selEpgMiniPlayerEl, selGuideOverlayModeEl, selMergedPlaylistsEl,
@@ -1460,7 +1465,7 @@
         selAudioDelayEl, selAudioPassthroughEl, selAfrModeEl, selAudioNightModeEl, selDefaultAspectEl,
         selAutoplayNextEl, selNextEpCountdownEl, selZapDelayEl, selDefaultSleepTimerEl,
         selTimeshiftEnabledEl,
-        selAutoReconnectEl, selAutoBootEl, selStreamHealthHudEl, inpEpgExtraUrlsEl, selLogoPriorityEl, selEpgRefreshIntervalEl,
+        selAutoReconnectEl, selAutoBootEl, selStreamHealthHudEl, inpEpgExtraUrlsEl, selLogoPriorityEl, selEpgRefreshIntervalEl, selCookieRefreshIntervalEl,
         selGuidePipEl, selDedupChannelsEl, btnOpenCatPrefixEl, selEpgFuzzyEl,
         btnOpenKeymapEl, inpNasTargetEl, inpNasUserEl, inpNasPassEl, selNasAutoExportEl, btnNasTestEl,
         inpTmdbKeyEl, inpOpensubKeyEl, inpOpensubUserEl, inpOpensubPassEl, btnOpensubLoginEl, inpTraktClientIdEl, inpTraktUserEl, inpTraktTokenEl, btnTraktSyncEl,
@@ -1764,7 +1769,8 @@
             rows.push([typeof inpEpgExtraUrlsEl !== 'undefined' ? inpEpgExtraUrlsEl : null, typeof selLogoPriorityEl !== 'undefined' ? selLogoPriorityEl : null].filter(Boolean));
             rows.push([typeof selEpgFuzzyEl !== 'undefined' ? selEpgFuzzyEl : null, typeof selEpgRefreshIntervalEl !== 'undefined' ? selEpgRefreshIntervalEl : null].filter(Boolean));
             rows.push([selUaPresetEl, inpProfileUaEl].filter(Boolean));
-            rows.push([inpProfileRefererEl].filter(Boolean));
+            rows.push([inpProfileRefererEl, typeof selCookieRefreshIntervalEl !== 'undefined' ? selCookieRefreshIntervalEl : null].filter(Boolean));
+            rows.push([typeof inpCustomProxyUrlEl !== 'undefined' ? inpCustomProxyUrlEl : null].filter(Boolean));
         } else if (activeSettingsCat === 'parental') {
             rows.push([inpPinEl, typeof selHideLockedPreviewsEl !== 'undefined' ? selHideLockedPreviewsEl : null].filter(Boolean));
         } else if (activeSettingsCat === 'system') {
@@ -4295,7 +4301,8 @@
                 }
                 var present = new RegExp('[?&](?:cookie=)?' + escapeRegExpStr(name) + '(?:=|%3d)', 'i').test(base);
                 if (!present) {
-                    base += (base.indexOf('?') !== -1 ? '&' : '?') + pair;
+                    var sep = base.indexOf('?') === -1 ? '?' : (/[?&]$/.test(base) ? '' : '&');
+                    base += sep + pair;
                 }
             }
             return base + hash;

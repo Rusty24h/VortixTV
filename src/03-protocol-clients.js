@@ -1,10 +1,125 @@
 'use strict';
+    function normalizeCustomProxyUrl(raw) {
+        var s = String(raw || '').trim();
+        if (!s) {
+            return '';
+        }
+        if (!/^https?:\/\//i.test(s)) {
+            if (/^(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?(?:\/.*)?$/.test(s) || /^localhost(?::\d+)?(?:\/.*)?$/i.test(s)) {
+                s = 'http://' + s;
+            } else {
+                return '';
+            }
+        }
+        return s.replace(/\/+$/, '');
+    }
+    function getCustomProxyUrl() {
+        try {
+            if (typeof localStorage !== 'undefined' && localStorage && typeof localStorage.getItem === 'function') {
+                return normalizeCustomProxyUrl(localStorage.getItem('cfg_custom_proxy_url'));
+            }
+        } catch (eCp) {}
+        return '';
+    }
+    function syncCustomProxyUrlField() {
+        if (typeof inpCustomProxyUrlEl !== 'undefined' && inpCustomProxyUrlEl) {
+            inpCustomProxyUrlEl.value = getCustomProxyUrl();
+        }
+    }
+    function saveCustomProxyUrlFromSettings() {
+        if (typeof inpCustomProxyUrlEl === 'undefined' || !inpCustomProxyUrlEl) {
+            return '';
+        }
+        var clean = normalizeCustomProxyUrl(inpCustomProxyUrlEl.value);
+        inpCustomProxyUrlEl.value = clean;
+        try {
+            if (typeof safeSetStorage === 'function') {
+                safeSetStorage('cfg_custom_proxy_url', clean);
+            } else if (typeof localStorage !== 'undefined' && localStorage) {
+                localStorage.setItem('cfg_custom_proxy_url', clean);
+            }
+        } catch (eSaveCp) {}
+        if (typeof api !== 'undefined' && api) {
+            api.proxyUrl = clean || PROXY_URL;
+        }
+        lastProxyHealthyAt = 0;
+        isLocalProxyReachable = false;
+        return clean;
+    }
+    function isValidNonLoopbackIpv4(ip) {
+        var s = String(ip || '').trim();
+        return Boolean(/^\d{1,3}(?:\.\d{1,3}){3}$/.test(s) && s !== '0.0.0.0' && s.indexOf('127.') !== 0);
+    }
+    function getTizenPlatformMajorVersion() {
+        try {
+            if (typeof tizen !== 'undefined' && tizen && tizen.systeminfo && typeof tizen.systeminfo.getCapability === 'function') {
+                var rawVer = String(tizen.systeminfo.getCapability('http://tizen.org/feature/platform.version') || '').trim();
+                var parsed = parseInt(rawVer, 10);
+                if (!isNaN(parsed) && parsed > 0) {
+                    return parsed;
+                }
+            }
+        } catch (ePv) {}
+        return 0;
+    }
+    function refreshTvLanIpAsync() {
+        try {
+            if (typeof webapis !== 'undefined' && webapis && webapis.network && typeof webapis.network.getIp === 'function') {
+                var syncIp = String(webapis.network.getIp() || '').trim();
+                if (isValidNonLoopbackIpv4(syncIp)) {
+                    cachedTvLanIp = syncIp;
+                }
+            }
+        } catch (eSyncIp) {}
+        try {
+            if (typeof tizen !== 'undefined' && tizen && tizen.systeminfo && typeof tizen.systeminfo.getPropertyValue === 'function') {
+                var netTypes = ['WIFI_NETWORK', 'ETHERNET_NETWORK'];
+                for (var ni = 0; ni < netTypes.length; ni++) {
+                    tizen.systeminfo.getPropertyValue(netTypes[ni], function(netObj) {
+                        var ip = netObj && netObj.ipAddress ? String(netObj.ipAddress).trim() : '';
+                        if (isValidNonLoopbackIpv4(ip)) {
+                            cachedTvLanIp = ip;
+                        }
+                    }, function() {});
+                }
+            }
+        } catch (eAsyncIp) {}
+    }
+    function getTvLanIpProxyCandidates() {
+        var list = [];
+        var seenIp = {};
+        function pushIp(rawIp) {
+            var ip = String(rawIp || '').trim();
+            if (isValidNonLoopbackIpv4(ip) && !seenIp[ip]) {
+                seenIp[ip] = true;
+                list.push('http://' + ip + ':3001', 'http://' + ip + ':3000');
+            }
+        }
+        try {
+            if (typeof webapis !== 'undefined' && webapis && webapis.network && typeof webapis.network.getIp === 'function') {
+                pushIp(webapis.network.getIp());
+            }
+        } catch (eTvIp) {}
+        if (typeof cachedTvLanIp === 'string' && cachedTvLanIp) {
+            pushIp(cachedTvLanIp);
+        }
+        return list;
+    }
+    function formatShakaDirectErrorTag(useDashProxy) {
+        if (useDashProxy) {
+            return ' PROXY)';
+        }
+        var errTag = (typeof lastProxyWakeError === 'string' && lastProxyWakeError) ?
+            String(lastProxyWakeError).replace(/[^A-Za-z0-9_.:-]/g, '').slice(0, 24) : '';
+        return errTag ? (' DIRECT/' + errTag + ')') : ' DIRECT)';
+    }
     function markLocalProxyHealthy(resolvedBaseUrl) {
         if (resolvedBaseUrl && /^https?:\/\//i.test(String(resolvedBaseUrl)) && typeof api !== 'undefined' && api) {
             api.proxyUrl = String(resolvedBaseUrl).replace(/\/+$/, '');
         }
         isLocalProxyReachable = true;
         lastProxyHealthyAt = Date.now();
+        lastProxyWakeError = '';
         proxyRecoveryAttempts = 0;
         if (proxyRecoveryTimer) {
             clearTimeout(proxyRecoveryTimer);
@@ -117,37 +232,94 @@
         var originCandidate = (typeof window !== 'undefined' && window.location && /^https?:\/\//i.test(window.location.origin || '')) ?
             String(window.location.origin).replace(/\/+$/, '') :
             '';
-        var rawCandidates = [];
-        if (typeof api !== 'undefined' && api && api.proxyUrl) {
-            rawCandidates.push(String(api.proxyUrl).replace(/\/+$/, ''));
-        }
-        rawCandidates.push(PROXY_URL, FALLBACK_PROXY_URL);
-        if (originCandidate) {
-            rawCandidates.push(originCandidate);
-        }
-        var candidates = [];
-        for (var ci = 0; ci < rawCandidates.length; ci++) {
-            var cand = rawCandidates[ci];
-            if (cand && candidates.indexOf(cand) === -1) {
-                candidates.push(cand);
+        function buildCandidates() {
+            var rawCandidates = [];
+            var customProxy = typeof getCustomProxyUrl === 'function' ? getCustomProxyUrl() : '';
+            if (customProxy) {
+                rawCandidates.push(customProxy);
             }
+            if (typeof api !== 'undefined' && api && api.proxyUrl) {
+                rawCandidates.push(String(api.proxyUrl).replace(/\/+$/, ''));
+            }
+            rawCandidates.push(
+                PROXY_URL,
+                FALLBACK_PROXY_URL,
+                'http://127.0.0.2:3001',
+                'http://127.0.0.2:3000',
+                'http://localhost:3001',
+                'http://localhost:3000'
+            );
+            var tvLanCands = typeof getTvLanIpProxyCandidates === 'function' ? getTvLanIpProxyCandidates() : [];
+            for (var tli = 0; tli < tvLanCands.length; tli++) {
+                rawCandidates.push(tvLanCands[tli]);
+            }
+            if (originCandidate) {
+                rawCandidates.push(originCandidate);
+            }
+            var dedup = [];
+            for (var ci = 0; ci < rawCandidates.length; ci++) {
+                var cand = rawCandidates[ci];
+                if (cand && dedup.indexOf(cand) === -1) {
+                    dedup.push(cand);
+                }
+            }
+            return dedup;
         }
-        function tryCandidateAt(idx) {
-            if (idx >= candidates.length) {
+        function probeCandidateRound() {
+            var candidates = buildCandidates();
+            if (candidates.length === 0) {
                 return Promise.resolve(false);
             }
-            var targetBase = candidates[idx];
-            return pingProxyCandidate(targetBase).then(function(ok) {
-                if (ok) {
-                    markLocalProxyHealthy(targetBase);
+            var firstCand = candidates[0];
+            return pingProxyCandidate(firstCand).then(function(firstOk) {
+                if (firstOk) {
+                    markLocalProxyHealthy(firstCand);
                     return true;
                 }
-                return tryCandidateAt(idx + 1);
+                if (candidates.length <= 1) {
+                    return false;
+                }
+                // Probe remaining fallback hosts in parallel so a stalled 127.0.0.1 on Tizen 10
+                // never delays reaching 127.0.0.2 or the TV's own LAN IP.
+                return new Promise(function(resolveRound) {
+                    var rest = candidates.slice(1);
+                    var remaining = rest.length;
+                    var resolved = false;
+                    for (var ri = 0; ri < rest.length; ri++) {
+                        (function(targetBase) {
+                            pingProxyCandidate(targetBase).then(function(ok) {
+                                if (resolved) {
+                                    return;
+                                }
+                                if (ok) {
+                                    resolved = true;
+                                    markLocalProxyHealthy(targetBase);
+                                    resolveRound(true);
+                                    return;
+                                }
+                                remaining--;
+                                if (remaining <= 0) {
+                                    resolved = true;
+                                    resolveRound(false);
+                                }
+                            }, function() {
+                                if (resolved) {
+                                    return;
+                                }
+                                remaining--;
+                                if (remaining <= 0) {
+                                    resolved = true;
+                                    resolveRound(false);
+                                }
+                            });
+                        })(rest[ri]);
+                    }
+                });
             });
         }
         function tryNext() {
             attempts++;
-            return tryCandidateAt(0).then(function(okAny) {
+            return probeCandidateRound().then(function(okAny) {
                 if (okAny) {
                     return true;
                 }
@@ -159,7 +331,8 @@
                 }
                 isLocalProxyReachable = false;
                 if (!silent) {
-                    showServiceBanner('Warning: Local proxy service (' + resolveLocalServiceId() + ') is not responding.');
+                    var wakeSuffix = (typeof lastProxyWakeError === 'string' && lastProxyWakeError) ? (' [' + lastProxyWakeError + ']') : '';
+                    showServiceBanner('Warning: Local proxy service (' + resolveLocalServiceId() + ') is not responding' + wakeSuffix + '.');
                 }
                 scheduleSilentProxyRecovery();
                 return false;
@@ -174,39 +347,246 @@
         });
         return activeProxyVerifyPromise;
     }
+    function recordProxyWakeErr(err, fallbackCode) {
+        if (typeof lastProxyWakeError === 'string' && lastProxyWakeError) {
+            return;
+        }
+        var raw = (err && (err.name || err.message)) ? String(err.name || err.message) : String(fallbackCode || '');
+        var clean = raw.replace(/[^A-Za-z0-9_.:-]/g, '').slice(0, 24);
+        if (clean) {
+            lastProxyWakeError = clean;
+        }
+    }
+    function loadWrtServiceModule(cb) {
+        var win = typeof window !== 'undefined' ? window : null;
+        if (win && (typeof win.__vortixWrtService === 'function' || (win.__vortixWrtServiceMod && typeof win.__vortixWrtServiceMod.startService === 'function'))) {
+            cb();
+            return;
+        }
+        try {
+            if (typeof require === 'function') {
+                var cjsWrt = require('wrt:service');
+                if (cjsWrt && win) {
+                    win.__vortixWrtServiceMod = cjsWrt;
+                    if (typeof cjsWrt.Service === 'function') {
+                        win.__vortixWrtService = cjsWrt.Service;
+                    }
+                    cb();
+                    return;
+                }
+            }
+        } catch (eCjsWrt) {}
+        var tizenMajor = typeof getTizenPlatformMajorVersion === 'function' ? getTizenPlatformMajorVersion() : 0;
+        if (tizenMajor > 0 && tizenMajor < 9) {
+            cb();
+            return;
+        }
+        if (!win || typeof document === 'undefined' || !document || typeof document.createElement !== 'function' || !document.head || typeof win.addEventListener !== 'function') {
+            cb();
+            return;
+        }
+        var settled = false;
+        var timer = null;
+        function finish() {
+            if (settled) {
+                return;
+            }
+            settled = true;
+            if (timer) {
+                clearTimeout(timer);
+                timer = null;
+            }
+            try {
+                win.removeEventListener('vortix-wrt-service', finish);
+            } catch (eRm) {}
+            cb();
+        }
+        win.addEventListener('vortix-wrt-service', finish);
+        timer = setTimeout(finish, 2500);
+        try {
+            var s = document.createElement('script');
+            s.type = 'module';
+            s.text = "import * as wrtSvc from 'wrt:service'; window.__vortixWrtServiceMod = wrtSvc; window.__vortixWrtService = wrtSvc && (wrtSvc.Service || (wrtSvc.default && wrtSvc.default.Service)); window.dispatchEvent(new Event('vortix-wrt-service'));";
+            s.onerror = finish;
+            document.head.appendChild(s);
+        } catch (eMod) {
+            finish();
+        }
+    }
+    function tryStartViaWrtService(svcId, onOk, onFallback) {
+        var win = typeof window !== 'undefined' ? window : null;
+        var WrtServiceCtor = (win && typeof win.__vortixWrtService === 'function') ? win.__vortixWrtService : null;
+        var wrtMod = (win && win.__vortixWrtServiceMod) ? win.__vortixWrtServiceMod : null;
+        if (!WrtServiceCtor && !(wrtMod && typeof wrtMod.startService === 'function')) {
+            onFallback();
+            return;
+        }
+        var settled = false;
+        function okOnce() {
+            if (settled) {
+                return;
+            }
+            settled = true;
+            onOk();
+        }
+        function errOnce(err) {
+            if (settled) {
+                return;
+            }
+            settled = true;
+            recordProxyWakeErr(err, 'WRT_SVC_ERR');
+            onFallback();
+        }
+        try {
+            if (WrtServiceCtor) {
+                activeWrtServiceHandle = new WrtServiceCtor(svcId);
+                if (!activeWrtServiceHandle || typeof activeWrtServiceHandle.start !== 'function') {
+                    errOnce(new Error('WRT_NO_START'));
+                    return;
+                }
+                var ret;
+                if (activeWrtServiceHandle.start.length >= 1) {
+                    ret = activeWrtServiceHandle.start(okOnce, errOnce);
+                } else {
+                    try {
+                        ret = activeWrtServiceHandle.start();
+                    } catch (eZeroArg) {
+                        ret = activeWrtServiceHandle.start(okOnce, errOnce);
+                    }
+                }
+                if (ret && typeof ret.then === 'function') {
+                    ret.then(okOnce, errOnce);
+                } else if (activeWrtServiceHandle.start.length === 0) {
+                    okOnce();
+                }
+                return;
+            }
+            if (wrtMod && typeof wrtMod.startService === 'function') {
+                var sRet = wrtMod.startService(svcId);
+                if (sRet && typeof sRet.then === 'function') {
+                    sRet.then(okOnce, errOnce);
+                } else {
+                    okOnce();
+                }
+                return;
+            }
+        } catch (eWrt) {
+            errOnce(eWrt);
+            return;
+        }
+        onFallback();
+    }
     function wakeLocalService(opts) {
         if (typeof window !== 'undefined' && window.__tizenSimTelemetry) {
             markLocalProxyHealthy();
             return Promise.resolve(true);
         }
+        if (typeof refreshTvLanIpAsync === 'function') {
+            refreshTvLanIpAsync();
+        }
+        lastProxyWakeError = '';
+        if (typeof getCustomProxyUrl === 'function' && getCustomProxyUrl()) {
+            return verifyProxyReachable(6, opts);
+        }
         var svcId = resolveLocalServiceId();
-        return new Promise(function(resolve) {
-            try {
-                if (typeof tizen !== 'undefined' && tizen.application && tizen.application.launchAppControl && typeof tizen.ApplicationControl === 'function') {
-                    tizen.application.launchAppControl(
-                        new tizen.ApplicationControl('http://tizen.org/appcontrol/operation/default'),
-                        svcId,
-                        function() {
-                            verifyProxyReachable(22, opts).then(resolve);
-                        },
-                        function() {
-                            try {
-                                if (typeof tizen.application.launch === 'function') {
-                                    tizen.application.launch(svcId, function() {
-                                        verifyProxyReachable(20, opts).then(resolve);
-                                    }, function() {
-                                        verifyProxyReachable(18, opts).then(resolve);
-                                    });
-                                    return;
-                                }
-                            } catch (eLaunchFallback) {}
-                            verifyProxyReachable(18, opts).then(resolve);
-                        }
-                    );
-                    return;
+        var webSvcCapReportedFalse = false;
+        try {
+            if (typeof tizen !== 'undefined' && tizen.systeminfo && typeof tizen.systeminfo.getCapability === 'function') {
+                if (tizen.systeminfo.getCapability('http://tizen.org/feature/web.service') === false) {
+                    webSvcCapReportedFalse = true;
                 }
-            } catch (ex) {}
-            verifyProxyReachable(6, opts).then(resolve);
+            }
+        } catch (eCap) {}
+        function finishProbe(attempts) {
+            return verifyProxyReachable(attempts, opts).then(function(ok) {
+                if (!ok && !lastProxyWakeError) {
+                    lastProxyWakeError = webSvcCapReportedFalse ? 'NO_WEB_SVC' : 'SVC_UNREACH';
+                }
+                return ok;
+            });
+        }
+        // Ask first: on Tizen 10 calling start() on an already-running service can stall,
+        // so probe once across loopback + 127.0.0.2 + TV LAN IP before attempting service launch.
+        return verifyProxyReachable(1, { silent: true }).then(function(alreadyUp) {
+            if (alreadyUp) {
+                return true;
+            }
+            return new Promise(function(resolve) {
+                function tryDirectLaunch(targetId, nextFallback) {
+                    try {
+                        if (typeof tizen !== 'undefined' && tizen.application && typeof tizen.application.launch === 'function') {
+                            tizen.application.launch(targetId, function() {
+                                finishProbe(22).then(resolve);
+                            }, function(errLaunch) {
+                                recordProxyWakeErr(errLaunch, 'LAUNCH_ERR');
+                                if (typeof nextFallback === 'function') {
+                                    nextFallback();
+                                } else {
+                                    finishProbe(12).then(resolve);
+                                }
+                            });
+                            return;
+                        }
+                    } catch (eLaunchFallback) {
+                        recordProxyWakeErr(eLaunchFallback, 'LAUNCH_EXC');
+                    }
+                    if (typeof nextFallback === 'function') {
+                        nextFallback();
+                    } else {
+                        finishProbe(10).then(resolve);
+                    }
+                }
+                function tryLaunchFallbacks() {
+                    var altId = (typeof DEFAULT_SERVICE_ID === 'string' && DEFAULT_SERVICE_ID && DEFAULT_SERVICE_ID !== svcId) ? DEFAULT_SERVICE_ID : '';
+                    tryDirectLaunch(svcId, altId ? function() {
+                        tryDirectLaunch(altId, function() {
+                            finishProbe(10).then(resolve);
+                        });
+                    } : null);
+                }
+                function launchViaLegacyTizenApis() {
+                    try {
+                        if (typeof tizen !== 'undefined' && tizen.application && tizen.application.launchAppControl && typeof tizen.ApplicationControl === 'function') {
+                            tizen.application.launchAppControl(
+                                new tizen.ApplicationControl('http://tizen.org/appcontrol/operation/service'),
+                                svcId,
+                                function() {
+                                    finishProbe(24).then(resolve);
+                                },
+                                function(errSvcOp) {
+                                    recordProxyWakeErr(errSvcOp, 'SVC_OP_ERR');
+                                    try {
+                                        tizen.application.launchAppControl(
+                                            new tizen.ApplicationControl('http://tizen.org/appcontrol/operation/default'),
+                                            svcId,
+                                            function() {
+                                                finishProbe(22).then(resolve);
+                                            },
+                                            function(errDefault) {
+                                                recordProxyWakeErr(errDefault, 'APPCTL_ERR');
+                                                tryLaunchFallbacks();
+                                            }
+                                        );
+                                        return;
+                                    } catch (eDefOp) {
+                                        recordProxyWakeErr(eDefOp, 'APPCTL_EXC');
+                                    }
+                                    tryLaunchFallbacks();
+                                }
+                            );
+                            return;
+                        }
+                    } catch (ex) {
+                        recordProxyWakeErr(ex, 'APPCTL_EXC');
+                    }
+                    finishProbe(6).then(resolve);
+                }
+                loadWrtServiceModule(function() {
+                    tryStartViaWrtService(svcId, function() {
+                        finishProbe(28).then(resolve);
+                    }, launchViaLegacyTizenApis);
+                });
+            });
         });
     }
 
