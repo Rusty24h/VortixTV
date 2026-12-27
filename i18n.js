@@ -23874,6 +23874,145 @@ startup_guide: 'Fungua Mwongozo Mkuu',
         }
     }
 
+    var V233_COOKIE_REFRESH_EN = {
+        cookie_refresh_label: 'Auto Cookie Refresh (CDN Probe)',
+        cookie_refresh_off: 'Off',
+        cookie_refresh_5: 'Every 5 Minutes',
+        cookie_refresh_8: 'Every 8 Minutes',
+        cookie_refresh_10: 'Every 10 Minutes (Default)',
+        cookie_refresh_12: 'Every 12 Minutes',
+        cookie_refresh_15: 'Every 15 Minutes',
+        cookie_refresh_hint: 'Periodically probes the CDN in the background to refresh expiring stream cookies without interrupting playback.'
+    };
+
+    var V233_COOKIE_REFRESH_OVERRIDES = {
+        ar: {
+            cookie_refresh_label: '\u062a\u062d\u062f\u064a\u062b \u0645\u0644\u0641\u0627\u062a \u0627\u0644\u0627\u0631\u062a\u0628\u0627\u0637 \u062a\u0644\u0642\u0627\u0626\u064a\u0627\u064b (CDN)',
+            cookie_refresh_off: '\u0625\u064a\u0642\u0627\u0641',
+            cookie_refresh_5: '\u0643\u0644 5 \u062f\u0642\u0627\u0626\u0642',
+            cookie_refresh_8: '\u0643\u0644 8 \u062f\u0642\u0627\u0626\u0642',
+            cookie_refresh_10: '\u0643\u0644 10 \u062f\u0642\u0627\u0626\u0642 (\u0627\u0641\u062a\u0631\u0627\u0636\u064a)',
+            cookie_refresh_12: '\u0643\u0644 12 \u062f\u0642\u064a\u0642\u0629',
+            cookie_refresh_15: '\u0643\u0644 15 \u062f\u0642\u064a\u0642\u0629',
+            cookie_refresh_hint: '\u064a\u0641\u062d\u0635 \u062e\u0627\u062f\u0645 CDN \u0641\u064a \u0627\u0644\u062e\u0644\u0641\u064a\u0629 \u0644\u062a\u062c\u062f\u064a\u062f \u0645\u0644\u0641\u0627\u062a \u0627\u0644\u0627\u0631\u062a\u0628\u0627\u0637 \u062f\u0648\u0646 \u0625\u064a\u0642\u0627\u0641 \u0627\u0644\u0628\u062b.'
+        },
+        de: {
+            cookie_refresh_label: 'Auto-Cookie-Aktualisierung (CDN-Probe)',
+            cookie_refresh_off: 'Aus',
+            cookie_refresh_5: 'Alle 5 Minuten',
+            cookie_refresh_8: 'Alle 8 Minuten',
+            cookie_refresh_10: 'Alle 10 Minuten (Standard)',
+            cookie_refresh_12: 'Alle 12 Minuten',
+            cookie_refresh_15: 'Alle 15 Minuten',
+            cookie_refresh_hint: 'Fragt das CDN regelm\u00e4\u00dfig im Hintergrund ab, um ablaufende Stream-Cookies ohne Unterbrechung zu erneuern.'
+        },
+        es: {
+            cookie_refresh_label: 'Actualizaci\u00f3n autom\u00e1tica de cookies (CDN)',
+            cookie_refresh_off: 'Desactivado',
+            cookie_refresh_5: 'Cada 5 minutos',
+            cookie_refresh_8: 'Cada 8 minutos',
+            cookie_refresh_10: 'Cada 10 minutos (Predeterminado)',
+            cookie_refresh_12: 'Cada 12 minutos',
+            cookie_refresh_15: 'Cada 15 minutos',
+            cookie_refresh_hint: 'Consulta el CDN en segundo plano para renovar cookies de emisi\u00f3n sin interrumpir la reproducci\u00f3n.'
+        },
+        fr: {
+            cookie_refresh_label: 'Rafra\u00eechissement auto des cookies (CDN)',
+            cookie_refresh_off: 'D\u00e9sactiv\u00e9',
+            cookie_refresh_5: 'Toutes les 5 minutes',
+            cookie_refresh_8: 'Toutes les 8 minutes',
+            cookie_refresh_10: 'Toutes les 10 minutes (Par d\u00e9faut)',
+            cookie_refresh_12: 'Toutes les 12 minutes',
+            cookie_refresh_15: 'Toutes les 15 minutes',
+            cookie_refresh_hint: 'Interroge le CDN en arri\u00e8re-plan pour renouveler les cookies de flux sans interrompre la lecture.'
+        },
+        it: {
+            cookie_refresh_label: 'Aggiornamento automatico cookie (CDN)',
+            cookie_refresh_off: 'Disattivato',
+            cookie_refresh_5: 'Ogni 5 minuti',
+            cookie_refresh_8: 'Ogni 8 minuti',
+            cookie_refresh_10: 'Ogni 10 minuti (Predefinito)',
+            cookie_refresh_12: 'Ogni 12 minuti',
+            cookie_refresh_15: 'Ogni 15 minuti',
+            cookie_refresh_hint: 'Interroga periodicamente il CDN in background per rinnovare i cookie dello stream senza interrompere la riproduzione.'
+        },
+        nl: {
+            cookie_refresh_label: 'Automatisch cookies vernieuwen (CDN)',
+            cookie_refresh_off: 'Uit',
+            cookie_refresh_5: 'Elke 5 minuten',
+            cookie_refresh_8: 'Elke 8 minuten',
+            cookie_refresh_10: 'Elke 10 minuten (Standaard)',
+            cookie_refresh_12: 'Elke 12 minuten',
+            cookie_refresh_15: 'Elke 15 minuten',
+            cookie_refresh_hint: 'Controleert de CDN op de achtergrond om verlopende stream-cookies te vernieuwen zonder onderbreking.'
+        },
+        'pt-BR': {
+            cookie_refresh_label: 'Atualiza\u00e7\u00e3o autom\u00e1tica de cookies (CDN)',
+            cookie_refresh_off: 'Desativado',
+            cookie_refresh_5: 'A cada 5 minutos',
+            cookie_refresh_8: 'A cada 8 minutos',
+            cookie_refresh_10: 'A cada 10 minutos (Padr\u00e3o)',
+            cookie_refresh_12: 'A cada 12 minutos',
+            cookie_refresh_15: 'A cada 15 minutos',
+            cookie_refresh_hint: 'Consulta o CDN em segundo plano para renovar cookies de stream sem interromper a reprodu\u00e7\u00e3o.'
+        },
+        'pt-PT': {
+            cookie_refresh_label: 'Atualiza\u00e7\u00e3o autom\u00e1tica de cookies (CDN)',
+            cookie_refresh_off: 'Desativado',
+            cookie_refresh_5: 'A cada 5 minutos',
+            cookie_refresh_8: 'A cada 8 minutos',
+            cookie_refresh_10: 'A cada 10 minutos (Predefinido)',
+            cookie_refresh_12: 'A cada 12 minutos',
+            cookie_refresh_15: 'A cada 15 minutos',
+            cookie_refresh_hint: 'Consulta o CDN em segundo plano para renovar cookies de transmiss\u00e3o sem interromper a reprodu\u00e7\u00e3o.'
+        },
+        tr: {
+            cookie_refresh_label: 'Otomatik \u00c7erez Yenileme (CDN)',
+            cookie_refresh_off: 'Kapal\u0131',
+            cookie_refresh_5: 'Her 5 Dakikada',
+            cookie_refresh_8: 'Her 8 Dakikada',
+            cookie_refresh_10: 'Her 10 Dakikada (Varsay\u0131lan)',
+            cookie_refresh_12: 'Her 12 Dakikada',
+            cookie_refresh_15: 'Her 15 Dakikada',
+            cookie_refresh_hint: 'Yay\u0131n\u0131 kesintiye u\u011fratmadan s\u00fcresi dolan ak\u0131\u015f \u00e7erezlerini yenilemek i\u00e7in arka planda CDN\u2019i yoklar.'
+        },
+        ru: {
+            cookie_refresh_label: '\u0410\u0432\u0442\u043e\u043e\u0431\u043d\u043e\u0432\u043b\u0435\u043d\u0438\u0435 cookie (CDN)',
+            cookie_refresh_off: '\u0412\u044b\u043a\u043b.',
+            cookie_refresh_5: '\u041a\u0430\u0436\u0434\u044b\u0435 5 \u043c\u0438\u043d\u0443\u0442',
+            cookie_refresh_8: '\u041a\u0430\u0436\u0434\u044b\u0435 8 \u043c\u0438\u043d\u0443\u0442',
+            cookie_refresh_10: '\u041a\u0430\u0436\u0434\u044b\u0435 10 \u043c\u0438\u043d\u0443\u0442 (\u043f\u043e \u0443\u043c\u043e\u043b\u0447\u0430\u043d\u0438\u044e)',
+            cookie_refresh_12: '\u041a\u0430\u0436\u0434\u044b\u0435 12 \u043c\u0438\u043d\u0443\u0442',
+            cookie_refresh_15: '\u041a\u0430\u0436\u0434\u044b\u0435 15 \u043c\u0438\u043d\u0443\u0442',
+            cookie_refresh_hint: '\u041f\u0435\u0440\u0438\u043e\u0434\u0438\u0447\u0435\u0441\u043a\u0438 \u043e\u043f\u0440\u0430\u0448\u0438\u0432\u0430\u0435\u0442 CDN \u0432 \u0444\u043e\u043d\u0435 \u0434\u043b\u044f \u043e\u0431\u043d\u043e\u0432\u043b\u0435\u043d\u0438\u044f cookie \u043f\u043e\u0442\u043e\u043a\u0430 \u0431\u0435\u0437 \u043e\u0441\u0442\u0430\u043d\u043e\u0432\u043a\u0438 \u0432\u043e\u0441\u043f\u0440\u043e\u0438\u0437\u0432\u0435\u0434\u0435\u043d\u0438\u044f.'
+        },
+        pl: {
+            cookie_refresh_label: 'Automatyczne od\u015bwie\u017canie cookie (CDN)',
+            cookie_refresh_off: 'Wy\u0142\u0105czone',
+            cookie_refresh_5: 'Co 5 minut',
+            cookie_refresh_8: 'Co 8 minut',
+            cookie_refresh_10: 'Co 10 minut (Domy\u015blnie)',
+            cookie_refresh_12: 'Co 12 minut',
+            cookie_refresh_15: 'Co 15 minut',
+            cookie_refresh_hint: 'Okresowo odpytuje CDN w tle, aby od\u015bwie\u017cy\u0107 wygasaj\u0105ce pliki cookie strumienia bez przerywania odtwarzania.'
+        }
+    };
+
+    var v233CrKeys = Object.keys(V233_COOKIE_REFRESH_EN);
+    for (var v233CrIdx = 0; v233CrIdx < LANGUAGES.length; v233CrIdx++) {
+        var v233CrCode = LANGUAGES[v233CrIdx].code;
+        if (!TRANSLATIONS[v233CrCode]) continue;
+        var v233CrOv = V233_COOKIE_REFRESH_OVERRIDES[v233CrCode] || null;
+        for (var v233CrK = 0; v233CrK < v233CrKeys.length; v233CrK++) {
+            var crKey = v233CrKeys[v233CrK];
+            if (v233CrOv && typeof v233CrOv[crKey] === 'string') {
+                TRANSLATIONS[v233CrCode][crKey] = v233CrOv[crKey];
+            } else if (typeof TRANSLATIONS[v233CrCode][crKey] !== 'string') {
+                TRANSLATIONS[v233CrCode][crKey] = V233_COOKIE_REFRESH_EN[crKey];
+            }
+        }
+    }
+
     var currentLang = 'en';
 
     function normalizeLang(code) {
