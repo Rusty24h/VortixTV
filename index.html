@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=1920, height=1080, initial-scale=1.0, user-scalable=no" />
-    <title>VortixTV v2.3.2 (MPEG-DASH + DRM)</title>
+    <title>VortixTV v2.3.3 (MPEG-DASH + DRM)</title>
     <script type="text/javascript" src="$WEBAPIS/webapis/webapis.js"></script>
     <link id="vortix-main-css" rel="stylesheet" type="text/css" href="css/style.css" />
 </head>
@@ -158,7 +158,7 @@
                             <span class="settings-meta-sep" aria-hidden="true">&middot;</span>
                             <span id="settings-conn-status" class="settings-conn-status" data-i18n="status_ready">Ready</span>
                             <span class="settings-meta-sep" aria-hidden="true">&middot;</span>
-                            <span id="settings-version-pill" class="settings-meta-item settings-meta-version ltr-keep">v2.3.2</span>
+                            <span id="settings-version-pill" class="settings-meta-item settings-meta-version ltr-keep">v2.3.3</span>
                         </div>
                     </div>
 
@@ -1180,10 +1180,31 @@
                                                 <input id="inp-profile-ua" class="ltr-keep" type="text" placeholder="Auto (VLC / MAG STB)" />
                                             </div>
                                         </div>
-                                        <div class="settings-field-stack">
-                                            <label for="inp-profile-referer" data-i18n="http_referer">HTTP Referer (Optional)</label>
-                                            <input id="inp-profile-referer" class="ltr-keep" type="text" placeholder="https://portal.example/" />
-                                            <span class="settings-field-hint" data-i18n="hint_referer">Leave blank unless your playlist provider checks the Referer header.</span>
+                                        <div class="modal-row settings-field-row">
+                                            <div>
+                                                <label for="inp-profile-referer" data-i18n="http_referer">HTTP Referer (Optional)</label>
+                                                <input id="inp-profile-referer" class="ltr-keep" type="text" placeholder="https://portal.example/" />
+                                                <span class="settings-field-hint" data-i18n="hint_referer">Leave blank unless your playlist provider checks the Referer header.</span>
+                                            </div>
+                                            <div>
+                                                <label for="sel-cookie-refresh-interval" data-i18n="cookie_refresh_label">Auto Cookie Refresh (CDN Probe)</label>
+                                                <select id="sel-cookie-refresh-interval">
+                                                    <option value="0" data-i18n="cookie_refresh_off">Off</option>
+                                                    <option value="5" data-i18n="cookie_refresh_5">Every 5 Minutes</option>
+                                                    <option value="8" data-i18n="cookie_refresh_8">Every 8 Minutes</option>
+                                                    <option value="10" selected="selected" data-i18n="cookie_refresh_10">Every 10 Minutes (Default)</option>
+                                                    <option value="12" data-i18n="cookie_refresh_12">Every 12 Minutes</option>
+                                                    <option value="15" data-i18n="cookie_refresh_15">Every 15 Minutes</option>
+                                                </select>
+                                                <span class="settings-field-hint" data-i18n="cookie_refresh_hint">Periodically probes the CDN in the background to refresh expiring stream cookies without interrupting playback.</span>
+                                            </div>
+                                        </div>
+                                        <div class="modal-row settings-field-row">
+                                            <div style="flex: 1;">
+                                                <label for="inp-custom-proxy-url">Custom Stream Proxy URL (Optional — Tizen 10 / External)</label>
+                                                <input id="inp-custom-proxy-url" class="ltr-keep" type="text" placeholder="Auto (Local TV Service) or http://192.168.1.50:3001" />
+                                                <span class="settings-field-hint">Leave blank to use the built-in TV proxy. On Tizen 10 TVs where background Node services are blocked, enter a LAN/cloud Vortix proxy URL.</span>
+                                            </div>
                                         </div>
                                     </div>
                                 </section>
@@ -1420,7 +1441,7 @@
                                         <div class="settings-info-list about-info-list about-info-grid">
                                             <div class="settings-info-row about-info-cell">
                                                 <span class="settings-info-key" data-i18n="app_version">App Version</span>
-                                                <span id="about-app-version" class="settings-info-val settings-mono ltr-keep">v2.3.2</span>
+                                                <span id="about-app-version" class="settings-info-val settings-mono ltr-keep">v2.3.3</span>
                                             </div>
                                             <div class="settings-info-row about-info-cell">
                                                 <span class="settings-info-key" data-i18n="platform">Platform</span>
@@ -1911,9 +1932,9 @@
             <div class="release-notify-eyebrow" data-i18n="release_modal_eyebrow">NEW GITHUB RELEASE</div>
             <h2 id="release-notify-title" data-i18n="release_modal_title">Update Available for VortixTV</h2>
             <div class="release-notify-versions">
-                <span class="release-ver-chip"><span data-i18n="release_installed_lbl">Installed</span>: <b id="release-notify-current" class="settings-mono ltr-keep">v2.3.2</b></span>
+                <span class="release-ver-chip"><span data-i18n="release_installed_lbl">Installed</span>: <b id="release-notify-current" class="settings-mono ltr-keep">v2.3.3</b></span>
                 <span class="release-ver-arrow">&rarr;</span>
-                <span class="release-ver-chip release-ver-chip-new"><span data-i18n="release_latest_lbl">Latest</span>: <b id="release-notify-latest" class="settings-mono ltr-keep">v2.3.2</b></span>
+                <span class="release-ver-chip release-ver-chip-new"><span data-i18n="release_latest_lbl">Latest</span>: <b id="release-notify-latest" class="settings-mono ltr-keep">v2.3.3</b></span>
             </div>
             <p id="release-notify-desc" class="release-notify-desc">A new release of VortixTV is now out on GitHub. Open <b>Apps2Samsung</b> to update the app to the latest version.</p>
             <div class="release-notify-step">
