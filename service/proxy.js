@@ -368,7 +368,8 @@ function appendMissingAuthQueryProxy(targetUrl, authQuery) {
         var escKey = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
         var presentRe = new RegExp('[?&](?:cookie=)?' + escKey + '(?:=|%3d|&|$)', 'i');
         if (!presentRe.test(base)) {
-            base += (base.indexOf('?') !== -1 ? '&' : '?') + pair;
+            var sep = base.indexOf('?') === -1 ? '?' : (/[?&]$/.test(base) ? '' : '&');
+            base += sep + pair;
         }
     }
     return base + hash;
@@ -1155,6 +1156,7 @@ function pruneProxyMemory() {
         if (ckKeys.length > 60) {
             for (var ckIdx = 0; ckIdx < ckKeys.length - 40; ckIdx++) {
                 delete cookieJar[ckKeys[ckIdx]];
+                delete cookieExpiryMeta[ckKeys[ckIdx]];
             }
         }
         if (typeof pruneXmltvCompactCache === 'function') {
@@ -1189,6 +1191,59 @@ if (pruneTimer && typeof pruneTimer.unref === 'function') {
 // =========================================================================
 // v2.1.0: Loopback Enforcement, SSRF & DNS Rebinding Protection
 // =========================================================================
+function getAllLocalIpv4Addresses() {
+    var ips = [];
+    try {
+        var nets = os && typeof os.networkInterfaces === 'function' ? os.networkInterfaces() : {};
+        var names = Object.keys(nets);
+        for (var i = 0; i < names.length; i++) {
+            var list = nets[names[i]] || [];
+            for (var j = 0; j < list.length; j++) {
+                var netIf = list[j];
+                var fam = netIf && netIf.family;
+                if ((fam === 'IPv4' || fam === 4) && !netIf.internal && netIf.address) {
+                    var cleanIp = String(netIf.address).trim().toLowerCase();
+                    if (cleanIp && cleanIp !== '127.0.0.1' && ips.indexOf(cleanIp) === -1) {
+                        ips.push(cleanIp);
+                    }
+                }
+            }
+        }
+    } catch (eAllIp) {}
+    return ips;
+}
+
+function isPrivateLanIpv4(ipStr) {
+    var parts = String(ipStr || '').trim().split('.');
+    if (parts.length !== 4) {
+        return false;
+    }
+    var a = Number(parts[0]);
+    var b = Number(parts[1]);
+    if (isNaN(a) || isNaN(b)) {
+        return false;
+    }
+    if (a === 10) {
+        return true;
+    }
+    if (a === 192 && b === 168) {
+        return true;
+    }
+    if (a === 172 && b >= 16 && b <= 31) {
+        return true;
+    }
+    return false;
+}
+
+function isLanProxyModeEnabled() {
+    try {
+        var flag = String((process && process.env && process.env.VORTIX_ALLOW_LAN) || '').trim().toLowerCase();
+        return flag === '1' || flag === 'true' || flag === 'yes';
+    } catch (eLanFlag) {
+        return false;
+    }
+}
+
 function isLoopbackClient(req) {
     var addr = String((req && req.socket && req.socket.remoteAddress) || (req && req.connection && req.connection.remoteAddress) || '').trim().toLowerCase();
     var cleanAddr = addr.indexOf('::ffff:') === 0 ? addr.slice(7) : addr;
@@ -1204,7 +1259,14 @@ function isLoopbackClient(req) {
         if (tvLanIp && tvLanIp !== '127.0.0.1' && cleanAddr === tvLanIp) {
             return true;
         }
+        var allLocalIps = getAllLocalIpv4Addresses();
+        if (allLocalIps.indexOf(cleanAddr) !== -1) {
+            return true;
+        }
     } catch (eLan) {}
+    if (isLanProxyModeEnabled() && isPrivateLanIpv4(cleanAddr)) {
+        return true;
+    }
     return false;
 }
 
@@ -1514,8 +1576,17 @@ function proxyDashAndDrmRequest(targetUrlStr, customHdrsObj, clientReq, clientRe
                 }
             } catch (eCkProbe) {}
         }
-        (function sendHop(candidateUrl, hopsLeft, hopMethod, carriedCookies, allowClearKeyGetRetry, overrideUa) {
-            validateSafeUpstreamUrl(candidateUrl, function(ssrfErr, safeTarget) {
+        (function sendHop(candidateUrl, hopsLeft, hopMethod, carriedCookies, allowClearKeyGetRetry, overrideUa, retriedCookieRefresh) {
+            var effectiveCandidateUrl = candidateUrl;
+            if (activeCookieRefreshSession && !activeCookieRefreshSession.stopped && activeCookieRefreshSession.updatedAuthQuery) {
+                try {
+                    var parsedCandForAuth = url.parse(effectiveCandidateUrl);
+                    if (parsedCandForAuth && parsedCandForAuth.hostname && isHostMatchingCookieSession(parsedCandForAuth.hostname, activeCookieRefreshSession)) {
+                        effectiveCandidateUrl = replaceAuthQueryInUrlProxy(effectiveCandidateUrl, activeCookieRefreshSession.updatedAuthQuery);
+                    }
+                } catch (eDashAuthUp) {}
+            }
+            validateSafeUpstreamUrl(effectiveCandidateUrl, function(ssrfErr, safeTarget) {
                 if (ssrfErr || !safeTarget) {
                     if (!clientRes.headersSent) {
                         clientRes.writeHead(403, {
@@ -1577,14 +1648,18 @@ function proxyDashAndDrmRequest(targetUrlStr, customHdrsObj, clientReq, clientRe
                     'sec-fetch-dest': true,
                     'sec-ch-ua': true,
                     'sec-ch-ua-mobile': true,
-                    'sec-ch-ua-platform': true
+                    'sec-ch-ua-platform': true,
+                    priority: true,
+                    dnt: true,
+                    'upgrade-insecure-requests': true,
+                    'access-control-request-private-network': true
                 };
                 if (clientReq.headers) {
                     var inKeys = Object.keys(clientReq.headers);
                     for (var i = 0; i < inKeys.length; i++) {
                         var ik = inKeys[i];
                         var lowK = ik.toLowerCase();
-                        if (!skipReq[lowK] && clientReq.headers[ik] !== undefined) {
+                        if (!skipReq[lowK] && lowK.indexOf('sec-') !== 0 && clientReq.headers[ik] !== undefined) {
                             setHeaderCaseInsensitive(outHeaders, ik, clientReq.headers[ik]);
                         }
                     }
@@ -1611,6 +1686,11 @@ function proxyDashAndDrmRequest(targetUrlStr, customHdrsObj, clientReq, clientRe
                 var explicitCookie = getHeaderCaseInsensitive(outHeaders, 'Cookie');
                 var jarDashCookie = getHostCookieHeader(safeTarget.hostname, '', 'dash');
                 var finalCookie = mergeCookieStringsProxy(jarDashCookie, explicitCookie);
+                if (activeCookieRefreshSession && !activeCookieRefreshSession.stopped &&
+                    activeCookieRefreshSession.updatedCookie &&
+                    isHostMatchingCookieSession(safeTarget.hostname, activeCookieRefreshSession)) {
+                    finalCookie = mergeCookieStringsProxy(finalCookie, activeCookieRefreshSession.updatedCookie);
+                }
                 if (carriedCookies) {
                     finalCookie = mergeCookieStringsProxy(finalCookie, carriedCookies);
                 }
@@ -1732,12 +1812,44 @@ function proxyDashAndDrmRequest(targetUrlStr, customHdrsObj, clientReq, clientRe
                         var retryUa = overrideUa || (!hasExplicitCustomUa ? EXOPLAYER_UA : '');
                         clientReq._vortixActiveDashUpRes = null;
                         upRes.resume();
-                        sendHop(candidateUrl, hopsLeft, 'GET', nextCarried, false, retryUa);
+                        sendHop(candidateUrl, hopsLeft, 'GET', nextCarried, false, retryUa, retriedCookieRefresh);
+                        return;
+                    }
+                    if ((sc === 401 || sc === 403) && !retriedCookieRefresh && !isClearKeyChallengeReq &&
+                        activeCookieRefreshSession && !activeCookieRefreshSession.stopped &&
+                        isHostMatchingCookieSession(safeTarget.hostname, activeCookieRefreshSession)) {
+                        clientReq._vortixActiveDashUpRes = null;
+                        try { upRes.resume(); } catch (eDash403Res) {}
+                        triggerCoalescedCookieRefresh('dash_http_' + sc, function(probeErr, probeRes) {
+                            if (clientReq._vortixDashClientAborted || clientRes.writableEnded || clientRes.finished) {
+                                cleanupDashListeners();
+                                return;
+                            }
+                            if (!probeErr && probeRes && (probeRes.refreshed || probeRes.authQuery)) {
+                                var nextRetryUrl = probeRes.authQuery ? replaceAuthQueryInUrlProxy(candidateUrl, probeRes.authQuery) : candidateUrl;
+                                sendHop(nextRetryUrl, hopsLeft, hopMethod, '', allowClearKeyGetRetry, overrideUa, true);
+                                return;
+                            }
+                            cleanupDashListeners();
+                            if (!clientRes.headersSent) {
+                                clientRes.writeHead(sc, {
+                                    'Access-Control-Allow-Origin': '*',
+                                    'Access-Control-Allow-Headers': '*',
+                                    'Access-Control-Expose-Headers': 'X-Final-Url, Content-Length, Content-Type',
+                                    'X-Final-Url': effectiveCandidateUrl,
+                                    'Cache-Control': 'no-store'
+                                });
+                            }
+                            if (!clientRes.writableEnded && !clientRes.finished) {
+                                clientRes.end();
+                            }
+                        });
                         return;
                     }
                     var resHeaders = {
                         'Access-Control-Allow-Origin': '*',
                         'Access-Control-Allow-Headers': '*',
+                        'Access-Control-Allow-Private-Network': 'true',
                         'Access-Control-Expose-Headers': 'X-Final-Url, Content-Length, Content-Type, Content-Range, Accept-Ranges, Date, ETag',
                         'Access-Control-Allow-Methods': 'GET, POST, HEAD, OPTIONS',
                         'X-Final-Url': candidateUrl
@@ -1751,7 +1863,14 @@ function proxyDashAndDrmRequest(targetUrlStr, customHdrsObj, clientReq, clientRe
                         trailers: true,
                         upgrade: true,
                         'proxy-authenticate': true,
-                        'proxy-authorization': true
+                        'proxy-authorization': true,
+                        'set-cookie': true,
+                        'cross-origin-resource-policy': true,
+                        'cross-origin-opener-policy': true,
+                        'cross-origin-embedder-policy': true,
+                        'content-security-policy': true,
+                        'content-security-policy-report-only': true,
+                        'x-frame-options': true
                     };
                     var upKeys = Object.keys(upRes.headers || {});
                     for (var ui = 0; ui < upKeys.length; ui++) {
@@ -1838,7 +1957,19 @@ function validateVortixTvClient(req) {
     var secSite = String(req.headers['sec-fetch-site'] || '').toLowerCase();
     var origin = String(req.headers.origin || '').toLowerCase();
     if (secSite === 'cross-site') {
-        var isLocalWebOrigin = !origin || origin === 'null' || /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(origin) || /^file:/i.test(origin);
+        var isLocalWebOrigin = !origin || origin === 'null' ||
+            /^https?:\/\/(localhost|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|\[::1\])(:\d+)?$/i.test(origin) ||
+            /^(?:file|widget|tizen|tizen-app|app|capacitor|ionic):/i.test(origin);
+        if (!isLocalWebOrigin && isLoopback) {
+            var localOriginHostMatch = origin.match(/^https?:\/\/(\d{1,3}(?:\.\d{1,3}){3})(?::\d+)?$/i);
+            if (localOriginHostMatch) {
+                var originIp = localOriginHostMatch[1].toLowerCase();
+                var localIps = getAllLocalIpv4Addresses();
+                if (localIps.indexOf(originIp) !== -1 || (isLanProxyModeEnabled() && isPrivateLanIpv4(originIp))) {
+                    isLocalWebOrigin = true;
+                }
+            }
+        }
         if (!isLoopback || !isLocalWebOrigin) {
             return { ok: false, error: 'Blocked cross-site origin (sec-fetch-site: cross-site)' };
         }
@@ -4205,7 +4336,7 @@ function fetchUrlBufferSafe(targetUrl, opts, callback, redirectsLeft) {
         }
         var mod = safeTarget.protocol === 'https:' ? https : http;
         var reqHdrs = {
-            'User-Agent': String(options.userAgent || 'VortixTV/2.3.2'),
+            'User-Agent': String(options.userAgent || 'VortixTV/2.3.3'),
             'Accept': String(options.accept || '*/*'),
             'Accept-Encoding': 'gzip, deflate'
         };
@@ -4323,7 +4454,7 @@ function buildRemoteSetupHtml(endpointUrl) {
         '<meta name="color-scheme" content="dark">',
         '<meta name="apple-mobile-web-app-capable" content="yes">',
         '<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">',
-        '<title>VortixTV v2.3.2 Companion Setup &amp; Backup</title>',
+        '<title>VortixTV v2.3.3 Companion Setup &amp; Backup</title>',
         '<style>',
         ':root{color-scheme:dark;--bg:#070b14;--surface:#0e1526;--surface2:#131c31;--line:rgba(148,163,184,0.16);--line-strong:rgba(148,163,184,0.28);--accent:#38bdf8;--brand:#2563eb;--brand-hover:#3b82f6;--ok:#10b981;--warn:#f59e0b;--bad:#ef4444;--text:#f8fafc;--muted:#94a3b8;}',
         '*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}',
@@ -4421,7 +4552,7 @@ function buildRemoteSetupHtml(endpointUrl) {
         '</style></head><body><div class="wrap">',
         '<header class="hero"><div class="hero-top">',
         '<div class="brand">Vortix<span>TV</span> Companion</div>',
-        '<span class="ver-meta">v2.3.2 &middot; ' + safeEndpointText + '</span>',
+        '<span class="ver-meta">v2.3.3 &middot; ' + safeEndpointText + '</span>',
         '</div><p class="hero-sub">Control your TV with a live touch remote, type instant searches, switch channels, and manage portals, subtitles, and backups over Wi-Fi.</p></header>',
         '<section class="pin-bar" aria-label="TV Pairing PIN">',
         '<div class="pin-left"><span class="pin-label">4-Digit TV Pairing PIN</span>',
@@ -5643,12 +5774,14 @@ function abortAllActiveVideoStreams() {
 function resetAllProxySessions() {
     endpointCache = {};
     cookieJar = {};
+    cookieExpiryMeta = {};
     safeDnsCache = {};
     xmltvCompactCache = {};
     xmltvCompactCacheKeys = [];
     xmltvCompactCacheBytes = 0;
     lastPortalReferer = '';
     lastActiveMac = '';
+    stopCookieRefreshSession();
     stopAllTsHlsSessions();
     if (activeCatalogAbortFns.length > 0) {
         var fns = activeCatalogAbortFns.slice();
@@ -5703,9 +5836,75 @@ function extendHeaders(baseObj, extraObj) {
     return out;
 }
 
+var cookieExpiryMeta = {};
+
 function getCookieScopeKey(hostname, mac) {
+    var cleanHost = String(hostname || '').trim().toLowerCase();
     var cleanMac = String(mac || lastActiveMac || '').trim().toUpperCase();
-    return cleanMac ? (hostname + '|' + cleanMac) : hostname;
+    return cleanMac ? (cleanHost + '|' + cleanMac) : cleanHost;
+}
+
+function isValidCookieDomainForHost(domainAttr, requestHostname) {
+    var cleanDom = String(domainAttr || '').trim().replace(/^\.+/, '').toLowerCase();
+    var cleanHost = String(requestHostname || '').trim().toLowerCase();
+    if (!cleanDom || !cleanHost || /[\s\/:;]/.test(cleanDom) || net.isIP(cleanDom)) {
+        return false;
+    }
+    var parts = cleanDom.split('.');
+    if (parts.length < 2) {
+        return false;
+    }
+    for (var pi = 0; pi < parts.length; pi++) {
+        if (!parts[pi]) {
+            return false;
+        }
+    }
+    if (parts.length === 2 && /^(?:co|com|org|net|gov|edu|ac)$/i.test(parts[0]) && parts[1].length === 2) {
+        return false;
+    }
+    return cleanHost === cleanDom || (cleanHost.length > cleanDom.length && cleanHost.slice(-(cleanDom.length + 1)) === ('.' + cleanDom));
+}
+
+function parseCookieExpiryEpochSec(cookieOrSetCookieStr, nowMs) {
+    if (!cookieOrSetCookieStr) {
+        return 0;
+    }
+    var raw = String(cookieOrSetCookieStr);
+    var nowSec = Math.floor((typeof nowMs === 'number' && isFinite(nowMs) ? nowMs : Date.now()) / 1000);
+    var earliest = 0;
+    function consider(epochSec) {
+        var n = Math.floor(Number(epochSec) || 0);
+        if (n >= 1577836800 && n <= 4102444800) {
+            if (!earliest || n < earliest) {
+                earliest = n;
+            }
+        }
+    }
+    var expRe = /(?:^|[;&~?=]|%7e|%3d)exp(?:=|%3d)(\d{9,11})(?=$|[;&~,\s]|%7e|%26)/ig;
+    var mExp;
+    while ((mExp = expRe.exec(raw)) !== null) {
+        consider(parseInt(mExp[1], 10));
+    }
+    var cfExpRe = /(?:^|[;&?])(?:expires|CloudFront-Expires)=(\d{9,11})(?=$|[;&\s])/ig;
+    var mCf;
+    while ((mCf = cfExpRe.exec(raw)) !== null) {
+        consider(parseInt(mCf[1], 10));
+    }
+    var maxAgeMatch = raw.match(/;\s*max-age\s*=\s*(\d+)/i);
+    if (maxAgeMatch && maxAgeMatch[1]) {
+        var ma = parseInt(maxAgeMatch[1], 10);
+        if (ma > 0 && ma <= 31536000) {
+            consider(nowSec + ma);
+        }
+    }
+    var expiresMatch = raw.match(/;\s*expires\s*=\s*([^;]+)/i);
+    if (expiresMatch && expiresMatch[1]) {
+        var parsedMs = Date.parse(expiresMatch[1].trim());
+        if (isFinite(parsedMs) && parsedMs > 0) {
+            consider(Math.floor(parsedMs / 1000));
+        }
+    }
+    return earliest;
 }
 
 function clearCookieScopeForPortal(rawPortal, mac) {
@@ -5721,52 +5920,1028 @@ function clearCookieScopeForPortal(rawPortal, mac) {
         if (parsed && parsed.hostname) {
             var scopeKey = getCookieScopeKey(parsed.hostname, mac);
             delete cookieJar[scopeKey];
+            delete cookieExpiryMeta[scopeKey];
         }
     } catch (eClearCookie) {}
 }
 
-function storeSetCookies(hostname, setCookieHeaders, mac) {
-    if (!hostname || !setCookieHeaders) {
-        return;
-    }
-    var scopeKey = getCookieScopeKey(hostname, mac);
+function ensureCookieScopeSlot(scopeKey) {
     if (!cookieJar[scopeKey]) {
         var jarKeys = Object.keys(cookieJar);
         if (jarKeys.length > 80) {
             delete cookieJar[jarKeys[0]];
+            delete cookieExpiryMeta[jarKeys[0]];
         }
         cookieJar[scopeKey] = {};
     }
+    return cookieJar[scopeKey];
+}
+
+function storeSetCookies(hostname, setCookieHeaders, mac) {
+    if (!hostname || !setCookieHeaders) {
+        return 0;
+    }
+    var cleanHost = String(hostname).trim().toLowerCase();
+    var hostScopeKey = getCookieScopeKey(cleanHost, mac);
+    var hostBucket = ensureCookieScopeSlot(hostScopeKey);
     var list = Array.isArray(setCookieHeaders) ? setCookieHeaders : [setCookieHeaders];
+    var storedCount = 0;
     for (var i = 0; i < list.length; i++) {
         var raw = String(list[i] || '');
-        var firstPart = raw.split(';')[0] || '';
+        var parts = raw.split(';');
+        var firstPart = parts[0] || '';
         var eqIdx = firstPart.indexOf('=');
         if (eqIdx > 0) {
-            var name = firstPart.substring(0, eqIdx).trim();
-            var val = firstPart.substring(eqIdx + 1).trim();
+            var name = sanitizeHeaderValue(firstPart.substring(0, eqIdx).trim());
+            var val = sanitizeHeaderValue(firstPart.substring(eqIdx + 1).trim());
+            if (val.length > 4096) {
+                val = val.slice(0, 4096);
+            }
             if (name) {
-                cookieJar[scopeKey][name] = val;
+                hostBucket[name] = val;
+                storedCount++;
+                var expirySec = parseCookieExpiryEpochSec(raw);
+                if (expirySec > 0 && (!cookieExpiryMeta[hostScopeKey] || expirySec < cookieExpiryMeta[hostScopeKey])) {
+                    cookieExpiryMeta[hostScopeKey] = expirySec;
+                }
+                for (var ai = 1; ai < parts.length; ai++) {
+                    var attr = String(parts[ai] || '').trim();
+                    if (/^domain\s*=/i.test(attr)) {
+                        var domVal = attr.slice(attr.indexOf('=') + 1).trim().replace(/^\.+/, '').toLowerCase();
+                        if (isValidCookieDomainForHost(domVal, cleanHost)) {
+                            var domScopeKey = getCookieScopeKey('.' + domVal, mac);
+                            var domBucket = ensureCookieScopeSlot(domScopeKey);
+                            domBucket[name] = val;
+                            if (expirySec > 0 && (!cookieExpiryMeta[domScopeKey] || expirySec < cookieExpiryMeta[domScopeKey])) {
+                                cookieExpiryMeta[domScopeKey] = expirySec;
+                            }
+                        }
+                        break;
+                    }
+                }
             }
         }
     }
+    return storedCount;
+}
+
+function collectJarCookiesForHost(hostname, mac) {
+    var cleanHost = String(hostname || '').trim().toLowerCase();
+    if (!cleanHost) {
+        return '';
+    }
+    var scopes = [];
+    if (!net.isIP(cleanHost)) {
+        var labels = cleanHost.split('.');
+        if (labels.length >= 2) {
+            for (var li = labels.length - 2; li >= 0; li--) {
+                scopes.push('.' + labels.slice(li).join('.'));
+            }
+        }
+    }
+    scopes.push(cleanHost);
+    var merged = '';
+    for (var si = 0; si < scopes.length; si++) {
+        var scopeKey = getCookieScopeKey(scopes[si], mac);
+        var jarCookies = cookieJar[scopeKey];
+        if (!jarCookies) {
+            continue;
+        }
+        var keys = Object.keys(jarCookies);
+        if (!keys.length) {
+            continue;
+        }
+        var pairs = [];
+        for (var ki = 0; ki < keys.length; ki++) {
+            var k = keys[ki];
+            pairs.push(k + '=' + jarCookies[k]);
+        }
+        merged = mergeCookieStringsProxy(merged, pairs.join('; '));
+    }
+    return merged;
 }
 
 function getHostCookieHeader(hostname, baseCookie, mac) {
-    var scopeKey = getCookieScopeKey(hostname, mac);
-    var jarCookies = cookieJar[scopeKey] || {};
-    var pairs = [];
-    if (baseCookie) {
-        pairs.push(baseCookie);
+    var jarCookieStr = collectJarCookiesForHost(hostname, mac);
+    if (!baseCookie) {
+        return jarCookieStr;
     }
-    var keys = Object.keys(jarCookies);
-    for (var i = 0; i < keys.length; i++) {
-        var k = keys[i];
-        if (!baseCookie || baseCookie.indexOf(k + '=') === -1) {
-            pairs.push(k + '=' + jarCookies[k]);
+    if (!jarCookieStr) {
+        return String(baseCookie);
+    }
+    // Fresh CDN/probed cookies in jar MUST override stale initial playlist cookies of the same name
+    return mergeCookieStringsProxy(baseCookie, jarCookieStr);
+}
+
+var COOKIE_REFRESH_ALLOWED_MINUTES = [0, 5, 8, 10, 12, 15];
+var COOKIE_REFRESH_DEFAULT_MINUTES = 10;
+var activeCookieRefreshSession = null;
+
+function normalizeCookieRefreshIntervalMin(val) {
+    if (val === 0 || val === '0' || val === false) {
+        return 0;
+    }
+    var low = String(val === undefined || val === null ? '' : val).trim().toLowerCase();
+    if (low === 'off' || low === 'disabled' || low === 'none' || low === 'false') {
+        return 0;
+    }
+    if (!low) {
+        return COOKIE_REFRESH_DEFAULT_MINUTES;
+    }
+    var num = Number(low);
+    if (!isFinite(num) || num < 0) {
+        return COOKIE_REFRESH_DEFAULT_MINUTES;
+    }
+    if (num === 0) {
+        return 0;
+    }
+    var nonZero = [5, 8, 10, 12, 15];
+    var best = nonZero[0];
+    var bestDiff = Math.abs(num - best);
+    for (var i = 1; i < nonZero.length; i++) {
+        var diff = Math.abs(num - nonZero[i]);
+        if (diff < bestDiff) {
+            best = nonZero[i];
+            bestDiff = diff;
         }
     }
-    return pairs.join('; ');
+    return best;
+}
+
+function computeNextCookieProbeDelayMs(intervalMin, expiryEpochSec, nowMs) {
+    var normMin = normalizeCookieRefreshIntervalMin(intervalMin);
+    if (normMin <= 0) {
+        return 0;
+    }
+    var maxMs = normMin * 60 * 1000;
+    var expSec = Number(expiryEpochSec) || 0;
+    if (expSec > 0) {
+        var now = (typeof nowMs === 'number' && isFinite(nowMs)) ? nowMs : Date.now();
+        var remMs = (expSec * 1000) - now;
+        if (remMs > 30000) {
+            var leadMs = Math.min(90000, Math.floor(remMs * 0.25));
+            var targetMs = remMs - leadMs;
+            if (targetMs < 60000) {
+                targetMs = 60000;
+            }
+            if (targetMs > maxMs) {
+                targetMs = maxMs;
+            }
+            return targetMs;
+        }
+    }
+    return maxMs;
+}
+
+function replaceAuthQueryInUrlProxy(targetUrl, newAuthQuery) {
+    if (!targetUrl || !newAuthQuery || !/^https?:\/\//i.test(targetUrl)) {
+        return targetUrl;
+    }
+    var hashIdx = targetUrl.indexOf('#');
+    var hash = hashIdx !== -1 ? targetUrl.slice(hashIdx) : '';
+    var withoutHash = hashIdx !== -1 ? targetUrl.slice(0, hashIdx) : targetUrl;
+    var qIdx = withoutHash.indexOf('?');
+    var basePath = qIdx !== -1 ? withoutHash.slice(0, qIdx) : withoutHash;
+    var existingQ = qIdx !== -1 ? withoutHash.slice(qIdx + 1) : '';
+    var newMap = {};
+    var newOrder = [];
+    var newPairs = String(newAuthQuery).split('&');
+    for (var ni = 0; ni < newPairs.length; ni++) {
+        var np = newPairs[ni];
+        if (!np) {
+            continue;
+        }
+        var neq = np.indexOf('=');
+        var nKey = (neq !== -1 ? np.slice(0, neq) : np).trim();
+        var nLow = nKey.toLowerCase();
+        if (!nLow || PROXY_AUTH_QUERY_KEYS.indexOf(nLow) === -1) {
+            continue;
+        }
+        if (!Object.prototype.hasOwnProperty.call(newMap, nLow)) {
+            newOrder.push(nLow);
+        }
+        newMap[nLow] = np;
+    }
+    if (!newOrder.length) {
+        return targetUrl;
+    }
+    var outPairs = [];
+    var used = {};
+    if (existingQ) {
+        var curPairs = existingQ.split('&');
+        for (var ci = 0; ci < curPairs.length; ci++) {
+            var cp = curPairs[ci];
+            if (!cp) {
+                continue;
+            }
+            var ceq = cp.indexOf('=');
+            var cKey = (ceq !== -1 ? cp.slice(0, ceq) : cp).trim().toLowerCase();
+            if (Object.prototype.hasOwnProperty.call(newMap, cKey)) {
+                if (!used[cKey]) {
+                    outPairs.push(newMap[cKey]);
+                    used[cKey] = true;
+                }
+            } else {
+                outPairs.push(cp);
+            }
+        }
+    }
+    for (var ai = 0; ai < newOrder.length; ai++) {
+        var ak = newOrder[ai];
+        if (!used[ak]) {
+            outPairs.push(newMap[ak]);
+        }
+    }
+    return basePath + (outPairs.length ? ('?' + outPairs.join('&')) : '') + hash;
+}
+
+function getRegistrableHostTail(hostname) {
+    var clean = String(hostname || '').trim().toLowerCase();
+    if (!clean || net.isIP(clean)) {
+        return clean;
+    }
+    var parts = clean.split('.');
+    if (parts.length <= 2) {
+        return clean;
+    }
+    return parts.slice(parts.length - 2).join('.');
+}
+
+function isHostMatchingCookieSession(hostname, session) {
+    if (!hostname || !session) {
+        return false;
+    }
+    var clean = String(hostname).trim().toLowerCase();
+    if (!clean) {
+        return false;
+    }
+    if (session.streamHost && clean === session.streamHost) {
+        return true;
+    }
+    if (session.finalHost && clean === session.finalHost) {
+        return true;
+    }
+    var tail = getRegistrableHostTail(clean);
+    if (!tail || net.isIP(tail)) {
+        return false;
+    }
+    if (session.streamHost && getRegistrableHostTail(session.streamHost) === tail) {
+        return true;
+    }
+    if (session.finalHost && getRegistrableHostTail(session.finalHost) === tail) {
+        return true;
+    }
+    return false;
+}
+
+function normalizeUrlPathForMatchProxy(rawUrl) {
+    var s = String(rawUrl || '').trim();
+    var pipeIdx = s.indexOf('|');
+    if (pipeIdx !== -1) {
+        s = s.slice(0, pipeIdx).trim();
+    }
+    try {
+        var p = url.parse(s);
+        if (!p || !p.hostname) {
+            return '';
+        }
+        return String(p.hostname).toLowerCase() + String(p.pathname || '/');
+    } catch (eNormMatch) {
+        return '';
+    }
+}
+
+function extractChannelCookieFromM3uText(m3uText, targetStreamUrl, channelName, channelId) {
+    if (!m3uText) {
+        return null;
+    }
+    var targetNormPath = normalizeUrlPathForMatchProxy(targetStreamUrl);
+    var targetNameLow = String(channelName || '').trim().toLowerCase();
+    var targetIdLow = String(channelId || '').trim().toLowerCase();
+    if (!targetNormPath && !targetNameLow && !targetIdLow) {
+        return null;
+    }
+    var lines = String(m3uText).split(/\r?\n/);
+    var curName = '';
+    var curId = '';
+    var curCookie = '';
+    var bestMatch = null;
+    var bestScore = 0;
+
+    function parsePipeCookie(rawPipeStr) {
+        if (!rawPipeStr) {
+            return '';
+        }
+        var segs = String(rawPipeStr).split('&');
+        for (var si = 0; si < segs.length; si++) {
+            var seg = segs[si];
+            var eq = seg.indexOf('=');
+            if (eq <= 0) {
+                continue;
+            }
+            var k = seg.slice(0, eq).trim().toLowerCase();
+            if (k === 'cookie' || k === 'http-cookie') {
+                var rawCookieVal = seg.slice(eq + 1).trim();
+                var isOuterEncodedCookie = rawCookieVal.indexOf('%') !== -1 && (
+                    (rawCookieVal.indexOf('=') === -1 && /%3d/i.test(rawCookieVal)) ||
+                    /^[^=;\s]+%3d/i.test(rawCookieVal)
+                );
+                return sanitizeHeaderValue(isOuterEncodedCookie ? safeDecodeURIComponent(rawCookieVal) : rawCookieVal);
+            }
+        }
+        return '';
+    }
+
+    for (var i = 0; i < lines.length; i++) {
+        var line = String(lines[i] || '').trim();
+        if (!line) {
+            continue;
+        }
+        if (line.indexOf('#EXTINF:') === 0) {
+            curCookie = '';
+            curName = '';
+            curId = '';
+            var idMatch = line.match(/tvg-id\s*=\s*"([^"]*)"/i);
+            if (idMatch && idMatch[1]) {
+                curId = idMatch[1].trim().toLowerCase();
+            }
+            var commaIdx = line.lastIndexOf(',');
+            if (commaIdx !== -1) {
+                curName = line.slice(commaIdx + 1).trim().toLowerCase();
+            }
+            continue;
+        }
+        if (/^#EXTVLCOPT:http-cookie=/i.test(line)) {
+            curCookie = mergeCookieStringsProxy(curCookie, sanitizeHeaderValue(line.slice(line.indexOf('=') + 1).trim()));
+            continue;
+        }
+        if (/^#EXTHTTP:/i.test(line)) {
+            try {
+                var extHttpObj = JSON.parse(line.slice('#EXTHTTP:'.length).trim());
+                if (extHttpObj && typeof extHttpObj === 'object') {
+                    var ehKeys = Object.keys(extHttpObj);
+                    for (var ek = 0; ek < ehKeys.length; ek++) {
+                        if (ehKeys[ek].toLowerCase() === 'cookie' && extHttpObj[ehKeys[ek]]) {
+                            curCookie = mergeCookieStringsProxy(curCookie, sanitizeHeaderValue(String(extHttpObj[ehKeys[ek]])));
+                        }
+                    }
+                }
+            } catch (eExtHttp) {}
+            continue;
+        }
+        if (/^#KODIPROP:inputstream\.adaptive\.stream_headers=/i.test(line)) {
+            var kpVal = line.slice(line.indexOf('=') + 1).trim();
+            var kpCookie = parsePipeCookie(kpVal);
+            if (kpCookie) {
+                curCookie = mergeCookieStringsProxy(curCookie, kpCookie);
+            }
+            continue;
+        }
+        if (line.charAt(0) === '#') {
+            continue;
+        }
+        if (/^https?:\/\//i.test(line)) {
+            var pipeIdx = line.indexOf('|');
+            var cleanLineUrl = pipeIdx !== -1 ? line.slice(0, pipeIdx).trim() : line;
+            var inlineCookie = pipeIdx !== -1 ? parsePipeCookie(line.slice(pipeIdx + 1)) : '';
+            if (curCookie && inlineCookie && curCookie.indexOf('%') !== -1 && inlineCookie.indexOf('%') === -1 &&
+                safeDecodeURIComponent(curCookie) === inlineCookie) {
+                inlineCookie = '';
+            }
+            var entryCookie = mergeCookieStringsProxy(curCookie, inlineCookie);
+            var entryAuthQ = extractAuthQueryFromUrlProxy(cleanLineUrl);
+            var score = 0;
+            if (targetNormPath && normalizeUrlPathForMatchProxy(cleanLineUrl) === targetNormPath) {
+                score = 3;
+            } else if (targetIdLow && curId && curId === targetIdLow) {
+                score = 2;
+            } else if (targetNameLow && curName && curName === targetNameLow) {
+                score = 1;
+            }
+            if (score > bestScore && (entryCookie || entryAuthQ)) {
+                bestScore = score;
+                bestMatch = {
+                    cookie: entryCookie,
+                    authQuery: entryAuthQ,
+                    matchedUrl: cleanLineUrl
+                };
+                if (score === 3) {
+                    break;
+                }
+            }
+            curCookie = '';
+            curName = '';
+            curId = '';
+        }
+    }
+    return bestMatch;
+}
+
+function storeCookieStringToScopes(hostname, cookieStr, mac) {
+    if (!hostname || !cookieStr) {
+        return 0;
+    }
+    var parts = String(cookieStr).split(';');
+    var cleanList = [];
+    for (var i = 0; i < parts.length; i++) {
+        var seg = parts[i].trim();
+        if (seg && seg.indexOf('=') > 0) {
+            cleanList.push(seg);
+        }
+    }
+    if (!cleanList.length) {
+        return 0;
+    }
+    var c1 = storeSetCookies(hostname, cleanList, 'dash');
+    var c2 = storeSetCookies(hostname, cleanList, mac || lastActiveMac || '');
+    return Math.max(c1, c2);
+}
+
+function refreshChannelCookieFromPlaylist(opts, callback) {
+    var playlistUrl = String((opts && opts.playlistUrl) || '').trim();
+    if (!playlistUrl || !/^https?:\/\//i.test(playlistUrl)) {
+        return callback(null, { ok: false, refreshed: false, source: 'none' });
+    }
+    var maxBytes = 8 * 1024 * 1024;
+    (function fetchPl(curUrl, hopsLeft) {
+        if (hopsLeft <= 0) {
+            return callback(null, { ok: false, refreshed: false, source: 'none', error: 'Playlist redirect limit' });
+        }
+        validateSafeUpstreamUrl(curUrl, function(ssrfErr, safeTarget) {
+            if (ssrfErr || !safeTarget) {
+                return callback(null, { ok: false, refreshed: false, source: 'none', error: ssrfErr ? ssrfErr.message : 'Blocked playlist URL' });
+            }
+            var isHttps = safeTarget.protocol === 'https:';
+            var client = isHttps ? https : http;
+            var reqHdrs = {
+                'User-Agent': sanitizeHeaderValue((opts.headers && opts.headers.ua) || VLC_UA),
+                'Accept': '*/*',
+                'Accept-Encoding': 'gzip, deflate',
+                'Host': safeTarget.host
+            };
+            var done = false;
+            function finish(err, resObj) {
+                if (done) {
+                    return;
+                }
+                done = true;
+                callback(err, resObj);
+            }
+            var plReq = client.request({
+                hostname: safeTarget.resolvedIp || safeTarget.hostname,
+                port: safeTarget.port,
+                path: safeTarget.path,
+                method: 'GET',
+                headers: reqHdrs,
+                servername: safeTarget.hostname,
+                agent: isHttps ? httpsAgent : httpAgent,
+                timeout: 12000,
+                rejectUnauthorized: false
+            }, function(plRes) {
+                var sc = Number(plRes.statusCode) || 0;
+                if ([301, 302, 303, 307, 308].indexOf(sc) !== -1 && plRes.headers && plRes.headers.location && hopsLeft > 1) {
+                    var nextUrl = url.resolve(curUrl, plRes.headers.location);
+                    try { plRes.resume(); } catch (ePlRed) {}
+                    fetchPl(nextUrl, hopsLeft - 1);
+                    return;
+                }
+                if (sc < 200 || sc >= 300) {
+                    try { plRes.resume(); } catch (ePlErr) {}
+                    return finish(null, { ok: false, refreshed: false, source: 'none', statusCode: sc, error: 'Playlist HTTP ' + sc });
+                }
+                var chunks = [];
+                var totalBytes = 0;
+                plRes.on('data', function(chunk) {
+                    var buf = Buffer.isBuffer(chunk) ? chunk : allocBufferUtf8(chunk);
+                    totalBytes += buf.length;
+                    if (totalBytes <= maxBytes) {
+                        chunks.push(buf);
+                    } else {
+                        try { plReq.abort(); } catch (ePlBig) {}
+                    }
+                });
+                plRes.on('end', function() {
+                    var rawBuf = Buffer.concat(chunks);
+                    decodeBufferByEncoding(rawBuf, plRes.headers && plRes.headers['content-encoding'], function(decodedBuf) {
+                        var txt = (decodedBuf || rawBuf).toString('utf8');
+                        var found = extractChannelCookieFromM3uText(txt, opts.streamUrl, opts.channelName, opts.channelId);
+                        if (!found || (!found.cookie && !found.authQuery)) {
+                            return finish(null, { ok: true, refreshed: false, source: 'none', statusCode: sc });
+                        }
+                        var stored = 0;
+                        var expSec = 0;
+                        var targetHosts = [];
+                        try {
+                            var pStream = url.parse(opts.streamUrl || '');
+                            if (pStream && pStream.hostname) targetHosts.push(pStream.hostname);
+                        } catch (ePs) {}
+                        try {
+                            var pMatched = url.parse(found.matchedUrl || '');
+                            if (pMatched && pMatched.hostname && targetHosts.indexOf(pMatched.hostname) === -1) {
+                                targetHosts.push(pMatched.hostname);
+                            }
+                        } catch (ePm) {}
+                        if (opts.finalHost && targetHosts.indexOf(opts.finalHost) === -1) {
+                            targetHosts.push(opts.finalHost);
+                        }
+                        if (found.cookie) {
+                            for (var hi = 0; hi < targetHosts.length; hi++) {
+                                stored += storeCookieStringToScopes(targetHosts[hi], found.cookie, opts.mac);
+                            }
+                            expSec = parseCookieExpiryEpochSec(found.cookie);
+                        }
+                        if (!expSec && found.authQuery) {
+                            expSec = parseCookieExpiryEpochSec(found.authQuery);
+                        }
+                        return finish(null, {
+                            ok: true,
+                            refreshed: Boolean(stored > 0 || found.authQuery),
+                            source: 'playlist',
+                            statusCode: sc,
+                            cookieCount: stored,
+                            expiryEpochSec: expSec,
+                            cookie: found.cookie || '',
+                            authQuery: found.authQuery || '',
+                            finalUrl: found.matchedUrl || opts.streamUrl
+                        });
+                    });
+                });
+                plRes.on('error', function(uErr) {
+                    finish(null, { ok: false, refreshed: false, source: 'none', error: uErr ? uErr.message : 'Playlist read error' });
+                });
+            });
+            plReq.on('socket', function(sock) {
+                guardUpstreamSocketLookup(sock, plReq);
+            });
+            plReq.on('timeout', function() {
+                try { plReq.abort(); } catch (ePlTo) {}
+                finish(null, { ok: false, refreshed: false, source: 'none', error: 'Playlist probe timeout' });
+            });
+            plReq.on('error', function(reqErr) {
+                finish(null, { ok: false, refreshed: false, source: 'none', error: reqErr ? reqErr.message : 'Playlist probe failed' });
+            });
+            plReq.end();
+        });
+    })(playlistUrl, 4);
+}
+
+function probeCdnCookiesForStream(opts, callback) {
+    var streamUrl = String((opts && opts.streamUrl) || '').trim();
+    if (!streamUrl || !/^https?:\/\//i.test(streamUrl)) {
+        return callback(new Error('Invalid streamUrl for CDN cookie probe'));
+    }
+    var probeHeaders = (opts && opts.headers) || {};
+    var customUa = sanitizeHeaderValue(probeHeaders.ua || '');
+    var customRef = sanitizeHeaderValue(probeHeaders.referer || '');
+    var customOrigin = sanitizeHeaderValue(probeHeaders.origin || '');
+    var customCookie = sanitizeHeaderValue(probeHeaders.cookie || '');
+    var scopeMac = String((opts && opts.mac) || lastActiveMac || '').trim().toUpperCase();
+    var maxHops = Number(opts && opts.maxRedirects) || 6;
+    var totalCookiesStored = 0;
+    var earliestExpirySec = 0;
+    var capturedAuthQuery = '';
+    var lastFinalUrl = streamUrl;
+    var lastFinalHost = '';
+    var initialAuthQuery = extractAuthQueryFromUrlProxy(streamUrl);
+
+    function considerExpiry(sec) {
+        if (sec > 0 && (!earliestExpirySec || sec < earliestExpirySec)) {
+            earliestExpirySec = sec;
+        }
+    }
+
+    function maybeFallbackToPlaylist(cdnResult) {
+        if (cdnResult.refreshed || !(opts && opts.playlistUrl)) {
+            return callback(null, cdnResult);
+        }
+        refreshChannelCookieFromPlaylist({
+            playlistUrl: opts.playlistUrl,
+            streamUrl: streamUrl,
+            finalHost: lastFinalHost,
+            channelName: opts.channelName,
+            channelId: opts.channelId,
+            headers: probeHeaders,
+            mac: scopeMac
+        }, function(plErr, plRes) {
+            if (!plErr && plRes && plRes.refreshed) {
+                return callback(null, plRes);
+            }
+            return callback(null, cdnResult);
+        });
+    }
+
+    (function probeHop(candidateUrl, hopsLeft, carriedCookies) {
+        if (hopsLeft <= 0) {
+            return maybeFallbackToPlaylist({
+                ok: false,
+                refreshed: totalCookiesStored > 0 || Boolean(capturedAuthQuery),
+                source: totalCookiesStored > 0 || capturedAuthQuery ? 'cdn' : 'none',
+                statusCode: 0,
+                cookieCount: totalCookiesStored,
+                expiryEpochSec: earliestExpirySec,
+                authQuery: capturedAuthQuery,
+                finalUrl: lastFinalUrl,
+                finalHost: lastFinalHost,
+                error: 'Too many redirects'
+            });
+        }
+        validateSafeUpstreamUrl(candidateUrl, function(ssrfErr, safeTarget) {
+            if (ssrfErr || !safeTarget) {
+                return callback(null, {
+                    ok: false,
+                    refreshed: false,
+                    source: 'none',
+                    statusCode: 403,
+                    cookieCount: 0,
+                    expiryEpochSec: 0,
+                    authQuery: '',
+                    finalUrl: lastFinalUrl,
+                    finalHost: lastFinalHost,
+                    error: ssrfErr ? ssrfErr.message : 'Blocked target'
+                });
+            }
+            lastFinalUrl = candidateUrl;
+            lastFinalHost = String(safeTarget.hostname || '').toLowerCase();
+            var isHttps = safeTarget.protocol === 'https:';
+            var client = isHttps ? https : http;
+            var isManifest = /\.(?:m3u8|mpd)(?:\?|$)/i.test(safeTarget.path || '');
+            var jarDashProbe = getHostCookieHeader(safeTarget.hostname, '', 'dash');
+            var jarMacProbe = getHostCookieHeader(safeTarget.hostname, '', scopeMac);
+            var mergedJarCookie = mergeCookieStringsProxy(mergeCookieStringsProxy(jarDashProbe, jarMacProbe), customCookie);
+            if (activeCookieRefreshSession && !activeCookieRefreshSession.stopped &&
+                activeCookieRefreshSession.updatedCookie &&
+                isHostMatchingCookieSession(safeTarget.hostname, activeCookieRefreshSession)) {
+                mergedJarCookie = mergeCookieStringsProxy(mergedJarCookie, activeCookieRefreshSession.updatedCookie);
+            }
+            var sendCookie = carriedCookies ? mergeCookieStringsProxy(mergedJarCookie, carriedCookies) : mergedJarCookie;
+            var reqHdrs = {
+                'User-Agent': customUa || EXOPLAYER_UA,
+                'Accept': '*/*',
+                'Connection': 'keep-alive',
+                'Host': safeTarget.host
+            };
+            if (!isManifest) {
+                reqHdrs.Range = 'bytes=0-0';
+            }
+            if (sendCookie) {
+                reqHdrs.Cookie = sendCookie;
+            }
+            if (customRef) {
+                reqHdrs.Referer = customRef;
+            } else if (lastPortalReferer) {
+                reqHdrs.Referer = lastPortalReferer;
+            }
+            if (customOrigin) {
+                reqHdrs.Origin = customOrigin;
+            }
+            var hopDone = false;
+            var upReq = client.request({
+                hostname: safeTarget.resolvedIp || safeTarget.hostname,
+                port: safeTarget.port,
+                path: safeTarget.path,
+                method: 'GET',
+                headers: reqHdrs,
+                servername: safeTarget.hostname,
+                agent: isHttps ? httpsAgent : httpAgent,
+                timeout: 10000,
+                rejectUnauthorized: false
+            }, function(upRes) {
+                if (hopDone) {
+                    try { upRes.destroy(); } catch (eLateD) {}
+                    return;
+                }
+                hopDone = true;
+                var sc = Number(upRes.statusCode) || 0;
+                var hopSetCookies = upRes.headers ? upRes.headers['set-cookie'] : null;
+                var nextCarried = carriedCookies || '';
+                if (hopSetCookies) {
+                    var cDash = storeSetCookies(safeTarget.hostname, hopSetCookies, 'dash');
+                    var cMac = storeSetCookies(safeTarget.hostname, hopSetCookies, scopeMac);
+                    totalCookiesStored += Math.max(cDash, cMac);
+                    var listSc = Array.isArray(hopSetCookies) ? hopSetCookies : [hopSetCookies];
+                    for (var si = 0; si < listSc.length; si++) {
+                        considerExpiry(parseCookieExpiryEpochSec(listSc[si]));
+                    }
+                    var hopPairs = extractSetCookiePairsProxy(hopSetCookies);
+                    if (hopPairs) {
+                        nextCarried = mergeCookieStringsProxy(nextCarried, hopPairs);
+                    }
+                }
+                if ([301, 302, 303, 307, 308].indexOf(sc) !== -1 && upRes.headers && upRes.headers.location && hopsLeft > 1) {
+                    var nextLoc = url.resolve(candidateUrl, upRes.headers.location);
+                    var locAuthQ = extractAuthQueryFromUrlProxy(nextLoc);
+                    if (locAuthQ && locAuthQ !== initialAuthQuery) {
+                        capturedAuthQuery = locAuthQ;
+                        considerExpiry(parseCookieExpiryEpochSec(locAuthQ));
+                    }
+                    try { upRes.resume(); } catch (eHopR) {}
+                    probeHop(nextLoc, hopsLeft - 1, nextCarried);
+                    return;
+                }
+                try { upRes.destroy(); } catch (eProbeEndRes) {}
+                try { upReq.abort(); } catch (eProbeEndReq) {}
+                var refreshed = Boolean(totalCookiesStored > 0 || capturedAuthQuery);
+                maybeFallbackToPlaylist({
+                    ok: sc >= 200 && sc < 400,
+                    refreshed: refreshed,
+                    source: refreshed ? 'cdn' : 'none',
+                    statusCode: sc,
+                    cookieCount: totalCookiesStored,
+                    expiryEpochSec: earliestExpirySec,
+                    cookie: nextCarried || '',
+                    authQuery: capturedAuthQuery,
+                    finalUrl: lastFinalUrl,
+                    finalHost: lastFinalHost
+                });
+            });
+            upReq.on('socket', function(sock) {
+                guardUpstreamSocketLookup(sock, upReq);
+            });
+            upReq.on('timeout', function() {
+                if (hopDone) {
+                    return;
+                }
+                hopDone = true;
+                try { upReq.abort(); } catch (ePrTo) {}
+                maybeFallbackToPlaylist({
+                    ok: false,
+                    refreshed: totalCookiesStored > 0 || Boolean(capturedAuthQuery),
+                    source: totalCookiesStored > 0 || capturedAuthQuery ? 'cdn' : 'none',
+                    statusCode: 0,
+                    cookieCount: totalCookiesStored,
+                    expiryEpochSec: earliestExpirySec,
+                    authQuery: capturedAuthQuery,
+                    finalUrl: lastFinalUrl,
+                    finalHost: lastFinalHost,
+                    error: 'CDN probe timeout'
+                });
+            });
+            upReq.on('error', function(reqErr) {
+                if (hopDone) {
+                    return;
+                }
+                hopDone = true;
+                maybeFallbackToPlaylist({
+                    ok: false,
+                    refreshed: totalCookiesStored > 0 || Boolean(capturedAuthQuery),
+                    source: totalCookiesStored > 0 || capturedAuthQuery ? 'cdn' : 'none',
+                    statusCode: 0,
+                    cookieCount: totalCookiesStored,
+                    expiryEpochSec: earliestExpirySec,
+                    authQuery: capturedAuthQuery,
+                    finalUrl: lastFinalUrl,
+                    finalHost: lastFinalHost,
+                    error: reqErr ? reqErr.message : 'CDN probe error'
+                });
+            });
+            upReq.end();
+        });
+    })(streamUrl, maxHops, '');
+}
+
+function scheduleNextCookieProbe(session) {
+    if (!session || session.stopped) {
+        return;
+    }
+    if (session.timer) {
+        clearTimeout(session.timer);
+        session.timer = null;
+    }
+    var delayMs = computeNextCookieProbeDelayMs(session.intervalMin, session.expiryEpochSec, Date.now());
+    if (!delayMs || delayMs <= 0) {
+        session.nextProbeAt = 0;
+        return;
+    }
+    session.nextProbeAt = Date.now() + delayMs;
+    session.timer = setTimeout(function() {
+        if (!activeCookieRefreshSession || activeCookieRefreshSession.id !== session.id || session.stopped) {
+            return;
+        }
+        session.timer = null;
+        triggerCoalescedCookieRefresh('scheduled', function() {});
+    }, delayMs);
+    if (session.timer && typeof session.timer.unref === 'function') {
+        session.timer.unref();
+    }
+}
+
+function triggerCoalescedCookieRefresh(reason, cb) {
+    var doneCb = typeof cb === 'function' ? cb : function() {};
+    var session = activeCookieRefreshSession;
+    if (!session || session.stopped) {
+        return doneCb(null, { ok: false, refreshed: false, source: 'none', error: 'No active cookie refresh session' });
+    }
+    if (session.inFlight) {
+        session.waiters.push(doneCb);
+        return;
+    }
+    session.inFlight = true;
+    session.waiters.push(doneCb);
+    var sessionId = session.id;
+    probeCdnCookiesForStream({
+        streamUrl: session.streamUrl,
+        headers: session.headers,
+        playlistUrl: session.playlistUrl,
+        channelName: session.channelName,
+        channelId: session.channelId,
+        mac: session.mac
+    }, function(err, res) {
+        var waiters = session.waiters.slice();
+        session.waiters = [];
+        session.inFlight = false;
+        if (activeCookieRefreshSession && activeCookieRefreshSession.id === sessionId && !session.stopped) {
+            session.probeCount++;
+            session.lastProbeAt = Date.now();
+            session.lastStatus = res ? (res.statusCode || 0) : 0;
+            session.lastError = err ? err.message : (res && res.error ? res.error : '');
+            session.lastSource = (res && res.source) || 'none';
+            if (res && res.finalHost) {
+                session.finalHost = res.finalHost;
+            }
+            if (res && res.expiryEpochSec > 0) {
+                session.expiryEpochSec = res.expiryEpochSec;
+            }
+            if (res && res.authQuery) {
+                session.updatedAuthQuery = res.authQuery;
+            }
+            if (res && res.cookie) {
+                session.updatedCookie = mergeCookieStringsProxy(session.updatedCookie || '', res.cookie);
+                if (session.headers) {
+                    session.headers.cookie = mergeCookieStringsProxy(session.headers.cookie || '', res.cookie);
+                }
+            }
+            if (res && res.finalUrl && /^https?:\/\//i.test(String(res.finalUrl))) {
+                session.updatedStreamUrl = String(res.finalUrl);
+            }
+            if (!err && res && res.refreshed) {
+                session.refreshCount++;
+                session.lastRefreshAt = Date.now();
+            }
+            scheduleNextCookieProbe(session);
+        }
+        for (var wi = 0; wi < waiters.length; wi++) {
+            try {
+                waiters[wi](err, res);
+            } catch (eWait) {}
+        }
+    });
+}
+
+function clearProxyCookieAndVariantCaches(hostFilter) {
+    var filterHost = String(hostFilter || '').trim().toLowerCase();
+    if (!filterHost) {
+        cookieJar = {};
+        hlsMasterVariantsCache = {};
+    } else {
+        var cKeys = Object.keys(cookieJar);
+        for (var ci = 0; ci < cKeys.length; ci++) {
+            var ck = cKeys[ci];
+            if (ck.toLowerCase().indexOf(filterHost) !== -1) {
+                delete cookieJar[ck];
+            }
+        }
+        var vKeys = Object.keys(hlsMasterVariantsCache);
+        for (var vi = 0; vi < vKeys.length; vi++) {
+            if (vKeys[vi].toLowerCase().indexOf(filterHost) !== -1) {
+                delete hlsMasterVariantsCache[vKeys[vi]];
+            }
+        }
+    }
+    if (activeCookieRefreshSession && !activeCookieRefreshSession.stopped) {
+        activeCookieRefreshSession.updatedAuthQuery = '';
+        activeCookieRefreshSession.updatedCookie = '';
+        activeCookieRefreshSession.updatedStreamUrl = '';
+    }
+    return true;
+}
+
+function stopCookieRefreshSession() {
+    var session = activeCookieRefreshSession;
+    activeCookieRefreshSession = null;
+    if (!session) {
+        return;
+    }
+    session.stopped = true;
+    if (session.timer) {
+        clearTimeout(session.timer);
+        session.timer = null;
+    }
+    var waiters = session.waiters ? session.waiters.slice() : [];
+    session.waiters = [];
+    for (var i = 0; i < waiters.length; i++) {
+        try {
+            waiters[i](null, { ok: false, refreshed: false, source: 'none', error: 'Session stopped' });
+        } catch (eStopW) {}
+    }
+}
+
+function getCookieRefreshStatus() {
+    var s = activeCookieRefreshSession;
+    if (!s || s.stopped) {
+        return {
+            active: false,
+            intervalMin: 0,
+            streamHost: '',
+            finalHost: '',
+            probeCount: 0,
+            refreshCount: 0,
+            lastProbeAt: 0,
+            lastRefreshAt: 0,
+            nextProbeAt: 0,
+            expiryEpochSec: 0,
+            lastStatus: 0,
+            lastSource: 'none',
+            lastError: '',
+            updatedAuthQuery: ''
+        };
+    }
+    return {
+        active: true,
+        intervalMin: s.intervalMin,
+        streamHost: s.streamHost,
+        finalHost: s.finalHost,
+        probeCount: s.probeCount,
+        refreshCount: s.refreshCount,
+        lastProbeAt: s.lastProbeAt,
+        lastRefreshAt: s.lastRefreshAt,
+        nextProbeAt: s.nextProbeAt,
+        expiryEpochSec: s.expiryEpochSec,
+        lastStatus: s.lastStatus,
+        lastSource: s.lastSource,
+        lastError: s.lastError,
+        updatedAuthQuery: s.updatedAuthQuery
+    };
+}
+
+function startCookieRefreshSession(cfg) {
+    stopCookieRefreshSession();
+    if (!cfg || typeof cfg !== 'object') {
+        return getCookieRefreshStatus();
+    }
+    var streamUrl = String(cfg.streamUrl || '').trim();
+    var intervalMin = normalizeCookieRefreshIntervalMin(cfg.intervalMin);
+    if (!streamUrl || !/^https?:\/\//i.test(streamUrl) || intervalMin <= 0) {
+        return getCookieRefreshStatus();
+    }
+    var streamHost = '';
+    try {
+        var parsedS = url.parse(streamUrl);
+        if (parsedS && parsedS.hostname) {
+            streamHost = String(parsedS.hostname).toLowerCase();
+        }
+    } catch (eParseSess) {}
+    if (!streamHost) {
+        return getCookieRefreshStatus();
+    }
+    var cleanHeaders = {
+        ua: sanitizeHeaderValue(cfg.ua || (cfg.headers && cfg.headers.ua) || ''),
+        referer: sanitizeHeaderValue(cfg.referer || (cfg.headers && cfg.headers.referer) || ''),
+        origin: sanitizeHeaderValue(cfg.origin || (cfg.headers && cfg.headers.origin) || ''),
+        cookie: sanitizeHeaderValue(cfg.cookie || (cfg.headers && cfg.headers.cookie) || '')
+    };
+    var cleanPlaylistUrl = String(cfg.playlistUrl || '').trim();
+    if (cleanPlaylistUrl && !/^https?:\/\//i.test(cleanPlaylistUrl)) {
+        cleanPlaylistUrl = '';
+    }
+    var initialExp = parseCookieExpiryEpochSec(cleanHeaders.cookie);
+    if (!initialExp) {
+        initialExp = parseCookieExpiryEpochSec(streamUrl);
+    }
+    var session = {
+        id: String(Date.now()) + '_' + String(Math.floor(Math.random() * 100000)),
+        streamUrl: streamUrl,
+        streamHost: streamHost,
+        finalHost: streamHost,
+        intervalMin: intervalMin,
+        headers: cleanHeaders,
+        playlistUrl: cleanPlaylistUrl,
+        channelName: String(cfg.channelName || '').trim().slice(0, 200),
+        channelId: String(cfg.channelId || '').trim().slice(0, 200),
+        mac: String(cfg.mac || lastActiveMac || '').trim().toUpperCase(),
+        startedAt: Date.now(),
+        lastProbeAt: 0,
+        lastRefreshAt: 0,
+        nextProbeAt: 0,
+        refreshCount: 0,
+        probeCount: 0,
+        lastStatus: 0,
+        lastSource: 'none',
+        lastError: '',
+        expiryEpochSec: initialExp,
+        updatedAuthQuery: '',
+        updatedCookie: '',
+        updatedStreamUrl: '',
+        timer: null,
+        inFlight: false,
+        waiters: [],
+        stopped: false
+    };
+    activeCookieRefreshSession = session;
+    scheduleNextCookieProbe(session);
+    if (cfg.probeNow === true) {
+        triggerCoalescedCookieRefresh('start', function() {});
+    }
+    return getCookieRefreshStatus();
 }
 
 function decodeBufferByEncoding(rawBuf, encoding, callback) {
@@ -7824,7 +8999,199 @@ function rewriteManifestTagUri(line, baseStreamUrl, fwdQuerySuffix, inheritedAut
     });
 }
 
+var hlsMasterVariantsCache = {};
+
+function normalizeHlsVariantsCacheKey(rawUrl) {
+    var s = String(rawUrl || '').trim();
+    if (!s) {
+        return '';
+    }
+    return s.split('#')[0].split('?')[0].toLowerCase();
+}
+
+function parseHlsMasterVariants(manifestText, baseStreamUrl) {
+    var raw = String(manifestText || '');
+    if (!raw || raw.indexOf('#EXT-X-STREAM-INF') === -1) {
+        return [];
+    }
+    var lines = raw.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+    var inheritedAuthQuery = extractAuthQueryFromUrlProxy(baseStreamUrl || '');
+    var variants = [];
+    var pendingMeta = null;
+    for (var i = 0; i < lines.length; i++) {
+        var trimmed = String(lines[i] || '').trim();
+        if (!trimmed) {
+            continue;
+        }
+        if (trimmed.indexOf('#EXT-X-STREAM-INF:') === 0) {
+            var attrs = trimmed.slice('#EXT-X-STREAM-INF:'.length);
+            var bwMatch = attrs.match(/(?:^|,)BANDWIDTH=(\d+)/i);
+            var avgBwMatch = attrs.match(/(?:^|,)AVERAGE-BANDWIDTH=(\d+)/i);
+            var resMatch = attrs.match(/(?:^|,)RESOLUTION=(\d+)x(\d+)/i);
+            var fpsMatch = attrs.match(/(?:^|,)FRAME-RATE=([0-9.]+)/i);
+            var codecsMatch = attrs.match(/(?:^|,)CODECS="([^"]+)"/i);
+            var vRangeMatch = attrs.match(/(?:^|,)VIDEO-RANGE=([A-Z0-9_-]+)/i);
+            pendingMeta = {
+                bandwidth: Number((avgBwMatch && avgBwMatch[1]) || (bwMatch && bwMatch[1]) || 0) || 0,
+                peakBandwidth: Number((bwMatch && bwMatch[1]) || 0) || 0,
+                width: resMatch ? (Number(resMatch[1]) || 0) : 0,
+                height: resMatch ? (Number(resMatch[2]) || 0) : 0,
+                frameRate: fpsMatch ? (Number(fpsMatch[1]) || 0) : 0,
+                codecs: codecsMatch ? String(codecsMatch[1]).trim() : '',
+                videoRange: vRangeMatch ? String(vRangeMatch[1]).trim().toUpperCase() : ''
+            };
+            continue;
+        }
+        if (trimmed.charAt(0) === '#') {
+            continue;
+        }
+        if (pendingMeta) {
+            var resolvedUrl = baseStreamUrl ? url.resolve(baseStreamUrl, trimmed) : trimmed;
+            if (inheritedAuthQuery && !/^https?:\/\//i.test(trimmed)) {
+                resolvedUrl = appendMissingAuthQueryProxy(resolvedUrl, inheritedAuthQuery);
+            }
+            pendingMeta.url = resolvedUrl;
+            variants.push(pendingMeta);
+            pendingMeta = null;
+        }
+    }
+    variants.sort(function(a, b) {
+        if ((b.height || 0) !== (a.height || 0)) {
+            return (b.height || 0) - (a.height || 0);
+        }
+        return (b.bandwidth || 0) - (a.bandwidth || 0);
+    });
+    return variants;
+}
+
+function cacheHlsMasterVariants(baseStreamUrl, manifestText) {
+    var key = normalizeHlsVariantsCacheKey(baseStreamUrl);
+    if (!key) {
+        return [];
+    }
+    var parsed = parseHlsMasterVariants(manifestText, baseStreamUrl);
+    if (parsed.length === 0) {
+        return [];
+    }
+    var existingKeys = Object.keys(hlsMasterVariantsCache);
+    if (existingKeys.length >= 64 && !hlsMasterVariantsCache[key]) {
+        var oldestKey = existingKeys[0];
+        var oldestTs = (hlsMasterVariantsCache[oldestKey] && hlsMasterVariantsCache[oldestKey].updatedAt) || 0;
+        for (var k = 1; k < existingKeys.length; k++) {
+            var ts = (hlsMasterVariantsCache[existingKeys[k]] && hlsMasterVariantsCache[existingKeys[k]].updatedAt) || 0;
+            if (ts < oldestTs) {
+                oldestTs = ts;
+                oldestKey = existingKeys[k];
+            }
+        }
+        delete hlsMasterVariantsCache[oldestKey];
+    }
+    hlsMasterVariantsCache[key] = {
+        url: String(baseStreamUrl || ''),
+        variants: parsed,
+        updatedAt: Date.now()
+    };
+    return parsed;
+}
+
+function getCachedHlsMasterVariants(rawUrl) {
+    var key = normalizeHlsVariantsCacheKey(rawUrl);
+    if (!key || !hlsMasterVariantsCache[key]) {
+        return null;
+    }
+    var entry = hlsMasterVariantsCache[key];
+    if ((Date.now() - entry.updatedAt) > 15 * 60 * 1000) {
+        delete hlsMasterVariantsCache[key];
+        return null;
+    }
+    return entry.variants || null;
+}
+
+function fetchHlsMasterVariantsUpstream(targetUrl, customHeaders, doneCb) {
+    var finished = false;
+    function finish(err, variants) {
+        if (finished) return;
+        finished = true;
+        doneCb(err, variants || []);
+    }
+    (function fetchHop(candidateUrl, hopsLeft) {
+        if (hopsLeft <= 0) {
+            return finish(new Error('Too many redirects'), []);
+        }
+        validateSafeUpstreamUrl(candidateUrl, function(ssrfErr, safeTarget) {
+            if (ssrfErr || !safeTarget) {
+                return finish(ssrfErr || new Error('Blocked target'), []);
+            }
+            var isHttps = safeTarget.protocol === 'https:';
+            var client = isHttps ? https : http;
+            var hdrs = {
+                'User-Agent': (customHeaders && customHeaders.ua) ? sanitizeHeaderValue(customHeaders.ua) : EXOPLAYER_UA,
+                'Accept': '*/*',
+                'Connection': 'close',
+                'Host': safeTarget.host
+            };
+            var mergedCookie = getHostCookieHeader(safeTarget.hostname, (customHeaders && customHeaders.cookie) ? sanitizeHeaderValue(customHeaders.cookie) : '', lastActiveMac);
+            if (mergedCookie) hdrs.Cookie = mergedCookie;
+            if (customHeaders && customHeaders.referer) hdrs.Referer = sanitizeHeaderValue(customHeaders.referer);
+            if (customHeaders && customHeaders.origin) hdrs.Origin = sanitizeHeaderValue(customHeaders.origin);
+            var req = client.request({
+                hostname: safeTarget.resolvedIp || safeTarget.hostname,
+                port: safeTarget.port,
+                path: safeTarget.path,
+                method: 'GET',
+                headers: hdrs,
+                servername: safeTarget.hostname,
+                agent: isHttps ? httpsAgent : httpAgent,
+                timeout: 6000,
+                rejectUnauthorized: false
+            }, function(upRes) {
+                var sc = Number(upRes.statusCode) || 0;
+                if ([301, 302, 303, 307, 308].indexOf(sc) !== -1 && upRes.headers && upRes.headers.location && hopsLeft > 1) {
+                    var nextLoc = url.resolve(candidateUrl, upRes.headers.location);
+                    try { upRes.resume(); } catch (eVRedir) {}
+                    fetchHop(nextLoc, hopsLeft - 1);
+                    return;
+                }
+                if (sc < 200 || sc >= 300) {
+                    try { upRes.resume(); } catch (eVBad) {}
+                    return finish(new Error('HTTP ' + sc), []);
+                }
+                var chunks = [];
+                var totalBytes = 0;
+                upRes.on('data', function(c) {
+                    var b = Buffer.isBuffer(c) ? c : allocBufferUtf8(c);
+                    totalBytes += b.length;
+                    if (totalBytes <= 524288) {
+                        chunks.push(b);
+                    } else {
+                        try { req.abort(); } catch (eVMax) {}
+                    }
+                });
+                upRes.on('end', function() {
+                    var rawBuf = Buffer.concat(chunks);
+                    decodeBufferByEncoding(rawBuf, upRes.headers && upRes.headers['content-encoding'], function(decBuf) {
+                        var text = (decBuf || rawBuf).toString('utf8');
+                        var parsedVars = cacheHlsMasterVariants(candidateUrl, text);
+                        if (parsedVars.length > 0 && candidateUrl !== targetUrl) {
+                            cacheHlsMasterVariants(targetUrl, text);
+                        }
+                        finish(null, parsedVars);
+                    });
+                });
+                upRes.on('error', function(e) { finish(e, []); });
+            });
+            req.on('socket', function(sock) { guardUpstreamSocketLookup(sock, req); });
+            req.on('timeout', function() { try { req.abort(); } catch (eVTo) {} finish(new Error('Timeout'), []); });
+            req.on('error', function(e) { finish(e, []); });
+            req.end();
+        });
+    })(targetUrl, 4);
+}
+
 function rewriteM3u8Manifest(manifestText, baseStreamUrl, fwdQuerySuffix) {
+    if (manifestText && String(manifestText).indexOf('#EXT-X-STREAM-INF') !== -1 && baseStreamUrl) {
+        cacheHlsMasterVariants(baseStreamUrl, manifestText);
+    }
     var proxyBase = 'http://127.0.0.1:' + activeListenPort + '/stream?url=';
     var suffix = fwdQuerySuffix || '';
     var segSuffix = suffix.indexOf('hlsseg=1') === -1 ? (suffix + '&hlsseg=1') : suffix;
@@ -8055,7 +9422,7 @@ function isOpenEndedVodRangeStream(rangeHeader) {
     return /^bytes=(\d+)-$/i.test(String(rangeHeader).trim());
 }
 
-function proxyVideoStream(streamUrl, clientReq, clientRes, redirectsLeft, originKey) {
+function proxyVideoStream(streamUrl, clientReq, clientRes, redirectsLeft, originKey, retriedCookieRefresh) {
     if (redirectsLeft <= 0) {
         if (!clientRes.headersSent) {
             clientRes.writeHead(502);
@@ -8063,18 +9430,27 @@ function proxyVideoStream(streamUrl, clientReq, clientRes, redirectsLeft, origin
         clientRes.end();
         return;
     }
-    var streamKey = originKey || getStreamKey(streamUrl);
+    var effectiveStreamUrl = streamUrl;
+    if (activeCookieRefreshSession && !activeCookieRefreshSession.stopped && activeCookieRefreshSession.updatedAuthQuery) {
+        try {
+            var parsedStreamForAuth = url.parse(effectiveStreamUrl);
+            if (parsedStreamForAuth && parsedStreamForAuth.hostname && isHostMatchingCookieSession(parsedStreamForAuth.hostname, activeCookieRefreshSession)) {
+                effectiveStreamUrl = replaceAuthQueryInUrlProxy(effectiveStreamUrl, activeCookieRefreshSession.updatedAuthQuery);
+            }
+        } catch (eStreamAuthUp) {}
+    }
+    var streamKey = originKey || getStreamKey(effectiveStreamUrl);
     var reqStartTs = Date.now();
     var isSecondaryRange = Boolean(clientReq.headers && clientReq.headers.range && !/^bytes=0-/i.test(clientReq.headers.range));
     if (!originKey && !isSecondaryRange) {
-        recordStreamTelemetry(streamKey, streamUrl, { code: 0, reset: true });
+        recordStreamTelemetry(streamKey, effectiveStreamUrl, { code: 0, reset: true });
     }
     var clientClosedEarly = false;
     function markEarlyClose() {
         clientClosedEarly = true;
     }
     var unbindEarlyAbort = bindPrematureClientAbort(clientReq, clientRes, markEarlyClose);
-    validateSafeUpstreamUrl(streamUrl, function(ssrfErr, safeTarget) {
+    validateSafeUpstreamUrl(effectiveStreamUrl, function(ssrfErr, safeTarget) {
         unbindEarlyAbort();
         if (clientClosedEarly || clientRes.writableEnded || clientRes.finished) {
             return;
@@ -8110,7 +9486,13 @@ function proxyVideoStream(streamUrl, clientReq, clientRes, redirectsLeft, origin
         var client = isHttps ? https : http;
         var isVodContainer = /\.(?:mkv|mp4|avi|mov)(?:\?|$)/i.test(safeTarget.path || '') || /\.(?:mkv|mp4|avi|mov)(?:\?|$)/i.test(streamUrl || '');
         var isVodStream = isVodContainer || /\/(?:movie|series)\//i.test(safeTarget.path || '') || /\/(?:movie|series)\//i.test(streamUrl || '');
-        var mergedCookie = getHostCookieHeader(safeTarget.hostname, overrideCookie, lastActiveMac);
+        var jarStreamCookie = getHostCookieHeader(safeTarget.hostname, '', lastActiveMac);
+        var mergedCookie = mergeCookieStringsProxy(jarStreamCookie, overrideCookie);
+        if (activeCookieRefreshSession && !activeCookieRefreshSession.stopped &&
+            activeCookieRefreshSession.updatedCookie &&
+            isHostMatchingCookieSession(safeTarget.hostname, activeCookieRefreshSession)) {
+            mergedCookie = mergeCookieStringsProxy(mergedCookie, activeCookieRefreshSession.updatedCookie);
+        }
         var headers = {
             'User-Agent': overrideUa || (isVodStream ? VLC_UA : MAG_UA),
             'Accept': '*/*',
@@ -8261,6 +9643,34 @@ function proxyVideoStream(streamUrl, clientReq, clientRes, redirectsLeft, origin
                 contentType.indexOf('m3u') !== -1 ||
                 /\.m3u8(\?|$)/i.test(safeTarget.path || '')
             );
+
+            if ((upRes.statusCode === 401 || upRes.statusCode === 403) && !retriedCookieRefresh &&
+                activeCookieRefreshSession && !activeCookieRefreshSession.stopped &&
+                isHostMatchingCookieSession(safeTarget.hostname, activeCookieRefreshSession)) {
+                unbindStreamAbort();
+                unregisterLiveStreamAbort(forceAbortLiveHandle);
+                clearFirstByteGuard();
+                var authErrCode = upRes.statusCode;
+                try { upRes.resume(); } catch (eAuthRes) {}
+                try { upReq.abort(); } catch (eAuthAb) {}
+                triggerCoalescedCookieRefresh('stream_http_' + authErrCode, function(probeErr, probeRes) {
+                    if (streamAborted || clientRes.writableEnded || clientRes.finished) {
+                        return;
+                    }
+                    if (!probeErr && probeRes && (probeRes.refreshed || probeRes.authQuery)) {
+                        var retryStreamUrl = probeRes.authQuery ? replaceAuthQueryInUrlProxy(streamUrl, probeRes.authQuery) : streamUrl;
+                        proxyVideoStream(retryStreamUrl, clientReq, clientRes, redirectsLeft, streamKey, true);
+                        return;
+                    }
+                    if (!clientRes.headersSent) {
+                        clientRes.writeHead(authErrCode, { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' });
+                    }
+                    if (!clientRes.writableEnded && !clientRes.finished) {
+                        clientRes.end();
+                    }
+                });
+                return;
+            }
 
             // Fast-fail upstream HTTP errors on Live TV immediately without piping error HTML into AVPlay
             if (isLiveTvStream && upRes.statusCode >= 400) {
@@ -8597,6 +10007,7 @@ function startProxyServer(port) {
     server = http.createServer(function(req, res) {
         res.setHeader('Access-Control-Allow-Origin', '*');
         res.setHeader('Access-Control-Allow-Headers', '*');
+        res.setHeader('Access-Control-Allow-Private-Network', 'true');
         var reqAllowHdrs = String((req.headers && req.headers['access-control-request-headers']) || '').trim();
         if (reqAllowHdrs) {
             res.setHeader('Access-Control-Allow-Headers', reqAllowHdrs);
@@ -8604,13 +10015,14 @@ function startProxyServer(port) {
         res.setHeader('Access-Control-Expose-Headers', '*');
         res.setHeader('Access-Control-Allow-Methods', 'GET, POST, HEAD, OPTIONS');
         if (req.method === 'OPTIONS') {
+            res.setHeader('Access-Control-Max-Age', '600');
             res.writeHead(200);
             res.end();
             return;
         }
         if (req.url === '/health' || req.url === '/ping' || req.headers['x-stalker-ping'] === '1') {
             res.writeHead(200, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ status: 'ok', port: activeListenPort, cachedPortals: Object.keys(endpointCache).length }));
+            res.end(JSON.stringify({ status: 'ok', version: '2.3.3', port: activeListenPort, cachedPortals: Object.keys(endpointCache).length }));
             return;
         }
         var parsedUrl = url.parse(req.url, true);
@@ -8907,6 +10319,149 @@ function startProxyServer(port) {
             if (req.headers['x-proxy-origin']) dashHdrs.Origin = String(req.headers['x-proxy-origin']);
             if (req.headers['x-proxy-cookie']) dashHdrs.Cookie = String(req.headers['x-proxy-cookie']);
             proxyDashAndDrmRequest(dashTarget, dashHdrs, req, res, 5);
+            return;
+        }
+
+        if (parsedUrl.pathname === '/cookie-refresh') {
+            if (!isLoopback) {
+                res.writeHead(403, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ error: 'Loopback only' }));
+                return;
+            }
+            if (req.method === 'GET') {
+                res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' });
+                res.end(JSON.stringify(getCookieRefreshStatus()));
+                return;
+            }
+            if (req.method === 'POST') {
+                var crChunks = [];
+                var crBytes = 0;
+                var crTooLarge = false;
+                req.on('data', function(chunk) {
+                    var cBuf = Buffer.isBuffer(chunk) ? chunk : allocBufferUtf8(chunk);
+                    crBytes += cBuf.length;
+                    if (crBytes <= 16384) {
+                        crChunks.push(cBuf);
+                    } else {
+                        crTooLarge = true;
+                    }
+                });
+                req.on('end', function() {
+                    if (crTooLarge) {
+                        res.writeHead(413, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
+                        res.end(JSON.stringify({ error: 'Payload too large' }));
+                        return;
+                    }
+                    var body = {};
+                    try {
+                        var rawBody = Buffer.concat(crChunks).toString('utf8').trim();
+                        body = rawBody ? JSON.parse(rawBody) : {};
+                    } catch (eCrJson) {
+                        res.writeHead(400, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
+                        res.end(JSON.stringify({ error: 'Invalid JSON body' }));
+                        return;
+                    }
+                    var action = String((body && body.action) || 'status').trim().toLowerCase();
+                    if (action === 'start') {
+                        var startedStatus = startCookieRefreshSession(body);
+                        res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' });
+                        res.end(JSON.stringify(startedStatus));
+                        return;
+                    }
+                    if (action === 'stop') {
+                        stopCookieRefreshSession();
+                        res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' });
+                        res.end(JSON.stringify(getCookieRefreshStatus()));
+                        return;
+                    }
+                    if (action === 'clear') {
+                        clearProxyCookieAndVariantCaches(body && body.host ? String(body.host) : '');
+                        res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' });
+                        res.end(JSON.stringify({ ok: true, cleared: true, status: getCookieRefreshStatus() }));
+                        return;
+                    }
+                    if (action === 'probe') {
+                        var sendProbeRes = function(pErr, pRes) {
+                            res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' });
+                            res.end(JSON.stringify({
+                                ok: Boolean(!pErr && pRes && pRes.ok),
+                                refreshed: Boolean(!pErr && pRes && pRes.refreshed),
+                                source: (pRes && pRes.source) || 'none',
+                                statusCode: (pRes && pRes.statusCode) || 0,
+                                cookieCount: (pRes && pRes.cookieCount) || 0,
+                                updatedCookie: (pRes && pRes.cookie) || '',
+                                updatedAuthQuery: (pRes && pRes.authQuery) || '',
+                                updatedStreamUrl: (pRes && pRes.finalUrl) || '',
+                                error: pErr ? pErr.message : ((pRes && pRes.error) || ''),
+                                status: getCookieRefreshStatus()
+                            }));
+                        };
+                        if ((!activeCookieRefreshSession || activeCookieRefreshSession.stopped) && body && body.streamUrl && /^https?:\/\//i.test(String(body.streamUrl))) {
+                            probeCdnCookiesForStream({
+                                streamUrl: String(body.streamUrl).trim(),
+                                headers: {
+                                    ua: sanitizeHeaderValue(body.ua || ''),
+                                    referer: sanitizeHeaderValue(body.referer || ''),
+                                    origin: sanitizeHeaderValue(body.origin || ''),
+                                    cookie: sanitizeHeaderValue(body.cookie || '')
+                                },
+                                playlistUrl: (body.playlistUrl && /^https?:\/\//i.test(String(body.playlistUrl))) ? String(body.playlistUrl).trim() : '',
+                                channelName: String(body.channelName || '').trim().slice(0, 200),
+                                channelId: String(body.channelId || '').trim().slice(0, 200),
+                                mac: String(body.mac || lastActiveMac || '').trim().toUpperCase()
+                            }, sendProbeRes);
+                            return;
+                        }
+                        triggerCoalescedCookieRefresh('manual', sendProbeRes);
+                        return;
+                    }
+                    res.writeHead(400, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
+                    res.end(JSON.stringify({ error: 'Unsupported action' }));
+                });
+                return;
+            }
+            res.writeHead(405, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
+            res.end(JSON.stringify({ error: 'Method not allowed' }));
+            return;
+        }
+
+        if (parsedUrl.pathname === '/hls-variants') {
+            if (!isLoopback) {
+                res.writeHead(403, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ error: 'Loopback only' }));
+                return;
+            }
+            var targetHlsUrl = String((parsedUrl.query && parsedUrl.query.url) || '').trim();
+            if (!targetHlsUrl || !/^https?:\/\//i.test(targetHlsUrl)) {
+                res.writeHead(400, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
+                res.end(JSON.stringify({ ok: false, variants: [], error: 'Missing url' }));
+                return;
+            }
+            var cachedVars = getCachedHlsMasterVariants(targetHlsUrl);
+            if (cachedVars && cachedVars.length > 0 && parsedUrl.query.refresh !== '1') {
+                res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' });
+                res.end(JSON.stringify({ ok: true, cached: true, variants: cachedVars }));
+                return;
+            }
+            if (parsedUrl.query.fetch === '1') {
+                fetchHlsMasterVariantsUpstream(targetHlsUrl, {
+                    ua: parsedUrl.query.ua || '',
+                    referer: parsedUrl.query.referer || '',
+                    origin: parsedUrl.query.origin || '',
+                    cookie: parsedUrl.query.cookie || ''
+                }, function(vErr, fetchedVars) {
+                    res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' });
+                    res.end(JSON.stringify({
+                        ok: Boolean(!vErr && fetchedVars && fetchedVars.length > 0),
+                        cached: false,
+                        variants: fetchedVars || [],
+                        error: vErr ? vErr.message : ''
+                    }));
+                });
+                return;
+            }
+            res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' });
+            res.end(JSON.stringify({ ok: true, cached: false, variants: [] }));
             return;
         }
 
@@ -10320,7 +11875,7 @@ function startProxyServer(port) {
                     method: 'POST',
                     maxBytes: 65536,
                     timeoutMs: 8000,
-                    userAgent: 'VortixTV v2.3.2',
+                    userAgent: 'VortixTV v2.3.3',
                     headers: { 'Api-Key': apiKey, 'Content-Type': 'application/json', 'Accept': 'application/json' },
                     bodyText: JSON.stringify({ username: username, password: password })
                 }, function(lErr, lRes) {
@@ -10387,7 +11942,7 @@ function startProxyServer(port) {
                     fetchUrlBufferSafe('https://opensubtitles-v3.strem.io/subtitles/' + stremPath, {
                         maxBytes: 2097152,
                         timeoutMs: 9000,
-                        userAgent: 'VortixTV/2.3.2',
+                        userAgent: 'VortixTV/2.3.3',
                         headers: { 'Accept': 'application/json' }
                     }, function(sErr, sRes) {
                         if (sErr || !sRes || sRes.statusCode >= 400) {
@@ -10442,7 +11997,7 @@ function startProxyServer(port) {
                     fetchUrlBufferSafe(cmUrl, {
                         maxBytes: 1048576,
                         timeoutMs: 7000,
-                        userAgent: 'VortixTV/2.3.2',
+                        userAgent: 'VortixTV/2.3.3',
                         headers: { 'Accept': 'application/json' }
                     }, function(cErr, cRes) {
                         var pickedImdb = '';
@@ -10501,7 +12056,7 @@ function startProxyServer(port) {
                 fetchUrlBufferSafe(v1Url, {
                     maxBytes: 1048576,
                     timeoutMs: 7000,
-                    userAgent: 'VortixTV v2.3.2',
+                    userAgent: 'VortixTV v2.3.3',
                     headers: v1Hdrs
                 }, function(osErr, osRes) {
                     if (osErr || !osRes || osRes.statusCode >= 400) {
@@ -10563,7 +12118,7 @@ function startProxyServer(port) {
                     method: 'POST',
                     maxBytes: 262144,
                     timeoutMs: 8000,
-                    userAgent: 'VortixTV v2.3.2',
+                    userAgent: 'VortixTV v2.3.3',
                     headers: dlHeaders,
                     bodyText: JSON.stringify({ file_id: Number(dlFileId) })
                 }, function(dlLinkErr, dlLinkRes) {
@@ -10603,7 +12158,7 @@ function startProxyServer(port) {
                             res.end(JSON.stringify({ ok: false, error: 'Missing subtitle download link' }));
                             return;
                         }
-                        fetchUrlBufferSafe(String(linkJson.link), { maxBytes: 5242880, timeoutMs: 8000, userAgent: 'VortixTV v2.3.2' }, function(fErr, fRes) {
+                        fetchUrlBufferSafe(String(linkJson.link), { maxBytes: 5242880, timeoutMs: 8000, userAgent: 'VortixTV v2.3.3' }, function(fErr, fRes) {
                             if (fErr || !fRes || fRes.statusCode >= 400) {
                                 res.writeHead(502, { 'Content-Type': 'application/json' });
                                 res.end(JSON.stringify({ ok: false, error: fErr ? fErr.message : ('Download failed HTTP ' + (fRes ? fRes.statusCode : 0)) }));
@@ -10623,7 +12178,7 @@ function startProxyServer(port) {
                 res.end(JSON.stringify({ ok: false, error: 'Missing direct subtitle download URL or OpenSubtitles API key' }));
                 return;
             }
-            fetchUrlBufferSafe(dlTarget, { maxBytes: 5242880, timeoutMs: 8000, userAgent: 'VortixTV/2.3.2' }, function(sErr, sRes) {
+            fetchUrlBufferSafe(dlTarget, { maxBytes: 5242880, timeoutMs: 8000, userAgent: 'VortixTV/2.3.3' }, function(sErr, sRes) {
                 if (sErr || !sRes || sRes.statusCode >= 400) {
                     res.writeHead(502, { 'Content-Type': 'application/json' });
                     res.end(JSON.stringify({ ok: false, error: sErr ? sErr.message : ('HTTP ' + (sRes ? sRes.statusCode : 0)) }));
@@ -13961,9 +15516,21 @@ function startProxyServer(port) {
         }
     });
     server.on('error', function(err) {
-        if (err && err.code === 'EADDRINUSE' && listenPort === PROXY_PORT) {
-            server = null;
-            startProxyServer(FALLBACK_PORT);
+        if (err && err.code === 'EADDRINUSE') {
+            if (listenPort === PROXY_PORT) {
+                server = null;
+                startProxyServer(FALLBACK_PORT);
+            } else if (listenPort === FALLBACK_PORT) {
+                server = null;
+                var retryT = setTimeout(function() {
+                    if (!server) {
+                        startProxyServer(PROXY_PORT);
+                    }
+                }, 1500);
+                if (retryT && typeof retryT.unref === 'function') {
+                    retryT.unref();
+                }
+            }
         }
     });
     if (scheduledDvrTimer) {
@@ -14378,6 +15945,9 @@ function stopProxyServer(cb) {
         pruneTimer = null;
     }
     try {
+        stopCookieRefreshSession();
+    } catch (eStopCr) {}
+    try {
         resetAllProxySessions();
     } catch (eStopReset) {}
     if (tsHlsPruneTimer) {
@@ -14482,13 +16052,29 @@ module.exports = {
     REMOTE_CONTROL_ALLOWED_KEYS: REMOTE_CONTROL_ALLOWED_KEYS,
     validateLanRemoteCommand: validateLanRemoteCommand,
     sanitizeTvRemoteStateSnapshot: sanitizeTvRemoteStateSnapshot,
-    buildRemoteSetupHtml: buildRemoteSetupHtml,
+    isValidCookieDomainForHost: isValidCookieDomainForHost,
+    parseCookieExpiryEpochSec: parseCookieExpiryEpochSec,
+    normalizeCookieRefreshIntervalMin: normalizeCookieRefreshIntervalMin,
+    computeNextCookieProbeDelayMs: computeNextCookieProbeDelayMs,
+    replaceAuthQueryInUrlProxy: replaceAuthQueryInUrlProxy,
+    extractChannelCookieFromM3uText: extractChannelCookieFromM3uText,
+    storeSetCookies: storeSetCookies,
+    getHostCookieHeader: getHostCookieHeader,
+    probeCdnCookiesForStream: probeCdnCookiesForStream,
+    startCookieRefreshSession: startCookieRefreshSession,
+    stopCookieRefreshSession: stopCookieRefreshSession,
+    getCookieRefreshStatus: getCookieRefreshStatus,
+    clearProxyCookieAndVariantCaches: clearProxyCookieAndVariantCaches,
+    parseHlsMasterVariants: parseHlsMasterVariants,
+    cacheHlsMasterVariants: cacheHlsMasterVariants,
+    getCachedHlsMasterVariants: getCachedHlsMasterVariants,
     getPairingPin: function() {
         return currentPairingPin;
     },
     getDataDir: function() {
         return DATA_DIR;
     },
+    getAllLocalIpv4Addresses: getAllLocalIpv4Addresses,
     onStart: function() {
         startProxyServer(PROXY_PORT);
     },
@@ -14502,3 +16088,23 @@ module.exports = {
         stopProxyServer();
     }
 };
+
+function isTizenServiceRuntimeEnv() {
+    if (typeof process !== 'undefined' && process && process.env && (process.env.NODE_TEST_CONTEXT || process.env.VORTIX_TEST_MODE)) {
+        return false;
+    }
+    if (typeof tizen !== 'undefined') {
+        return true;
+    }
+    if (typeof process !== 'undefined' && process && process.env && (process.env.TIZEN_APP_ID || process.env.APP_ID || process.env.WRT_SERVICE)) {
+        return true;
+    }
+    if (typeof __dirname === 'string' && /(?:apps_rw|wgt[\/\\]service)/i.test(__dirname)) {
+        return true;
+    }
+    return false;
+}
+
+if ((typeof require !== 'undefined' && require && require.main === module) || isTizenServiceRuntimeEnv()) {
+    startProxyServer(PROXY_PORT);
+}
