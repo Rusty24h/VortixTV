@@ -11,6 +11,7 @@
 
 ## 📑 Table of Contents
 
+- [📸 Screenshots](#-screenshots)
 - [✨ Key Features](#-key-features)
   - [1. Multi-Protocol IPTV, Multi-Profile & Phone/PC QR Setup](#1-multi-protocol-iptv-multi-profile--phonepc-qr-setup)
   - [2. Dual Playback Engine: Hardware Tizen AVPlay + MPEG-DASH & DRM](#2-dual-playback-engine-hardware-tizen-avplay--mpeg-dash--drm)
@@ -30,6 +31,40 @@
 - [📂 Tizen `.wgt` Project Structure (`/public/tizen/`)](#-tizen-wgt-project-structure-publictizen)
 - [License](#license)
 - [Disclaimer](#disclaimer)
+
+---
+
+## 📸 Screenshots
+
+> All screenshots below use a clean, self-hosted demo catalog with original placeholder graphics.
+
+### Unified Home Hub (Liquid Glass UI & Live Sports Spotlight)
+![VortixTV Home Hub — Liquid Glass UI & Live Sports Spotlight](.github/screenshots/home-hub-liquid-glass.png)
+
+| Live TV 4-Column Guide & EPG Preview | 2D Multi-Channel EPG Timeline Grid |
+| :---: | :---: |
+| ![VortixTV Live TV 4-Column Guide](.github/screenshots/live-tv-guide.png) | ![VortixTV 2D Timeline EPG Grid](.github/screenshots/epg-2d-grid.png) |
+
+| Cinema Poster Grid (Movies & VOD) | Settings — Liquid Glass & Appearance |
+| :---: | :---: |
+| ![VortixTV Cinema Poster Grid](.github/screenshots/movies-cinema-grid.png) | ![VortixTV Settings — Appearance](.github/screenshots/settings-appearance.png) |
+
+### OLED Ambient Screensaver (Radio Mode) & Phone LAN Remote Pad (`/setup`)
+
+<table>
+  <tr>
+    <th align="center" width="66%">OLED Ambient Screensaver &amp; Radio Mode</th>
+    <th align="center" width="34%">Phone Remote Control Pad (<code>/setup</code>)</th>
+  </tr>
+  <tr>
+    <td align="center" valign="middle">
+      <img src=".github/screenshots/oled-ambient-radio.png" alt="VortixTV OLED Ambient Screensaver & Radio Mode" width="100%" />
+    </td>
+    <td align="center" valign="middle">
+      <img src=".github/screenshots/phone-companion-remote.png" alt="VortixTV Phone LAN Companion & Remote Control Pad" width="290" />
+    </td>
+  </tr>
+</table>
 
 ---
 
