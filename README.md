@@ -36,8 +36,6 @@
 
 ## 📸 Screenshots
 
-> All screenshots below use a clean, self-hosted demo catalog with original placeholder graphics.
-
 ### Unified Home Hub (Liquid Glass UI & Live Sports Spotlight)
 ![VortixTV Home Hub — Liquid Glass UI & Live Sports Spotlight](.github/screenshots/home-hub-liquid-glass.png)
 
