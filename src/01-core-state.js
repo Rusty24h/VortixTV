@@ -606,6 +606,11 @@
     if (audioNightModePref !== 'off' && audioNightModePref !== 'gentle' && audioNightModePref !== 'night') {
         audioNightModePref = 'off';
     }
+    var aspectCycleModesPref = localStorage.getItem('cfg_aspect_cycle_modes') || 'all';
+    if (aspectCycleModesPref !== 'all' && aspectCycleModesPref !== 'ratios' && aspectCycleModesPref !== 'sizes' && aspectCycleModesPref !== 'basic') {
+        aspectCycleModesPref = 'all';
+    }
+    var dpadLiveActionPref = localStorage.getItem('cfg_dpad_live_action') === 'show_info' ? 'show_info' : 'switch_channel';
     var savedEpgRefreshRaw = localStorage.getItem('cfg_epg_refresh_hours');
     var epgRefreshIntervalHoursPref = (savedEpgRefreshRaw !== null && savedEpgRefreshRaw !== '') ? Number(savedEpgRefreshRaw) : 12;
     if ([0, 6, 12, 24, 48].indexOf(epgRefreshIntervalHoursPref) === -1) {
@@ -1322,6 +1327,8 @@
     var selHideAdultCatsEl = document.getElementById('sel-hide-adult-cats');
     var selAudioNightModeEl = document.getElementById('sel-audio-night-mode');
     var selDefaultAspectEl = document.getElementById('sel-default-aspect');
+    var selAspectCycleModesEl = document.getElementById('sel-aspect-cycle-modes');
+    var selDpadLiveActionEl = document.getElementById('sel-dpad-live-action');
     var selAutoplayNextEl = document.getElementById('sel-autoplay-next');
     var selNextEpCountdownEl = document.getElementById('sel-next-ep-countdown');
     var selZapDelayEl = document.getElementById('sel-zap-delay');
@@ -1462,7 +1469,7 @@
         selSubDelayEl, btnSubResetDefaultsEl,
         selPlaylistAutoUpdateEl, selStreamFormatEl, selVodBufferSizeEl,
         btnRunSpeedDiagEl, btnApplyDiagBuffersEl,
-        selAudioDelayEl, selAudioPassthroughEl, selAfrModeEl, selAudioNightModeEl, selDefaultAspectEl,
+        selAudioDelayEl, selAudioPassthroughEl, selAfrModeEl, selAudioNightModeEl, selDefaultAspectEl, selAspectCycleModesEl, selDpadLiveActionEl,
         selAutoplayNextEl, selNextEpCountdownEl, selZapDelayEl, selDefaultSleepTimerEl,
         selTimeshiftEnabledEl,
         selAutoReconnectEl, selAutoBootEl, selStreamHealthHudEl, inpEpgExtraUrlsEl, selLogoPriorityEl, selEpgRefreshIntervalEl, selCookieRefreshIntervalEl,
@@ -1746,6 +1753,7 @@
             rows.push([selPrefAudioLangEl, typeof selAudioPassthroughEl !== 'undefined' ? selAudioPassthroughEl : null].filter(Boolean));
             rows.push([typeof selAudioDelayEl !== 'undefined' ? selAudioDelayEl : null, typeof selAfrModeEl !== 'undefined' ? selAfrModeEl : null].filter(Boolean));
             rows.push([typeof selAudioNightModeEl !== 'undefined' ? selAudioNightModeEl : null, typeof selDefaultAspectEl !== 'undefined' ? selDefaultAspectEl : null].filter(Boolean));
+            rows.push([typeof selAspectCycleModesEl !== 'undefined' ? selAspectCycleModesEl : null, typeof selDpadLiveActionEl !== 'undefined' ? selDpadLiveActionEl : null].filter(Boolean));
             rows.push([typeof selAutoplayNextEl !== 'undefined' ? selAutoplayNextEl : null, typeof selNextEpCountdownEl !== 'undefined' ? selNextEpCountdownEl : null].filter(Boolean));
             rows.push([typeof selZapDelayEl !== 'undefined' ? selZapDelayEl : null, typeof selDefaultSleepTimerEl !== 'undefined' ? selDefaultSleepTimerEl : null].filter(Boolean));
             rows.push([typeof selTimeshiftEnabledEl !== 'undefined' ? selTimeshiftEnabledEl : null, typeof selAutoReconnectEl !== 'undefined' ? selAutoReconnectEl : null].filter(Boolean));

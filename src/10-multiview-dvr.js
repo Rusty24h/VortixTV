@@ -2239,7 +2239,8 @@
         { id: 'recall_channel', label: 'Recall Previous Live Channel' },
         { id: 'toggle_mini_pip', label: 'Toggle Guide Mini-PiP' },
         { id: 'channel_up', label: 'Next Live Channel' },
-        { id: 'channel_down', label: 'Previous Live Channel' }
+        { id: 'channel_down', label: 'Previous Live Channel' },
+        { id: 'show_info', label: 'Show Channel Info / OSD' }
     ];
     var KEYMAP_GUIDE_ACTIONS = [
         { id: 'default', label: 'Default Action' },
@@ -2334,6 +2335,11 @@
         if (actionId === 'toggle_mini_pip') { if (typeof toggleGuideMiniPipPreference === 'function') toggleGuideMiniPipPreference(); return true; }
         if (actionId === 'channel_up') { stepFullscreenLiveChannel(1); return true; }
         if (actionId === 'channel_down') { stepFullscreenLiveChannel(-1); return true; }
+        if (actionId === 'show_info') {
+            if (typeof updateOsdStreamTelemetry === 'function') { updateOsdStreamTelemetry(); }
+            showOSD(formatOsdTitle(currentPlayingItem), isPlayingCatchup ? 'CATCH-UP' : (isPlayingVod ? 'VOD' : 'LIVE'));
+            return true;
+        }
         return false;
     }
     function dispatchRemappedKeyIfCustom(mode, flags) {

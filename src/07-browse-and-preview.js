@@ -2525,7 +2525,7 @@
             var origin = String(ev.origin || '').toLowerCase();
             var allowedOrigin = (api && api.proxyUrl) ? String(api.proxyUrl).toLowerCase() : '';
             if (origin && origin !== 'null' && allowedOrigin && origin !== allowedOrigin &&
-                origin.indexOf('http://127.0.0.1') !== 0 && origin.indexOf('http://localhost') !== 0) {
+                origin.indexOf('http://127.0.0.1') !== 0 && origin.indexOf('http://127.0.0.2') !== 0 && origin.indexOf('http://localhost') !== 0) {
                 return;
             }
             if (ev.data.action === 'green') {
@@ -2549,12 +2549,14 @@
         wrapEl.textContent = '';
         if (!cleanId) {
             var emptyBox = document.createElement('div');
-            emptyBox.style.cssText = 'display:flex;flex-direction:column;align-items:center;justify-content:center;width:100%;height:100%;padding:32px;text-align:center;color:#e2e8f0;background:#04070f;';
+            emptyBox.className = 'trailer-empty-box';
+            var emptyCard = document.createElement('div');
+            emptyCard.className = 'trailer-empty-card';
             var emptyTitle = document.createElement('div');
-            emptyTitle.style.cssText = 'font-size:22px;font-weight:700;margin-bottom:10px;';
+            emptyTitle.className = 'trailer-empty-title';
             emptyTitle.textContent = 'Official Trailer Not Found';
             var emptyDesc = document.createElement('div');
-            emptyDesc.style.cssText = 'font-size:16px;color:#94a3b8;max-width:580px;line-height:1.5;';
+            emptyDesc.className = 'trailer-empty-desc';
             emptyDesc.appendChild(document.createTextNode('No embeddable trailer matched "' + String(activeTrailerSearchQuery || itemTitle || '') + '". Press '));
             var greenHint = document.createElement('b');
             greenHint.textContent = 'GREEN';
@@ -2564,8 +2566,9 @@
             backHint.textContent = 'BACK';
             emptyDesc.appendChild(backHint);
             emptyDesc.appendChild(document.createTextNode(' to close.'));
-            emptyBox.appendChild(emptyTitle);
-            emptyBox.appendChild(emptyDesc);
+            emptyCard.appendChild(emptyTitle);
+            emptyCard.appendChild(emptyDesc);
+            emptyBox.appendChild(emptyCard);
             wrapEl.appendChild(emptyBox);
             return;
         }
@@ -2576,11 +2579,13 @@
                 altIds.push(cId);
             }
         }
+        var isGlassUi = Boolean(typeof document !== 'undefined' && document.body && document.body.classList && document.body.classList.contains('ui-liquid-glass'));
         var embedSrc = '';
         if (api && api.proxyUrl && isLocalProxyReachable) {
             embedSrc = api.proxyUrl + '/trailer-embed?v=' + encodeURIComponent(cleanId) +
                 (altIds.length > 0 ? ('&alts=' + encodeURIComponent(altIds.join(','))) : '') +
                 (activeTrailerSearchQuery ? ('&q=' + encodeURIComponent(activeTrailerSearchQuery)) : '') +
+                (isGlassUi ? '&ui=glass' : '') +
                 '&title=' + encodeURIComponent(String(itemTitle || 'Official Trailer'));
         } else {
             embedSrc = 'https://www.youtube.com/embed/' + encodeURIComponent(cleanId) +
@@ -2687,6 +2692,7 @@
             var mkStrip = function(sid) {
                 var st = document.createElement('div');
                 st.id = sid;
+                st.className = 'trailer-dim-strip';
                 st.style.cssText = 'position:absolute;background:rgba(0,0,0,0.78);pointer-events:none;';
                 dimEl.appendChild(st);
                 return st;
@@ -2848,7 +2854,7 @@
             return;
         }
         if (wrapEl) {
-            wrapEl.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;width:100%;height:100%;background:#04070f;color:#93c5fd;font-size:18px;font-weight:700;">🎬 Searching Official Trailer for ' + String(displayTitle || '').replace(/</g, '&lt;') + '...</div>';
+            wrapEl.innerHTML = '<div class="trailer-loading-box"><div class="trailer-loading-card">🎬 Searching Official Trailer for ' + String(displayTitle || '').replace(/</g, '&lt;') + '...</div></div>';
         }
         var resolveProm = resolveYoutubeTrailerIdForItem(item);
         activeTrailerResolvePromise = resolveProm;

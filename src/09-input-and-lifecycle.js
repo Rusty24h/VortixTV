@@ -1553,7 +1553,6 @@
                         setOverlayVisible(true);
                     }
                 } else if (isInfo) {
-                    updateOsdStreamTelemetry();
                     showOSD(formatOsdTitle(currentPlayingItem), isPlayingCatchup ? 'CATCH-UP' : (isPlayingVod ? 'VOD' : 'LIVE'));
                 } else if (isGuide) {
                     openEpgModal(currentPlayingItem);
@@ -1569,10 +1568,17 @@
                     scrubVodByOffset(600000, { stepMs: 600000, debounceMs: 750, statusLabel: 'FWD 10m' });
                 } else if (isChDown && (isPlayingVod || isPlayingCatchup)) {
                     scrubVodByOffset(-600000, { stepMs: 600000, debounceMs: 750, statusLabel: 'REW 10m' });
-                } else if ((isUp || isChUp || isMediaNext) && !isPlayingVod && !isPlayingCatchup) {
-                    stepFullscreenLiveChannel(1);
-                } else if ((isDown || isChDown || isMediaPrev) && !isPlayingVod && !isPlayingCatchup) {
-                    stepFullscreenLiveChannel(-1);
+                } else if ((isUp || isDown || isChUp || isChDown || isMediaNext || isMediaPrev) && !isPlayingVod && !isPlayingCatchup) {
+                    var liveVertAct = (typeof resolveLiveTvDpadVerticalAction === 'function')
+                        ? resolveLiveTvDpadVerticalAction({ isUp: isUp, isDown: isDown, isChUp: isChUp, isChDown: isChDown, isMediaNext: isMediaNext, isMediaPrev: isMediaPrev })
+                        : ((isUp || isChUp || isMediaNext) ? 'channel_up' : 'channel_down');
+                    if (liveVertAct === 'show_info') {
+                        showOSD(formatOsdTitle(currentPlayingItem), 'LIVE', undefined, undefined, undefined, { deferTelemetry: Boolean(e && e.repeat) });
+                    } else if (liveVertAct === 'channel_up') {
+                        stepFullscreenLiveChannel(1);
+                    } else if (liveVertAct === 'channel_down') {
+                        stepFullscreenLiveChannel(-1);
+                    }
                 } else if (isRed) {
                     cycleAudioTrack();
                 } else if (isGreen) {
@@ -1600,7 +1606,6 @@
             }
             if (isInfo && currentPlayingItem) {
                 setOverlayVisible(false);
-                updateOsdStreamTelemetry();
                 showOSD(formatOsdTitle(currentPlayingItem), isPlayingCatchup ? 'CATCH-UP' : (isPlayingVod ? 'VOD' : 'LIVE'));
                 return;
             }
@@ -2595,6 +2600,19 @@
                 if (typeof syncSecondaryDualSubtitleTrack === 'function') {
                     syncSecondaryDualSubtitleTrack();
                 }
+                if (typeof applyCurrentAspectRatioToPlayers === 'function') {
+                    applyCurrentAspectRatioToPlayers();
+                }
+            });
+            shakaVideoEl.addEventListener('loadedmetadata', function() {
+                if (typeof applyCurrentAspectRatioToPlayers === 'function') {
+                    applyCurrentAspectRatioToPlayers();
+                }
+            });
+            shakaVideoEl.addEventListener('resize', function() {
+                if (typeof applyCurrentAspectRatioToPlayers === 'function') {
+                    applyCurrentAspectRatioToPlayers();
+                }
             });
         }
         renderLanguagePickerGrid(false);
@@ -2719,7 +2737,7 @@
             applySubtitleAppearance: applySubtitleAppearance
         };
         window.__tizenIptvApp = {
-            version: '2.3.3',
+            version: '2.3.4',
             toggleStatsHud: toggleStatsHud,
             openSyncCodeModal: openSyncCodeModal,
             closeSyncCodeModal: closeSyncCodeModal,

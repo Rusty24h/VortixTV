@@ -1090,6 +1090,164 @@
         }
     }
 
+    function normalizeAspectCycleModesPref(rawMode) {
+        var m = String(rawMode || '').trim().toLowerCase();
+        if (m === 'basic' || m === 'ratios' || m === 'sizes' || m === 'all') {
+            return m;
+        }
+        return 'all';
+    }
+    function applyAspectCycleModesSelection(rawMode, silent) {
+        var modePref = normalizeAspectCycleModesPref(rawMode);
+        aspectCycleModesPref = modePref;
+        safeSetStorage('cfg_aspect_cycle_modes', aspectCycleModesPref);
+        if (!silent && typeof showToast === 'function') {
+            var modeLabel = modePref === 'basic'
+                ? 'Classic Only (Fit, Fill, Zoom)'
+                : (modePref === 'ratios'
+                    ? 'Aspect Ratios (4:3, 14:9, 21:9)'
+                    : (modePref === 'sizes' ? 'Fit + Small Sizes (85%, 75%, 60%)' : 'All Modes (4:3, 14:9, 21:9, 85%, 75%, 60%)'));
+            showToast('📐 Fit / Aspect Presets: ' + modeLabel);
+        }
+        return aspectCycleModesPref;
+    }
+    function normalizeDpadLiveActionPref(rawMode) {
+        return String(rawMode || '').trim().toLowerCase() === 'show_info' ? 'show_info' : 'switch_channel';
+    }
+    function applyDpadLiveActionSelection(rawMode, silent) {
+        var modePref = normalizeDpadLiveActionPref(rawMode);
+        dpadLiveActionPref = modePref;
+        safeSetStorage('cfg_dpad_live_action', dpadLiveActionPref);
+        if (!silent && typeof showToast === 'function') {
+            var modeLabel = modePref === 'show_info'
+                ? 'Show Channel Info Only (CH+/CH- to Switch)'
+                : 'Switch Channel (Default)';
+            showToast('📺 D-Pad Up/Down: ' + modeLabel);
+        }
+        return dpadLiveActionPref;
+    }
+    function resolveLiveTvDpadVerticalAction(opts) {
+        var o = opts || {};
+        // Dedicated Channel Up/Down and Media Next/Prev ALWAYS switch channels
+        if (o.isChUp || o.isMediaNext) {
+            return 'channel_up';
+        }
+        if (o.isChDown || o.isMediaPrev) {
+            return 'channel_down';
+        }
+        if (o.isUp || o.isDown) {
+            var pref = normalizeDpadLiveActionPref(
+                o.pref !== undefined
+                    ? o.pref
+                    : (typeof dpadLiveActionPref !== 'undefined' ? dpadLiveActionPref : (typeof localStorage !== 'undefined' && localStorage ? localStorage.getItem('cfg_dpad_live_action') : 'switch_channel'))
+            );
+            if (pref === 'show_info') {
+                return 'show_info';
+            }
+            return o.isUp ? 'channel_up' : 'channel_down';
+        }
+        return 'none';
+    }
+    function shouldSkipAvPlayOsdTelemetryIpc(opts) {
+        var o = opts || {};
+        if (o.prepareInFlight || o.zapPending || o.bufferingActive) { return true; }
+        if (!o.osdVisible && !o.statsHudOpen) { return true; }
+        var minGapMs = o.isLive4k ? 2500 : 900;
+        if (o.lastIpcAt > 0 && o.nowMs > 0 && (o.nowMs - o.lastIpcAt) < minGapMs) { return true; }
+        return false;
+    }
+    function isAvPlayOsdTelemetryIpcBlockedNow(nowMs, lastIpcAt) {
+        return shouldSkipAvPlayOsdTelemetryIpc({
+            prepareInFlight: Boolean(typeof avplayPrepareInFlight !== 'undefined' && avplayPrepareInFlight),
+            zapPending: Boolean(typeof zapTimeout !== 'undefined' && zapTimeout),
+            bufferingActive: Boolean(typeof avplayBufferingActive !== 'undefined' && avplayBufferingActive),
+            osdVisible: Boolean(osdBar && osdBar.classList && osdBar.classList.contains('visible')),
+            statsHudOpen: Boolean(typeof statsHudOpen !== 'undefined' && statsHudOpen),
+            isLive4k: Boolean(!isPlayingVod && !isPlayingCatchup && currentPlayingItem && typeof isLikely4kContent === 'function' && isLikely4kContent(currentPlayingItem, currentPlaybackRawUrl || '')),
+            lastIpcAt: Number(lastIpcAt || 0),
+            nowMs: Number(nowMs || 0)
+        });
+    }
+    try {
+        window.__vortixOsdGuard = { shouldSkipAvPlayOsdTelemetryIpc: shouldSkipAvPlayOsdTelemetryIpc };
+    } catch (eExposeOsdGuard) {}
+    function getAspectRatioCycleSequence(cyclePref) {
+        var pref = normalizeAspectCycleModesPref(
+            cyclePref !== undefined
+                ? cyclePref
+                : (typeof aspectCycleModesPref !== 'undefined' ? aspectCycleModesPref : (typeof localStorage !== 'undefined' && localStorage ? localStorage.getItem('cfg_aspect_cycle_modes') : 'all'))
+        );
+        if (pref === 'basic') {
+            return [
+                'PLAYER_DISPLAY_MODE_LETTER_BOX',
+                'PLAYER_DISPLAY_MODE_FULL_SCREEN',
+                'PLAYER_DISPLAY_MODE_ZOOM'
+            ];
+        }
+        if (pref === 'ratios') {
+            return [
+                'PLAYER_DISPLAY_MODE_LETTER_BOX',
+                'PLAYER_DISPLAY_MODE_FULL_SCREEN',
+                'PLAYER_DISPLAY_MODE_ZOOM',
+                'VORTIX_ASPECT_4_3',
+                'VORTIX_ASPECT_14_9',
+                'VORTIX_ASPECT_21_9'
+            ];
+        }
+        if (pref === 'sizes') {
+            return [
+                'PLAYER_DISPLAY_MODE_LETTER_BOX',
+                'PLAYER_DISPLAY_MODE_FULL_SCREEN',
+                'PLAYER_DISPLAY_MODE_ZOOM',
+                'VORTIX_ASPECT_SMALL_85',
+                'VORTIX_ASPECT_SMALL_75',
+                'VORTIX_ASPECT_SMALL_60'
+            ];
+        }
+        return [
+            'PLAYER_DISPLAY_MODE_LETTER_BOX',
+            'PLAYER_DISPLAY_MODE_FULL_SCREEN',
+            'PLAYER_DISPLAY_MODE_ZOOM',
+            'VORTIX_ASPECT_4_3',
+            'VORTIX_ASPECT_14_9',
+            'VORTIX_ASPECT_21_9',
+            'VORTIX_ASPECT_SMALL_85',
+            'VORTIX_ASPECT_SMALL_75',
+            'VORTIX_ASPECT_SMALL_60'
+        ];
+    }
+    function resolveAspectFrameRect(aspectMode, screenW, screenH) {
+        var mode = String(aspectMode || '');
+        var sw = Number(screenW) > 0 ? Number(screenW) : 1920;
+        var sh = Number(screenH) > 0 ? Number(screenH) : 1080;
+        var sx = sw / 1920;
+        var sy = sh / 1080;
+        var spec = null;
+        if (mode === 'VORTIX_ASPECT_4_3') {
+            spec = { x: 240, y: 0, width: 1440, height: 1080 };
+        } else if (mode === 'VORTIX_ASPECT_14_9') {
+            spec = { x: 120, y: 0, width: 1680, height: 1080 };
+        } else if (mode === 'VORTIX_ASPECT_21_9') {
+            spec = { x: 0, y: 128, width: 1920, height: 824 };
+        } else if (mode === 'VORTIX_ASPECT_SMALL_85') {
+            spec = { x: 144, y: 80, width: 1632, height: 920 };
+        } else if (mode === 'VORTIX_ASPECT_SMALL_75') {
+            spec = { x: 240, y: 136, width: 1440, height: 808 };
+        } else if (mode === 'VORTIX_ASPECT_SMALL_60') {
+            spec = { x: 384, y: 216, width: 1152, height: 648 };
+        }
+        if (!spec) {
+            return null;
+        }
+        var alignFn = (typeof alignRectCoordToStep === 'function')
+            ? alignRectCoordToStep
+            : function(v, step) { var s = step > 1 ? step : 1; return Math.round(Math.round(v) / s) * s; };
+        var rw = Math.max(128, alignFn(spec.width * sx, 16));
+        var rh = Math.max(72, alignFn(spec.height * sy, 8));
+        var rx = Math.max(0, alignFn(((sw - rw) / 2), 8));
+        var ry = Math.max(0, alignFn(((sh - rh) / 2), 4));
+        return { x: rx, y: ry, width: rw, height: rh, mode: 'aspect_framed' };
+    }
     function getAspectRatioDisplayLabel(mode) {
         if (mode === 'PLAYER_DISPLAY_MODE_FULL_SCREEN') {
             return '16:9 Stretch';
@@ -1097,46 +1255,147 @@
         if (mode === 'PLAYER_DISPLAY_MODE_ZOOM') {
             return 'Zoom / Crop';
         }
+        if (mode === 'VORTIX_ASPECT_4_3') {
+            return '4:3 Classic';
+        }
+        if (mode === 'VORTIX_ASPECT_14_9') {
+            return '14:9 Broadcast';
+        }
+        if (mode === 'VORTIX_ASPECT_21_9') {
+            return '21:9 Cinema';
+        }
+        if (mode === 'VORTIX_ASPECT_SMALL_85') {
+            return 'Small (85%)';
+        }
+        if (mode === 'VORTIX_ASPECT_SMALL_75') {
+            return 'Small (75%)';
+        }
+        if (mode === 'VORTIX_ASPECT_SMALL_60') {
+            return 'Mini (60%)';
+        }
         return 'Original Aspect';
+    }
+    function getAspectRatioOsdShortLabel(mode) {
+        if (mode === 'PLAYER_DISPLAY_MODE_FULL_SCREEN') {
+            return (typeof tr === 'function') ? tr('osd_aspect_fill', null, 'Fill') : 'Fill';
+        }
+        if (mode === 'PLAYER_DISPLAY_MODE_ZOOM') {
+            return 'Zoom';
+        }
+        if (mode === 'VORTIX_ASPECT_4_3') { return '4:3'; }
+        if (mode === 'VORTIX_ASPECT_14_9') { return '14:9'; }
+        if (mode === 'VORTIX_ASPECT_21_9') { return '21:9'; }
+        if (mode === 'VORTIX_ASPECT_SMALL_85') { return '85%'; }
+        if (mode === 'VORTIX_ASPECT_SMALL_75') { return '75%'; }
+        if (mode === 'VORTIX_ASPECT_SMALL_60') { return '60%'; }
+        return (typeof tr === 'function') ? tr('osd_aspect_fit', null, 'Fit') : 'Fit';
+    }
+    function resolveShakaVideoZoomPlan(aspectMode, videoWidth, videoHeight, isMiniPip) {
+        if (isMiniPip) {
+            return { stretch: false, zoom: false, overscan: false, scale: 1 };
+        }
+        var mode = String(aspectMode || 'PLAYER_DISPLAY_MODE_LETTER_BOX');
+        if (mode === 'PLAYER_DISPLAY_MODE_FULL_SCREEN') {
+            return { stretch: true, zoom: false, overscan: false, scale: 1 };
+        }
+        if (mode === 'PLAYER_DISPLAY_MODE_ZOOM') {
+            var w = Number(videoWidth) || 0;
+            var h = Number(videoHeight) || 0;
+            var ar = (w > 0 && h > 0) ? (w / h) : 0;
+            // True non-16:9 streams (4:3, 5:4, 21:9/2.39:1) crop cleanly via object-fit: cover.
+            // 16:9 streams (1.65..1.90) or unknown metadata often carry baked-in black bars,
+            // so apply a 1.33x centered overscan crop to remove hardcoded letterbox/pillarbox bars.
+            var needsOverscan = !(ar > 0 && (ar < 1.65 || ar > 1.90));
+            return {
+                stretch: false,
+                zoom: true,
+                overscan: needsOverscan,
+                scale: needsOverscan ? 1.33 : 1
+            };
+        }
+        if (mode === 'VORTIX_ASPECT_4_3') {
+            return { stretch: false, zoom: false, overscan: false, scale: 1, presetClass: 'aspect-4-3' };
+        }
+        if (mode === 'VORTIX_ASPECT_14_9') {
+            return { stretch: false, zoom: false, overscan: false, scale: 1, presetClass: 'aspect-14-9' };
+        }
+        if (mode === 'VORTIX_ASPECT_21_9') {
+            return { stretch: false, zoom: false, overscan: false, scale: 1, presetClass: 'aspect-21-9' };
+        }
+        if (mode === 'VORTIX_ASPECT_SMALL_85') {
+            return { stretch: false, zoom: false, overscan: false, scale: 0.85, presetClass: 'aspect-small-85' };
+        }
+        if (mode === 'VORTIX_ASPECT_SMALL_75') {
+            return { stretch: false, zoom: false, overscan: false, scale: 0.75, presetClass: 'aspect-small-75' };
+        }
+        if (mode === 'VORTIX_ASPECT_SMALL_60') {
+            return { stretch: false, zoom: false, overscan: false, scale: 0.60, presetClass: 'aspect-small-60' };
+        }
+        return { stretch: false, zoom: false, overscan: false, scale: 1 };
+    }
+    function syncShakaAspectClasses() {
+        if (!shakaVideoEl || !shakaVideoEl.classList) {
+            return;
+        }
+        var isMiniPip = Boolean(
+            shakaVideoEl.classList.contains('guide-mini-pip') ||
+            shakaVideoEl.classList.contains('epg-mini-docked')
+        );
+        var zoomPlan = (typeof resolveShakaVideoZoomPlan === 'function')
+            ? resolveShakaVideoZoomPlan(currentAspect, shakaVideoEl.videoWidth, shakaVideoEl.videoHeight, isMiniPip)
+            : {
+                stretch: !isMiniPip && currentAspect === 'PLAYER_DISPLAY_MODE_FULL_SCREEN',
+                zoom: !isMiniPip && currentAspect === 'PLAYER_DISPLAY_MODE_ZOOM',
+                overscan: !isMiniPip && currentAspect === 'PLAYER_DISPLAY_MODE_ZOOM',
+                scale: (!isMiniPip && currentAspect === 'PLAYER_DISPLAY_MODE_ZOOM') ? 1.33 : 1
+            };
+        shakaVideoEl.classList.toggle('stretch', Boolean(zoomPlan.stretch));
+        shakaVideoEl.classList.toggle('zoom', Boolean(zoomPlan.zoom));
+        shakaVideoEl.classList.toggle('zoom-overscan', Boolean(zoomPlan.overscan));
+        var activePreset = zoomPlan.presetClass || '';
+        var presetClasses = [
+            'aspect-4-3',
+            'aspect-14-9',
+            'aspect-21-9',
+            'aspect-small-85',
+            'aspect-small-75',
+            'aspect-small-60'
+        ];
+        for (var pi = 0; pi < presetClasses.length; pi++) {
+            var pCls = presetClasses[pi];
+            shakaVideoEl.classList.toggle(pCls, Boolean(activePreset && activePreset === pCls));
+        }
     }
     function applyCurrentAspectRatioToPlayers() {
         try {
-            if (shakaVideoEl && shakaVideoEl.classList) {
-                shakaVideoEl.classList.remove('stretch');
-                shakaVideoEl.classList.remove('zoom');
-                if (currentAspect === 'PLAYER_DISPLAY_MODE_FULL_SCREEN') {
-                    shakaVideoEl.classList.add('stretch');
-                } else if (currentAspect === 'PLAYER_DISPLAY_MODE_ZOOM') {
-                    shakaVideoEl.classList.add('zoom');
-                }
-            }
+            syncShakaAspectClasses();
             if (activePlaybackBackend !== 'shaka' && typeof webapis !== 'undefined' && webapis.avplay && typeof webapis.avplay.setDisplayMethod === 'function') {
-                var targetRect = computeCurrentTargetAvPlayRect();
-                setAvPlayDisplayMethodSafely(targetRect);
-                if (typeof webapis.avplay.setDisplayRect === 'function') {
-                    var avState = 'READY';
-                    try {
-                        if (typeof webapis.avplay.getState === 'function') {
-                            avState = String(webapis.avplay.getState() || 'NONE').toUpperCase();
-                        }
-                    } catch (eAspState) {}
-                    if (avState === 'IDLE' || avState === 'READY' || avState === 'PLAYING' || avState === 'PAUSED') {
+                if (typeof applyAvPlayDisplayRect === 'function') {
+                    applyAvPlayDisplayRect(null, false, { forceDisplayMethod: true, forceRect: true, skipReopen: true });
+                } else {
+                    var targetRect = computeCurrentTargetAvPlayRect();
+                    setAvPlayDisplayMethodSafely(targetRect);
+                    if (typeof webapis.avplay.setDisplayRect === 'function') {
+                        var avState = 'READY';
                         try {
-                            webapis.avplay.setDisplayRect(targetRect.x, targetRect.y, targetRect.width, targetRect.height);
-                        } catch (eAspRect) {}
+                            if (typeof webapis.avplay.getState === 'function') {
+                                avState = String(webapis.avplay.getState() || 'NONE').toUpperCase();
+                            }
+                        } catch (eAspState) {}
+                        if (avState === 'IDLE' || avState === 'READY' || avState === 'PLAYING' || avState === 'PAUSED') {
+                            try {
+                                webapis.avplay.setDisplayRect(targetRect.x, targetRect.y, targetRect.width, targetRect.height);
+                            } catch (eAspRect) {}
+                        }
                     }
                 }
             }
         } catch (ex) {}
     }
     function toggleAspectRatio() {
-        if (currentAspect === 'PLAYER_DISPLAY_MODE_LETTER_BOX') {
-            currentAspect = 'PLAYER_DISPLAY_MODE_FULL_SCREEN';
-        } else if (currentAspect === 'PLAYER_DISPLAY_MODE_FULL_SCREEN') {
-            currentAspect = 'PLAYER_DISPLAY_MODE_ZOOM';
-        } else {
-            currentAspect = 'PLAYER_DISPLAY_MODE_LETTER_BOX';
-        }
+        var seq = getAspectRatioCycleSequence();
+        var curIdx = seq.indexOf(currentAspect);
+        currentAspect = seq[(curIdx >= 0 ? curIdx + 1 : 0) % seq.length];
         applyCurrentAspectRatioToPlayers();
         if (currentPlayingItem) {
             saveItemMediaPrefPatch(currentPlayingItem, { aspect: currentAspect });
@@ -1149,6 +1408,9 @@
             safeSetStorage('cfg_default_aspect', currentAspect);
         }
         var label = getAspectRatioDisplayLabel(currentAspect);
+        if (typeof syncOsdQuickActions === 'function') {
+            syncOsdQuickActions();
+        }
         showOSD(formatOsdTitle(currentPlayingItem), label);
         showToast('📐 Aspect: ' + label + (currentPlayingItem ? ' (Saved)' : ''));
         if (typeof refreshStatsHudIfVisible === 'function') {
@@ -2807,7 +3069,7 @@
         var surfStatus = tr('osd_surfing_status', null, 'SURFING \u2022 OK TO TUNE');
         showOSD(formatOsdTitle(targetCh), surfStatus, zapNowTxt, zapNextTxt, targetCh, {
             surfing: true,
-            deferLogo: pendingZapRapidCount >= 2 || Boolean(zapTimeout)
+            deferLogo: true
         });
         if (zapTimeout) {
             clearTimeout(zapTimeout);
@@ -4181,20 +4443,41 @@
             ? normalizeUiEffectsMode(localStorage.getItem('cfg_ui_effects'))
             : (String(localStorage.getItem('cfg_ui_effects') || '').toLowerCase() === 'lite' ? 'lite' : 'full');
         var isLiveBg = isPlaybackHealthy && currentPlayingItem;
-        var isTrailerOpen = Boolean(document.body && document.body.classList && document.body.classList.contains('trailer-open'));
+        var hasBodyCls = function(cls) {
+            if (typeof document === 'undefined' || !document.body) {
+                return false;
+            }
+            if (document.body.classList && typeof document.body.classList.contains === 'function') {
+                return document.body.classList.contains(cls);
+            }
+            return (' ' + String(document.body.className || '') + ' ').indexOf(' ' + cls + ' ') !== -1;
+        };
+        var isTrailerOpen = hasBodyCls('trailer-open');
         var isRtlUi = Boolean(
             typeof window !== 'undefined' &&
             window.VortixI18n &&
             typeof window.VortixI18n.isRtl === 'function' &&
             window.VortixI18n.isRtl(window.VortixI18n.getLang())
         );
-        var isEpgMiniActive = Boolean(typeof document !== 'undefined' && document.body && document.body.classList && document.body.classList.contains('epg-mini-active'));
+        var isEpgMiniActive = hasBodyCls('epg-mini-active');
+        var isVodBrowse = hasBodyCls('vod-browse-mode');
+        var isCinemaGrid = hasBodyCls('cinema-grid-active');
+        var isVodDetailsOpen = hasBodyCls('vod-details-open');
+        var isGuideOverlayTrans = hasBodyCls('guide-overlay-transparent');
+        var isGuidePipActive = hasBodyCls('guide-pip-active');
+        var isGuidePipAvplay = hasBodyCls('guide-pip-avplay');
         var isErrBg = Boolean((typeof uiVisible === 'undefined' || !uiVisible) && typeof hasActivePlaybackError !== 'undefined' && hasActivePlaybackError && !isPlaybackHealthy);
         document.body.className = 'theme-' + clean +
             ' ui-font-' + uiFont +
             (uiStyle === 'liquid_glass' ? ' ui-liquid-glass' : '') +
             (settingsOpen ? ' settings-section-active' : '') +
             (typeof homeHubOpen !== 'undefined' && homeHubOpen ? ' home-hub-active' : '') +
+            (isVodBrowse ? ' vod-browse-mode' : '') +
+            (isCinemaGrid ? ' cinema-grid-active' : '') +
+            (isVodDetailsOpen ? ' vod-details-open' : '') +
+            (isGuideOverlayTrans ? ' guide-overlay-transparent' : '') +
+            (isGuidePipActive ? ' guide-pip-active' : '') +
+            (isGuidePipAvplay ? ' guide-pip-avplay' : '') +
             (isLiveBg ? ' playing-live' : '') +
             (isErrBg ? ' playback-error-bg' : '') +
             (uiEffects === 'lite' ? ' ui-lite-effects tizen-legacy-perf' : '') +
