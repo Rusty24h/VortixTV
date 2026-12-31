@@ -10803,17 +10803,6 @@ body.ui-liquid-glass .watchlist-autotune-banner {
     -webkit-backdrop-filter: blur(30px) saturate(200%);
     backdrop-filter: blur(30px) saturate(200%);
 }
-/* Samsung Tizen 4K / High-Bitrate OSD Stability: hardware AVPlay punch-through sits underneath WebKit
-   so backdrop-filter blur(32px) over fullscreen live video cannot blur video pixels and only spikes GPU FBO/CMA RAM during fast surfing. */
-body.ui-liquid-glass.playing-live #osd-bar,
-body.ui-liquid-glass.playing-live #mini-zap-drawer,
-body.ui-liquid-glass.playing-live #vortixtv-toast,
-body.ui-liquid-glass.playing-live #num-osd,
-body.ui-liquid-glass.playing-live #stats-hud-overlay {
-    -webkit-backdrop-filter: none !important;
-    backdrop-filter: none !important;
-    background: linear-gradient(162deg, rgba(32, 48, 82, 0.88) 0%, rgba(16, 26, 48, 0.90) 42%, rgba(9, 14, 28, 0.93) 100%);
-}
 body.ui-liquid-glass .trailer-dim-strip {
     background: rgba(6, 11, 24, 0.56) !important;
     -webkit-backdrop-filter: blur(12px) saturate(145%);
