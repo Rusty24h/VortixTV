@@ -4336,7 +4336,7 @@ function fetchUrlBufferSafe(targetUrl, opts, callback, redirectsLeft) {
         }
         var mod = safeTarget.protocol === 'https:' ? https : http;
         var reqHdrs = {
-            'User-Agent': String(options.userAgent || 'VortixTV/2.3.3'),
+            'User-Agent': String(options.userAgent || 'VortixTV/2.3.4'),
             'Accept': String(options.accept || '*/*'),
             'Accept-Encoding': 'gzip, deflate'
         };
@@ -4454,7 +4454,7 @@ function buildRemoteSetupHtml(endpointUrl) {
         '<meta name="color-scheme" content="dark">',
         '<meta name="apple-mobile-web-app-capable" content="yes">',
         '<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">',
-        '<title>VortixTV v2.3.3 Companion Setup &amp; Backup</title>',
+        '<title>VortixTV v2.3.4 Companion Setup &amp; Backup</title>',
         '<style>',
         ':root{color-scheme:dark;--bg:#070b14;--surface:#0e1526;--surface2:#131c31;--line:rgba(148,163,184,0.16);--line-strong:rgba(148,163,184,0.28);--accent:#38bdf8;--brand:#2563eb;--brand-hover:#3b82f6;--ok:#10b981;--warn:#f59e0b;--bad:#ef4444;--text:#f8fafc;--muted:#94a3b8;}',
         '*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}',
@@ -4552,7 +4552,7 @@ function buildRemoteSetupHtml(endpointUrl) {
         '</style></head><body><div class="wrap">',
         '<header class="hero"><div class="hero-top">',
         '<div class="brand">Vortix<span>TV</span> Companion</div>',
-        '<span class="ver-meta">v2.3.3 &middot; ' + safeEndpointText + '</span>',
+        '<span class="ver-meta">v2.3.4 &middot; ' + safeEndpointText + '</span>',
         '</div><p class="hero-sub">Control your TV with a live touch remote, type instant searches, switch channels, and manage portals, subtitles, and backups over Wi-Fi.</p></header>',
         '<section class="pin-bar" aria-label="TV Pairing PIN">',
         '<div class="pin-left"><span class="pin-label">4-Digit TV Pairing PIN</span>',
@@ -10022,7 +10022,7 @@ function startProxyServer(port) {
         }
         if (req.url === '/health' || req.url === '/ping' || req.headers['x-stalker-ping'] === '1') {
             res.writeHead(200, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ status: 'ok', version: '2.3.3', port: activeListenPort, cachedPortals: Object.keys(endpointCache).length }));
+            res.end(JSON.stringify({ status: 'ok', version: '2.3.4', port: activeListenPort, cachedPortals: Object.keys(endpointCache).length }));
             return;
         }
         var parsedUrl = url.parse(req.url, true);
@@ -11875,7 +11875,7 @@ function startProxyServer(port) {
                     method: 'POST',
                     maxBytes: 65536,
                     timeoutMs: 8000,
-                    userAgent: 'VortixTV v2.3.3',
+                    userAgent: 'VortixTV v2.3.4',
                     headers: { 'Api-Key': apiKey, 'Content-Type': 'application/json', 'Accept': 'application/json' },
                     bodyText: JSON.stringify({ username: username, password: password })
                 }, function(lErr, lRes) {
@@ -11942,7 +11942,7 @@ function startProxyServer(port) {
                     fetchUrlBufferSafe('https://opensubtitles-v3.strem.io/subtitles/' + stremPath, {
                         maxBytes: 2097152,
                         timeoutMs: 9000,
-                        userAgent: 'VortixTV/2.3.3',
+                        userAgent: 'VortixTV/2.3.4',
                         headers: { 'Accept': 'application/json' }
                     }, function(sErr, sRes) {
                         if (sErr || !sRes || sRes.statusCode >= 400) {
@@ -11997,7 +11997,7 @@ function startProxyServer(port) {
                     fetchUrlBufferSafe(cmUrl, {
                         maxBytes: 1048576,
                         timeoutMs: 7000,
-                        userAgent: 'VortixTV/2.3.3',
+                        userAgent: 'VortixTV/2.3.4',
                         headers: { 'Accept': 'application/json' }
                     }, function(cErr, cRes) {
                         var pickedImdb = '';
@@ -12056,7 +12056,7 @@ function startProxyServer(port) {
                 fetchUrlBufferSafe(v1Url, {
                     maxBytes: 1048576,
                     timeoutMs: 7000,
-                    userAgent: 'VortixTV v2.3.3',
+                    userAgent: 'VortixTV v2.3.4',
                     headers: v1Hdrs
                 }, function(osErr, osRes) {
                     if (osErr || !osRes || osRes.statusCode >= 400) {
@@ -12118,7 +12118,7 @@ function startProxyServer(port) {
                     method: 'POST',
                     maxBytes: 262144,
                     timeoutMs: 8000,
-                    userAgent: 'VortixTV v2.3.3',
+                    userAgent: 'VortixTV v2.3.4',
                     headers: dlHeaders,
                     bodyText: JSON.stringify({ file_id: Number(dlFileId) })
                 }, function(dlLinkErr, dlLinkRes) {
@@ -12158,7 +12158,7 @@ function startProxyServer(port) {
                             res.end(JSON.stringify({ ok: false, error: 'Missing subtitle download link' }));
                             return;
                         }
-                        fetchUrlBufferSafe(String(linkJson.link), { maxBytes: 5242880, timeoutMs: 8000, userAgent: 'VortixTV v2.3.3' }, function(fErr, fRes) {
+                        fetchUrlBufferSafe(String(linkJson.link), { maxBytes: 5242880, timeoutMs: 8000, userAgent: 'VortixTV v2.3.4' }, function(fErr, fRes) {
                             if (fErr || !fRes || fRes.statusCode >= 400) {
                                 res.writeHead(502, { 'Content-Type': 'application/json' });
                                 res.end(JSON.stringify({ ok: false, error: fErr ? fErr.message : ('Download failed HTTP ' + (fRes ? fRes.statusCode : 0)) }));
@@ -12178,7 +12178,7 @@ function startProxyServer(port) {
                 res.end(JSON.stringify({ ok: false, error: 'Missing direct subtitle download URL or OpenSubtitles API key' }));
                 return;
             }
-            fetchUrlBufferSafe(dlTarget, { maxBytes: 5242880, timeoutMs: 8000, userAgent: 'VortixTV/2.3.3' }, function(sErr, sRes) {
+            fetchUrlBufferSafe(dlTarget, { maxBytes: 5242880, timeoutMs: 8000, userAgent: 'VortixTV/2.3.4' }, function(sErr, sRes) {
                 if (sErr || !sRes || sRes.statusCode >= 400) {
                     res.writeHead(502, { 'Content-Type': 'application/json' });
                     res.end(JSON.stringify({ ok: false, error: sErr ? sErr.message : ('HTTP ' + (sRes ? sRes.statusCode : 0)) }));
@@ -13639,6 +13639,7 @@ function startProxyServer(port) {
             var embedAltsRaw = String((parsedUrl.query && parsedUrl.query.alts) || '').trim();
             var embedTitle = String((parsedUrl.query && parsedUrl.query.title) || 'Official Trailer').slice(0, 120);
             var embedQuery = String((parsedUrl.query && parsedUrl.query.q) || '').trim().slice(0, 140);
+            var embedUiGlass = String((parsedUrl.query && parsedUrl.query.ui) || '').trim().toLowerCase() === 'glass';
             if (!/^[a-zA-Z0-9_-]{11}$/.test(embedVid)) {
                 res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
                 res.end('<!DOCTYPE html><html><body style="background:#04070f;color:#e2e8f0;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;"><div>Invalid trailer video ID. Press GREEN to search in Samsung YouTube TV App.</div></body></html>');
@@ -13662,20 +13663,28 @@ function startProxyServer(port) {
                 '#player-wrap{position:relative;}' +
                 '#fallback-msg{display:none;position:absolute;top:0;right:0;bottom:0;left:0;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:32px;background:#070b14;box-sizing:border-box;}' +
                 '#fallback-msg.visible{display:flex;}' +
+                '.fb-card{display:flex;flex-direction:column;align-items:center;justify-content:center;max-width:680px;box-sizing:border-box;}' +
                 '.title{font-size:22px;font-weight:700;margin-bottom:10px;color:#f8fafc;}' +
                 '.sub{font-size:16px;color:#94a3b8;max-width:620px;line-height:1.5;margin-bottom:18px;}' +
                 '.fb-actions{display:flex;justify-content:center;flex-wrap:wrap;}' +
                 '.fb-btn{cursor:pointer;border:1px solid #334155;background:#1e293b;color:#f8fafc;padding:10px 18px;border-radius:8px;font-size:15px;font-weight:700;margin:0 6px 8px 6px;}' +
-                '.fb-btn.primary{background:#15803d;border-color:#22c55e;}</style></head><body>' +
+                '.fb-btn.primary{background:#15803d;border-color:#22c55e;}' +
+                'body.ui-glass #fallback-msg{background:radial-gradient(ellipse 76% 64% at 50% 22%,rgba(96,165,250,0.24) 0%,transparent 62%),radial-gradient(ellipse 68% 58% at 84% 82%,rgba(99,102,241,0.18) 0%,transparent 60%),linear-gradient(160deg,rgba(14,23,46,0.74) 0%,rgba(6,11,24,0.82) 100%);-webkit-backdrop-filter:blur(26px) saturate(190%);backdrop-filter:blur(26px) saturate(190%);}' +
+                'body.ui-glass .fb-card{padding:32px 38px;border-radius:24px;background:linear-gradient(155deg,rgba(255,255,255,0.18) 0%,rgba(175,208,255,0.08) 42%,rgba(12,20,38,0.62) 100%);border:1px solid rgba(255,255,255,0.32);box-shadow:inset 0 1.5px 0 rgba(255,255,255,0.52),0 24px 60px rgba(0,0,0,0.52);-webkit-backdrop-filter:blur(30px) saturate(200%);backdrop-filter:blur(30px) saturate(200%);}' +
+                'body.ui-glass .title{font-size:24px;letter-spacing:-0.01em;text-shadow:0 2px 14px rgba(0,0,0,0.38);}' +
+                'body.ui-glass .sub{color:rgba(226,232,240,0.88);margin-bottom:22px;}' +
+                'body.ui-glass .fb-btn{border-radius:999px;padding:12px 24px;background:linear-gradient(180deg,rgba(255,255,255,0.20) 0%,rgba(255,255,255,0.06) 100%);border:1px solid rgba(255,255,255,0.34);box-shadow:inset 0 1px 0 rgba(255,255,255,0.44),0 8px 20px rgba(0,0,0,0.30);color:#ffffff;}' +
+                'body.ui-glass .fb-btn.primary{background:linear-gradient(135deg,rgba(255,255,255,0.30) 0%,rgba(34,197,94,0.82) 52%,rgba(21,128,61,0.92) 100%);border-color:rgba(255,255,255,0.58);box-shadow:inset 0 1.5px 0 rgba(255,255,255,0.68),0 10px 26px rgba(16,185,129,0.36);}' +
+                '</style></head><body' + (embedUiGlass ? ' class="ui-glass"' : '') + '>' +
                 '<div id="player-wrap"><iframe id="yt-frame" tabindex="-1" allowtransparency="true" src="https://www.youtube.com/embed/' + encodeURIComponent(allIds[0]) +
                 '?autoplay=1&rel=0&modestbranding=1&playsinline=1&fs=0&enablejsapi=1&origin=' + encodeURIComponent(originHost) +
                 '" title="' + safeTitleHtml + '" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" referrerpolicy="strict-origin-when-cross-origin" style="border:0;width:100%;height:100%;display:block;background:transparent !important;overflow:hidden;"></iframe></div>' +
-                '<div id="fallback-msg"><div class="title">Embedded playback unavailable for this trailer</div>' +
+                '<div id="fallback-msg"><div class="fb-card"><div class="title">Embedded playback unavailable for this trailer</div>' +
                 '<div class="sub" id="fallback-detail">The video owner disabled embedded playback. Press <b>GREEN</b> to launch the Native Samsung YouTube TV App, or <b>BACK</b> to close.</div>' +
                 '<div class="fb-actions"><button type="button" id="fb-btn-green" class="fb-btn primary">Open in YouTube TV App [GREEN]</button>' +
-                '<button type="button" id="fb-btn-back" class="fb-btn">Close [BACK]</button></div></div>' +
+                '<button type="button" id="fb-btn-back" class="fb-btn">Close [BACK]</button></div></div></div>' +
                 '<script>' +
-                'var ids=' + JSON.stringify(allIds) + ';var idx=0;var ytPlayer=null;var searchQ=' + safeEmbedQueryJs + ';var backupTried=false;' +
+                'var ids=' + JSON.stringify(allIds) + ';var idx=0;var ytPlayer=null;var searchQ=' + safeEmbedQueryJs + ';var backupTried=false;var nocookieTried=false;' +
                 'function notifyParentAction(act){try{if(window.parent&&window.parent!==window){window.parent.postMessage({type:"vortix-trailer-key",action:act},"*");}}catch(e){}}' +
                 'function exitEmbedFs(){try{var fs=document.fullscreenElement||document.webkitFullscreenElement;if(fs){if(document.exitFullscreen)document.exitFullscreen();else if(document.webkitExitFullscreen)document.webkitExitFullscreen();}}catch(e){}}' +
                 'document.addEventListener("fullscreenchange",exitEmbedFs,false);document.addEventListener("webkitfullscreenchange",exitEmbedFs,false);' +
@@ -13695,13 +13704,14 @@ function startProxyServer(port) {
                 '  if(d&&errCode){d.innerHTML="YouTube error "+String(errCode)+" (embedding blocked by studio). Press <b>GREEN</b> to watch in the Native Samsung YouTube TV App, or <b>BACK</b> to return.";}' +
                 '  if(m){m.className="visible";}' +
                 '}' +
-                'function loadCandidateAt(nextIdx){' +
-                '  if(ytPlayer&&typeof ytPlayer.loadVideoById==="function"){ytPlayer.loadVideoById(ids[nextIdx]);}' +
-                '  else{var f=document.getElementById("yt-frame");if(f){f.src="https://www.youtube.com/embed/"+encodeURIComponent(ids[nextIdx])+"?autoplay=1&rel=0&modestbranding=1&playsinline=1&fs=0&enablejsapi=1&origin="+encodeURIComponent(' + safeOriginHostJs + ');}}' +
+                'function loadCandidateAt(nextIdx, useNoCookie){' +
+                '  var host=useNoCookie?"https://www.youtube-nocookie.com/embed/":"https://www.youtube.com/embed/";' +
+                '  if(!useNoCookie&&ytPlayer&&typeof ytPlayer.loadVideoById==="function"){ytPlayer.loadVideoById(ids[nextIdx]);}' +
+                '  else{var f=document.getElementById("yt-frame");if(f){f.src=host+encodeURIComponent(ids[nextIdx])+"?autoplay=1&rel=0&modestbranding=1&playsinline=1&fs=0&enablejsapi=1&origin="+encodeURIComponent(' + safeOriginHostJs + ');}}' +
                 '}' +
                 'function tryNextCandidate(errCode){' +
                 '  idx++;' +
-                '  if(idx<ids.length){loadCandidateAt(idx);return;}' +
+                '  if(idx<ids.length){loadCandidateAt(idx,false);return;}' +
                 '  if(!backupTried&&searchQ){' +
                 '    backupTried=true;' +
                 '    try{' +
@@ -13721,15 +13731,17 @@ function startProxyServer(port) {
                 '            }' +
                 '          }catch(eP){}' +
                 '        }' +
-                '        if(added&&idx<ids.length){loadCandidateAt(idx);}' +
+                '        if(added&&idx<ids.length){loadCandidateAt(idx,false);}' +
+                '        else if(!nocookieTried&&ids.length>0){nocookieTried=true;loadCandidateAt(0,true);}' +
                 '        else{showEmbedFallback(errCode);}' +
                 '      };' +
-                '      xhr.ontimeout=function(){showEmbedFallback(errCode);};' +
-                '      xhr.onerror=function(){showEmbedFallback(errCode);};' +
+                '      xhr.ontimeout=function(){if(!nocookieTried&&ids.length>0){nocookieTried=true;loadCandidateAt(0,true);}else{showEmbedFallback(errCode);}};' +
+                '      xhr.onerror=function(){if(!nocookieTried&&ids.length>0){nocookieTried=true;loadCandidateAt(0,true);}else{showEmbedFallback(errCode);}};' +
                 '      xhr.send();' +
                 '      return;' +
                 '    }catch(eX){}' +
                 '  }' +
+                '  if(!nocookieTried&&ids.length>0){nocookieTried=true;loadCandidateAt(0,true);return;}' +
                 '  showEmbedFallback(errCode);' +
                 '}' +
                 'window.onYouTubeIframeAPIReady=function(){' +
@@ -13737,7 +13749,7 @@ function startProxyServer(port) {
                 '};' +
                 'var s=document.createElement("script");s.src="https://www.youtube.com/iframe_api";s.async=true;document.head.appendChild(s);' +
                 '</script></body></html>';
-            res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+            res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'strict-origin-when-cross-origin' });
             res.end(embedHtml);
             return;
         }
