@@ -1097,7 +1097,7 @@
         }
         if (!osdBar.classList.contains('visible')) { osdBar.classList.add('visible'); }
         if (!isSurfingOsd) {
-            if (!(osdOpts && osdOpts.deferTelemetry) && typeof updateOsdStreamTelemetry === 'function') { updateOsdStreamTelemetry(); }
+            if (typeof updateOsdStreamTelemetry === 'function') { updateOsdStreamTelemetry(); }
             if (typeof syncLiveOsdTelemetryTimer === 'function') { syncLiveOsdTelemetryTimer(true); }
         }
         if (typeof shouldKeepOsdPinned === 'function' && shouldKeepOsdPinned()) {

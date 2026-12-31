@@ -402,6 +402,10 @@
                 };
             }
             function stepGroup() {
+                if (typeof isHeavyBackgroundWorkDeferredNow === 'function' && isHeavyBackgroundWorkDeferredNow()) {
+                    setTimeout(stepGroup, 2000);
+                    return;
+                }
                 var t0 = Date.now();
                 var n = 0;
                 while (i < total) {
@@ -429,6 +433,10 @@
                 setTimeout(stepMerge, 4);
             }
             function stepMerge() {
+                if (typeof isHeavyBackgroundWorkDeferredNow === 'function' && isHeavyBackgroundWorkDeferredNow()) {
+                    setTimeout(stepMerge, 2000);
+                    return;
+                }
                 var t0 = Date.now();
                 var n = 0;
                 while (oi < order.length) {

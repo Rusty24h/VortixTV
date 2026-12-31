@@ -3754,10 +3754,18 @@
             });
         };
         try {
-            if (typeof allChannels !== 'undefined' && Array.isArray(allChannels)) {
-                for (var fi = 0; fi < allChannels.length && quickChannels.length < 18; fi++) {
-                    if (typeof isFavorite === 'function' && isFavorite(allChannels[fi])) {
-                        pushQuick(allChannels[fi], true, false);
+            if (typeof favorites !== 'undefined' && Array.isArray(favorites) && favorites.length > 0 && typeof channelByIdMap !== 'undefined' && channelByIdMap) {
+                for (var fi = 0; fi < favorites.length && quickChannels.length < 18; fi++) {
+                    var favCh = channelByIdMap[String(favorites[fi])];
+                    if (favCh) {
+                        pushQuick(favCh, true, false);
+                    }
+                }
+            } else if (typeof allChannels !== 'undefined' && Array.isArray(allChannels)) {
+                var favScanCap = Math.min(allChannels.length, 400);
+                for (var fi2 = 0; fi2 < favScanCap && quickChannels.length < 18; fi2++) {
+                    if (typeof isFavorite === 'function' && isFavorite(allChannels[fi2])) {
+                        pushQuick(allChannels[fi2], true, false);
                     }
                 }
             }
@@ -3851,6 +3859,7 @@
         lanRemotePollTimer = setInterval(pollLanRemoteControlOnce, 850);
         lanRemoteStateTimer = setInterval(function() {
             if (typeof document !== 'undefined' && document.hidden) return;
+            if (typeof isHeavyBackgroundWorkDeferredNow === 'function' && isHeavyBackgroundWorkDeferredNow()) return;
             pushLanRemoteStateNow();
         }, 4500);
     }

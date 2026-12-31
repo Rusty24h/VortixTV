@@ -1148,29 +1148,6 @@
         }
         return 'none';
     }
-    function shouldSkipAvPlayOsdTelemetryIpc(opts) {
-        var o = opts || {};
-        if (o.prepareInFlight || o.zapPending || o.bufferingActive) { return true; }
-        if (!o.osdVisible && !o.statsHudOpen) { return true; }
-        var minGapMs = o.isLive4k ? 2500 : 900;
-        if (o.lastIpcAt > 0 && o.nowMs > 0 && (o.nowMs - o.lastIpcAt) < minGapMs) { return true; }
-        return false;
-    }
-    function isAvPlayOsdTelemetryIpcBlockedNow(nowMs, lastIpcAt) {
-        return shouldSkipAvPlayOsdTelemetryIpc({
-            prepareInFlight: Boolean(typeof avplayPrepareInFlight !== 'undefined' && avplayPrepareInFlight),
-            zapPending: Boolean(typeof zapTimeout !== 'undefined' && zapTimeout),
-            bufferingActive: Boolean(typeof avplayBufferingActive !== 'undefined' && avplayBufferingActive),
-            osdVisible: Boolean(osdBar && osdBar.classList && osdBar.classList.contains('visible')),
-            statsHudOpen: Boolean(typeof statsHudOpen !== 'undefined' && statsHudOpen),
-            isLive4k: Boolean(!isPlayingVod && !isPlayingCatchup && currentPlayingItem && typeof isLikely4kContent === 'function' && isLikely4kContent(currentPlayingItem, currentPlaybackRawUrl || '')),
-            lastIpcAt: Number(lastIpcAt || 0),
-            nowMs: Number(nowMs || 0)
-        });
-    }
-    try {
-        window.__vortixOsdGuard = { shouldSkipAvPlayOsdTelemetryIpc: shouldSkipAvPlayOsdTelemetryIpc };
-    } catch (eExposeOsdGuard) {}
     function getAspectRatioCycleSequence(cyclePref) {
         var pref = normalizeAspectCycleModesPref(
             cyclePref !== undefined
@@ -3069,7 +3046,7 @@
         var surfStatus = tr('osd_surfing_status', null, 'SURFING \u2022 OK TO TUNE');
         showOSD(formatOsdTitle(targetCh), surfStatus, zapNowTxt, zapNextTxt, targetCh, {
             surfing: true,
-            deferLogo: true
+            deferLogo: pendingZapRapidCount > 1
         });
         if (zapTimeout) {
             clearTimeout(zapTimeout);

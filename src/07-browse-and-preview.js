@@ -3760,20 +3760,55 @@
         return false;
     }
 
+    var xmltvPrefetchTimer = null;
     function prefetchActiveXmltvAndRefreshUI(reqProfId, deferAttempt) {
         if (!api || typeof api.getEffectiveXmltvUrls !== 'function' || typeof api.ensureXmltvLoaded !== 'function') {
             return;
         }
-        if (api.getEffectiveXmltvUrls().length === 0) {
+        var effXmlUrls = api.getEffectiveXmltvUrls();
+        if (effXmlUrls.length === 0) {
+            return;
+        }
+        var prof = (typeof getActiveProfile === 'function') ? getActiveProfile() : null;
+        var hasCustomXml = Boolean(
+            (prof && ((prof.epgUrl && String(prof.epgUrl).trim()) || (prof.extraEpgUrls && String(prof.extraEpgUrls).trim()))) ||
+            String(localStorage.getItem('cfg_epg_url') || '').trim() ||
+            String(localStorage.getItem('cfg_epg_extra_urls') || '').trim()
+        );
+        var pType = (typeof api.getProviderType === 'function') ? api.getProviderType() : '';
+        if (typeof shouldAutoPrefetchXmltvOnLaunch === 'function' &&
+            !shouldAutoPrefetchXmltvOnLaunch({ providerType: pType, xmltvUrls: effXmlUrls, hasCustomXmltv: hasCustomXml })) {
+            return;
+        }
+        if (deferAttempt === undefined) {
+            if (xmltvPrefetchTimer) {
+                clearTimeout(xmltvPrefetchTimer);
+                xmltvPrefetchTimer = null;
+            }
+            xmltvPrefetchTimer = setTimeout(function() {
+                xmltvPrefetchTimer = null;
+                if (activeProfileId === reqProfId) {
+                    prefetchActiveXmltvAndRefreshUI(reqProfId, 0);
+                }
+            }, 4000);
             return;
         }
         var attemptNum = Number(deferAttempt) || 0;
-        if (typeof isHeavyBackgroundWorkDeferredNow === 'function' && isHeavyBackgroundWorkDeferredNow() && attemptNum < 4) {
-            setTimeout(function() {
+        var strictXmlProtect = Boolean(
+            (typeof isActive4kLivePlayback === 'function' && isActive4kLivePlayback()) ||
+            (typeof isLegacyTizen4Device !== 'undefined' && isLegacyTizen4Device && currentPlayingItem && !uiVisible && !isPlayingVod && !isPlayingCatchup)
+        );
+        if (typeof isHeavyBackgroundWorkDeferredNow === 'function' && isHeavyBackgroundWorkDeferredNow() && (strictXmlProtect || attemptNum < 4)) {
+            if (xmltvPrefetchTimer) {
+                clearTimeout(xmltvPrefetchTimer);
+                xmltvPrefetchTimer = null;
+            }
+            xmltvPrefetchTimer = setTimeout(function() {
+                xmltvPrefetchTimer = null;
                 if (activeProfileId === reqProfId) {
                     prefetchActiveXmltvAndRefreshUI(reqProfId, attemptNum + 1);
                 }
-            }, 10000);
+            }, strictXmlProtect ? 15000 : 10000);
             return;
         }
         api.ensureXmltvLoaded().then(function(xmlCat) {
@@ -3782,6 +3817,9 @@
             }
             if (itemsListEl) {
                 itemsListEl._forceRebuild = true;
+            }
+            if (!uiVisible && typeof isHeavyBackgroundWorkDeferredNow === 'function' && isHeavyBackgroundWorkDeferredNow()) {
+                return;
             }
             if (typeof refreshUiAfterXmltvUpdate === 'function') {
                 refreshUiAfterXmltvUpdate();
@@ -4004,10 +4042,11 @@
                 if (typeof applyAllChannelOverridesToList === 'function') {
                     applyAllChannelOverridesToList(allChannels);
                 }
-                if (typeof saveProfileLiveCatalogSnapshot === 'function') {
+                var mergedOn = Boolean(typeof isMergedPlaylistsEnabled === 'function' && isMergedPlaylistsEnabled());
+                if (typeof saveProfileLiveCatalogSnapshot === 'function' && (mergedOn || !(typeof isLegacyTizen4Device !== 'undefined' && isLegacyTizen4Device))) {
                     saveProfileLiveCatalogSnapshot(reqProfId, liveGenres, allChannels);
                 }
-                if (typeof isMergedPlaylistsEnabled === 'function' && isMergedPlaylistsEnabled() && typeof applyMergedPlaylistsToLiveState === 'function') {
+                if (mergedOn && typeof applyMergedPlaylistsToLiveState === 'function') {
                     applyMergedPlaylistsToLiveState();
                 }
                 rebuildGenreChannelCounts();
@@ -4026,11 +4065,21 @@
                 }
                 prefetchActiveXmltvAndRefreshUI(reqProfId);
                 if (typeof hydrateUnresolvedFavorites === 'function') {
-                    setTimeout(function() {
-                        if (activeProfileId === reqProfId) {
+                    (function scheduleFavHydrate(favAttempt) {
+                        var waitFavMs = favAttempt > 0 ? 12000 : 5000;
+                        setTimeout(function() {
+                            if (activeProfileId !== reqProfId) {
+                                return;
+                            }
+                            if (typeof isHeavyBackgroundWorkDeferredNow === 'function' && isHeavyBackgroundWorkDeferredNow()) {
+                                if (favAttempt < 6) {
+                                    scheduleFavHydrate(favAttempt + 1);
+                                }
+                                return;
+                            }
                             hydrateUnresolvedFavorites('all');
-                        }
-                    }, 900);
+                        }, waitFavMs);
+                    })(0);
                 }
                 scheduleWarmPreloadVodAndSeries();
             }).catch(function(err) {

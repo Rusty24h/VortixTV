@@ -1553,6 +1553,7 @@
                         setOverlayVisible(true);
                     }
                 } else if (isInfo) {
+                    updateOsdStreamTelemetry();
                     showOSD(formatOsdTitle(currentPlayingItem), isPlayingCatchup ? 'CATCH-UP' : (isPlayingVod ? 'VOD' : 'LIVE'));
                 } else if (isGuide) {
                     openEpgModal(currentPlayingItem);
@@ -1573,7 +1574,8 @@
                         ? resolveLiveTvDpadVerticalAction({ isUp: isUp, isDown: isDown, isChUp: isChUp, isChDown: isChDown, isMediaNext: isMediaNext, isMediaPrev: isMediaPrev })
                         : ((isUp || isChUp || isMediaNext) ? 'channel_up' : 'channel_down');
                     if (liveVertAct === 'show_info') {
-                        showOSD(formatOsdTitle(currentPlayingItem), 'LIVE', undefined, undefined, undefined, { deferTelemetry: Boolean(e && e.repeat) });
+                        updateOsdStreamTelemetry();
+                        showOSD(formatOsdTitle(currentPlayingItem), 'LIVE');
                     } else if (liveVertAct === 'channel_up') {
                         stepFullscreenLiveChannel(1);
                     } else if (liveVertAct === 'channel_down') {
@@ -1606,6 +1608,7 @@
             }
             if (isInfo && currentPlayingItem) {
                 setOverlayVisible(false);
+                updateOsdStreamTelemetry();
                 showOSD(formatOsdTitle(currentPlayingItem), isPlayingCatchup ? 'CATCH-UP' : (isPlayingVod ? 'VOD' : 'LIVE'));
                 return;
             }
@@ -2737,7 +2740,7 @@
             applySubtitleAppearance: applySubtitleAppearance
         };
         window.__tizenIptvApp = {
-            version: '2.3.4',
+            version: '2.3.5',
             toggleStatsHud: toggleStatsHud,
             openSyncCodeModal: openSyncCodeModal,
             closeSyncCodeModal: closeSyncCodeModal,

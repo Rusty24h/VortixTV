@@ -436,9 +436,8 @@
         }
         // Calling webapis.avplay.stop()/close() synchronously while prepareAsync() OR an active/buffering
         // Live TV stream is waiting on a stalled socket blocks Samsung WebKit's main thread, freezing the OSD
-        // and triggering Samsung TV Watchdog app exit. Defer close across all Tizen models when preparing/buffering/proxied/live.
-        var wasActiveLiveSession = Boolean(wasOpened && !(typeof isPlayingVod !== 'undefined' && isPlayingVod) && !(typeof isPlayingCatchup !== 'undefined' && isPlayingCatchup));
-        var shouldDeferNativeClose = Boolean(deferIfPreparing !== false && (wasPreparing || wasBuffering || wasProxiedStream || wasActiveLiveSession));
+        // and triggering Samsung TV Watchdog app exit. Defer close across all Tizen models when preparing/buffering/proxied.
+        var shouldDeferNativeClose = Boolean(deferIfPreparing !== false && (wasPreparing || wasBuffering || wasProxiedStream));
         if (shouldDeferNativeClose) {
             try { if (typeof webapis.avplay.setListener === 'function') { webapis.avplay.setListener({}); } } catch (eDetList) {}
             var closeDelayMs = wasProxiedStream ? 60 : (wasPreparing ? 45 : 35);
@@ -574,6 +573,7 @@
         if (typeof avplayAppliedNativeMode !== 'undefined') { avplayAppliedNativeMode = ''; }
         if (typeof avplayLastAppliedRectKey !== 'undefined') { avplayLastAppliedRectKey = ''; }
         clearHealthyHistoryPersistTimer();
+        avplayBufferingActive = false;
         hideVodLoadingVisual();
         clearNextEpisodePrompt();
         clearPlaybackRetryTimer();
@@ -1977,10 +1977,7 @@
             }
         }
         try {
-            var nowTelMs = Date.now();
-            var skipAvIpc = (typeof isAvPlayOsdTelemetryIpcBlockedNow === 'function') && isAvPlayOsdTelemetryIpcBlockedNow(nowTelMs, Number(updateOsdStreamTelemetry._lastAvIpcAt || 0));
-            if (!skipAvIpc && activePlaybackBackend !== 'shaka' && isAvPlayStateReadyOrPlaying() && webapis.avplay.getCurrentStreamInfo) {
-                updateOsdStreamTelemetry._lastAvIpcAt = nowTelMs;
+            if (activePlaybackBackend !== 'shaka' && isAvPlayStateReadyOrPlaying() && webapis.avplay.getCurrentStreamInfo) {
                 var streams = webapis.avplay.getCurrentStreamInfo() || [];
                 for (var i = 0; i < streams.length; i++) {
                     var s = streams[i];

@@ -1636,9 +1636,13 @@
                 if (activeProfileId !== reqProfId) {
                     return;
                 }
-                if (typeof isHeavyBackgroundWorkDeferredNow === 'function' && isHeavyBackgroundWorkDeferredNow() && deferCount < 4) {
+                var isStrictPlaybackProtect = Boolean(
+                    (typeof isActive4kLivePlayback === 'function' && isActive4kLivePlayback()) ||
+                    (typeof isLegacyTizen4Device !== 'undefined' && isLegacyTizen4Device && currentPlayingItem && !uiVisible && !isPlayingVod && !isPlayingCatchup)
+                );
+                if (typeof isHeavyBackgroundWorkDeferredNow === 'function' && isHeavyBackgroundWorkDeferredNow() && (isStrictPlaybackProtect || deferCount < 4)) {
                     deferCount++;
-                    setTimeout(attemptBackgroundRefresh, 10000);
+                    setTimeout(attemptBackgroundRefresh, isStrictPlaybackProtect ? 15000 : 10000);
                     return;
                 }
                 self.refreshLiveInBackground().then(function(fresh) {
@@ -1651,6 +1655,13 @@
                     if (fresh && Array.isArray(fresh.channels) && fresh.channels.length > 0) {
                         allChannels = fresh.channels;
                         allChannelsFullLoaded = true;
+                        if (!uiVisible && typeof isHeavyBackgroundWorkDeferredNow === 'function' && isHeavyBackgroundWorkDeferredNow()) {
+                            if (catsListEl) { catsListEl._forceRebuild = true; }
+                            if (itemsListEl) { itemsListEl._forceRebuild = true; }
+                            catsFilterMemo = null;
+                            itemsFilterMemo = null;
+                            return;
+                        }
                         rebuildGenreChannelCounts();
                         if (getActiveContentModeId() === 'live') {
                             rawCats = liveGenres;
@@ -1690,7 +1701,7 @@
                     }
                 }).catch(function() {});
             }
-            setTimeout(attemptBackgroundRefresh, 1500);
+            setTimeout(attemptBackgroundRefresh, 8000);
         }
         if (!forceRefresh) {
             var expectedConnSig = buildProfileConnectionSignature(activeProf);
@@ -1888,9 +1899,13 @@
                                     if (activeProfileId !== refreshProfId || self.sessionEpoch !== refreshEpoch) {
                                         return;
                                     }
-                                    if (typeof isHeavyBackgroundWorkDeferredNow === 'function' && isHeavyBackgroundWorkDeferredNow() && cacheDeferCount < 4) {
+                                    var strictCacheProtect = Boolean(
+                                        (typeof isActive4kLivePlayback === 'function' && isActive4kLivePlayback()) ||
+                                        (typeof isLegacyTizen4Device !== 'undefined' && isLegacyTizen4Device && currentPlayingItem && !uiVisible && !isPlayingVod && !isPlayingCatchup)
+                                    );
+                                    if (typeof isHeavyBackgroundWorkDeferredNow === 'function' && isHeavyBackgroundWorkDeferredNow() && (strictCacheProtect || cacheDeferCount < 4)) {
                                         cacheDeferCount++;
-                                        setTimeout(writeCacheWhenSafe, 10000);
+                                        setTimeout(writeCacheWhenSafe, strictCacheProtect ? 15000 : 10000);
                                         return;
                                     }
                                     try {
@@ -1919,7 +1934,7 @@
                                         }
                                     } catch (eCache) {}
                                 }
-                                setTimeout(writeCacheWhenSafe, 1500);
+                                setTimeout(writeCacheWhenSafe, 6000);
                             }
                         }
                         var dedupOn = (typeof isChannelDedupEnabled === 'function' && isChannelDedupEnabled());
@@ -1938,7 +1953,7 @@
                                     }
                                     scheduleXtreamLiveCacheWrite(dedupedChannels, true);
                                 }).catch(function() {});
-                            }, 120);
+                            }, 1500);
                             return {
                                 genres: orderedGenres,
                                 channels: rawSlimChannels,
@@ -2034,9 +2049,13 @@
                                 if (activeProfileId !== refreshProfId) {
                                     return;
                                 }
-                                if (typeof isHeavyBackgroundWorkDeferredNow === 'function' && isHeavyBackgroundWorkDeferredNow() && stalkerCacheDefer < 4) {
+                                var strictStalkerProtect = Boolean(
+                                    (typeof isActive4kLivePlayback === 'function' && isActive4kLivePlayback()) ||
+                                    (typeof isLegacyTizen4Device !== 'undefined' && isLegacyTizen4Device && currentPlayingItem && !uiVisible && !isPlayingVod && !isPlayingCatchup)
+                                );
+                                if (typeof isHeavyBackgroundWorkDeferredNow === 'function' && isHeavyBackgroundWorkDeferredNow() && (strictStalkerProtect || stalkerCacheDefer < 4)) {
                                     stalkerCacheDefer++;
-                                    setTimeout(writeStalkerCacheWhenSafe, 10000);
+                                    setTimeout(writeStalkerCacheWhenSafe, strictStalkerProtect ? 15000 : 10000);
                                     return;
                                 }
                                 try {
@@ -2064,7 +2083,7 @@
                                     }
                                 } catch (eCache) {}
                             }
-                            setTimeout(writeStalkerCacheWhenSafe, 2500);
+                            setTimeout(writeStalkerCacheWhenSafe, 6000);
                         }
                         return {
                             genres: self.getOrderedGenres(slimGenres),

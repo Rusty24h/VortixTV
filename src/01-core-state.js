@@ -139,9 +139,24 @@
             !homeHubOpen
         );
     }
+    function shouldAutoPrefetchXmltvOnLaunch(opts) {
+        var o = opts || {};
+        var urls = Array.isArray(o.xmltvUrls) ? o.xmltvUrls : [];
+        if (urls.length === 0) {
+            return false;
+        }
+        var provider = String(o.providerType || '').toLowerCase();
+        // Xtream servers routinely expose 50-150 MB uncompressed xmltv.php files while already
+        // serving lightweight per-channel get_short_epg / get_simple_data_table endpoints.
+        // Skip auto-downloading xmltv.php on Xtream launch unless the user configured a custom EPG URL.
+        if (provider === 'xtream' && !o.hasCustomXmltv) {
+            return false;
+        }
+        return true;
+    }
     function shouldDeferHeavyBackgroundWork(opts) {
         var o = opts || {};
-        if (o.avplayPrepareInFlight || o.liveCatalogLoading) {
+        if (o.avplayPrepareInFlight || o.avplayBufferingActive || o.liveCatalogLoading) {
             return true;
         }
         if (!o.hasActivePlayback || o.isVodOrCatchup) {
@@ -151,6 +166,9 @@
             return true;
         }
         if (!o.uiVisible) {
+            if (o.isLegacyTizen4) {
+                return true;
+            }
             var ageMs = (typeof o.playbackAgeMs === 'number' && isFinite(o.playbackAgeMs)) ? o.playbackAgeMs : 0;
             if (ageMs < 15000) {
                 return true;
@@ -173,8 +191,10 @@
             hasActivePlayback: hasPlay,
             isVodOrCatchup: Boolean(isPlayingVod || isPlayingCatchup),
             isLikely4k: isActive4kLivePlayback(),
+            isLegacyTizen4: Boolean(typeof isLegacyTizen4Device !== 'undefined' && isLegacyTizen4Device),
             playbackAgeMs: ageMs,
             avplayPrepareInFlight: Boolean(avplayPrepareInFlight),
+            avplayBufferingActive: Boolean(typeof avplayBufferingActive !== 'undefined' && avplayBufferingActive),
             liveCatalogLoading: Boolean(liveCatalogLoading)
         });
     }

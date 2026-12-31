@@ -911,7 +911,7 @@
         var combined = ((item && item.name ? String(item.name) : '') + ' ' +
             (item && item.quality ? String(item.quality) : '') + ' ' +
             String(streamUrl || '')).toUpperCase();
-        return /(?:^|[\s\[\(\|_\-\/\.])(4K|UHD|2160P|3840X2160)(?:$|[\s\]\)\|_\-\/\.])/.test(combined);
+        return /(?:^|[\s\[\(\|_\-\/\.])(4K|UHD|2160P|3840P|3840X2160)(?:$|[\s\]\)\|_\-\/\.])/.test(combined);
     }
 
     function computeShakaMemorySafeBufferConfig(isVodOrCatchup, bufferMode, isHls, vodBufferSize) {
@@ -2328,7 +2328,9 @@
             streamUrl = appendProxyHeaderQuery(api.proxyUrl + '/stream?url=' + encodeURIComponent(streamUrl) + liveFlagQuery, effPreAvHdrs);
         }
         if (typeof startStreamCookieRefreshSession === 'function') { startStreamCookieRefreshSession(rawUnproxiedUrl, item, effPreAvHdrs); }
-        if (isAvPlayHlsStream && typeof fetchActiveHlsVariantsForStream === 'function') { fetchActiveHlsVariantsForStream(rawUnproxiedUrl, item); }
+        if (isAvPlayHlsStream && typeof fetchActiveHlsVariantsForStream === 'function') {
+            fetchActiveHlsVariantsForStream(rawUnproxiedUrl, item);
+        }
 
         function openAvPlaySession() {
             if (activeSession !== playSessionId) {
@@ -2547,21 +2549,17 @@
                             var nowBufOsd = Date.now();
                             if (!osdBar || !osdBar.classList.contains('visible') || (nowBufOsd - avplayLastBufferingOsdAt) >= 1500) {
                                 avplayLastBufferingOsdAt = nowBufOsd;
-                                showOSD(formatOsdTitle(item), 'BUFFERING...', undefined, undefined, undefined, { deferTelemetry: true });
+                                showOSD(formatOsdTitle(item), 'BUFFERING...');
                             }
                         }
                     },
                     onbufferingprogress: function(percent) {
                         if (activeSession !== playSessionId) return;
                         var pctVal = Math.max(1, Math.min(100, Number(percent) || 0));
-                        var nowPctTs = Date.now();
                         if ((isPlayingVod || isPlayingCatchup) && !(item && item._isRectReopen)) {
                             showVodLoadingVisual(formatOsdTitle(item), 'Buffering VOD Stream: ' + pctVal + '% (' + vodBufCfg.label + ' Buffer)', pctVal);
                         }
-                        if (!uiVisible && osdStatus && (pctVal >= 98 || (nowPctTs - avplayLastBufferingOsdAt) >= 250)) {
-                            avplayLastBufferingOsdAt = nowPctTs;
-                            osdStatus.textContent = 'BUFFERING ' + pctVal + '%';
-                        }
+                        if (!uiVisible && osdStatus) osdStatus.textContent = 'BUFFERING ' + pctVal + '%';
                     },
                     onbufferingcomplete: function() {
                         if (activeSession !== playSessionId) return;
@@ -2597,7 +2595,7 @@
                             }, 0);
                         }
                         var liveStatusLabel = isPlayingCatchup ? 'CATCH-UP' : (isPlayingVod ? 'VOD' : 'LIVE');
-                        if (!uiVisible) showOSD(formatOsdTitle(item), liveStatusLabel, undefined, undefined, undefined, { deferTelemetry: true });
+                        if (!uiVisible) showOSD(formatOsdTitle(item), liveStatusLabel);
                         else if (osdStatus) osdStatus.textContent = liveStatusLabel;
                     },
                     oncurrentplaytime: function(currentTimeMs) {
@@ -2715,9 +2713,10 @@
                             setOverlayVisible(true);
                         }
                     },
-                    onevent: function() {
-                        if (activeSession === playSessionId && osdBar && osdBar.classList && osdBar.classList.contains('visible') && typeof updateOsdStreamTelemetry === 'function') {
-                            setTimeout(function() { if (activeSession === playSessionId && osdBar && osdBar.classList.contains('visible')) { updateOsdStreamTelemetry(); } }, 250);
+                    onevent: function(eventType, eventData) {
+                        if (activeSession !== playSessionId) { return; }
+                        if (String(eventType || '').indexOf('ADAPTIVE') !== -1 || String(eventType || '').indexOf('BITRATE') !== -1) {
+                            updateOsdStreamTelemetry();
                         }
                     },
                     onerror: function(eventType) {
@@ -3188,6 +3187,17 @@
             previewEpgTimeout = null;
         }
         api.abortShortEpg();
+        if (typeof warmPreloadTimer !== 'undefined' && warmPreloadTimer) {
+            clearTimeout(warmPreloadTimer);
+            warmPreloadTimer = null;
+        }
+        if (typeof xmltvPrefetchTimer !== 'undefined' && xmltvPrefetchTimer) {
+            clearTimeout(xmltvPrefetchTimer);
+            xmltvPrefetchTimer = null;
+        }
+        if (!item.isVod && !item.isEpisode && typeof cancelBackgroundProxyCatalogPrewarm === 'function') {
+            cancelBackgroundProxyCatalogPrewarm();
+        }
         pendingZapIdx = -1;
         pendingZapListRef = null;
         pendingZapTargetId = '';
@@ -3293,7 +3303,7 @@
             initialNow = parsedCached.now;
             initialNext = parsedCached.next;
         }
-        showOSD(formatOsdTitle(item), 'CONNECTING...', initialNow, initialNext, undefined, { deferLogo: true, deferTelemetry: true });
+        showOSD(formatOsdTitle(item), 'CONNECTING...', initialNow, initialNext, undefined, { deferLogo: true });
         avplayConnectStartedAt = Date.now();
         if (isPlayingVod) {
             var initVodBufCfg = getVodBufferConfig(getPreferredVodBufferSize());
