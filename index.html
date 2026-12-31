@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=1920, height=1080, initial-scale=1.0, user-scalable=no" />
-    <title>VortixTV v2.3.3 (MPEG-DASH + DRM)</title>
+    <title>VortixTV v2.3.4 (MPEG-DASH + DRM)</title>
     <script type="text/javascript" src="$WEBAPIS/webapis/webapis.js"></script>
     <link id="vortix-main-css" rel="stylesheet" type="text/css" href="css/style.css" />
 </head>
@@ -158,7 +158,7 @@
                             <span class="settings-meta-sep" aria-hidden="true">&middot;</span>
                             <span id="settings-conn-status" class="settings-conn-status" data-i18n="status_ready">Ready</span>
                             <span class="settings-meta-sep" aria-hidden="true">&middot;</span>
-                            <span id="settings-version-pill" class="settings-meta-item settings-meta-version ltr-keep">v2.3.3</span>
+                            <span id="settings-version-pill" class="settings-meta-item settings-meta-version ltr-keep">v2.3.4</span>
                         </div>
                     </div>
 
@@ -710,8 +710,34 @@
                                                     <option value="PLAYER_DISPLAY_MODE_LETTER_BOX" selected="selected" data-i18n="aspect_original_fit">Original / Fit (Letterbox)</option>
                                                     <option value="PLAYER_DISPLAY_MODE_FULL_SCREEN" data-i18n="aspect_fill_stretch">16:9 Fill (Stretch to Screen)</option>
                                                     <option value="PLAYER_DISPLAY_MODE_ZOOM" data-i18n="aspect_zoom_crop">Zoom / Crop (Remove Black Bars)</option>
+                                                    <option value="VORTIX_ASPECT_4_3" data-i18n="aspect_4_3">4:3 Classic (Standard TV Frame)</option>
+                                                    <option value="VORTIX_ASPECT_14_9" data-i18n="aspect_14_9">14:9 Broadcast (Compact Pillar)</option>
+                                                    <option value="VORTIX_ASPECT_21_9" data-i18n="aspect_21_9">21:9 Cinema (Ultra-Wide Frame)</option>
+                                                    <option value="VORTIX_ASPECT_SMALL_85" data-i18n="aspect_small_85">Small Picture (85% Centered)</option>
+                                                    <option value="VORTIX_ASPECT_SMALL_75" data-i18n="aspect_small_75">Small Picture (75% Centered)</option>
+                                                    <option value="VORTIX_ASPECT_SMALL_60" data-i18n="aspect_small_60">Mini Picture (60% Centered)</option>
                                                 </select>
                                                 <span class="settings-field-hint" data-i18n="default_aspect_hint">Applied by default when opening streams; still overridable per channel with the Green button.</span>
+                                            </div>
+                                        </div>
+                                        <div class="modal-row settings-field-row" style="margin-top:14px;">
+                                            <div>
+                                                <label for="sel-aspect-cycle-modes" data-i18n="aspect_cycle_modes_label">Fit / Aspect Button Presets</label>
+                                                <select id="sel-aspect-cycle-modes">
+                                                    <option value="all" selected="selected" data-i18n="aspect_cycle_all">All Modes (Fit, Fill, Zoom, 4:3, 14:9, 21:9, 85%, 75%, 60%)</option>
+                                                    <option value="ratios" data-i18n="aspect_cycle_ratios">Aspect Ratios (Fit, Fill, Zoom, 4:3, 14:9, 21:9)</option>
+                                                    <option value="sizes" data-i18n="aspect_cycle_sizes">Fit + Small Picture Sizes (Fit, Fill, Zoom, 85%, 75%, 60%)</option>
+                                                    <option value="basic" data-i18n="aspect_cycle_basic">Classic Only (Fit, Fill, Zoom)</option>
+                                                </select>
+                                                <span class="settings-field-hint" data-i18n="aspect_cycle_modes_hint">Choose which picture sizes and ratios cycle when pressing the Fit / Aspect Ratio button or GREEN key.</span>
+                                            </div>
+                                            <div>
+                                                <label for="sel-dpad-live-action" data-i18n="dpad_live_action_label">D-Pad Up/Down in Live TV</label>
+                                                <select id="sel-dpad-live-action">
+                                                    <option value="switch_channel" selected="selected" data-i18n="dpad_live_switch">Switch Channel (Default)</option>
+                                                    <option value="show_info" data-i18n="dpad_live_show_info">Show Channel Info Only (CH+/CH- to Switch)</option>
+                                                </select>
+                                                <span class="settings-field-hint" data-i18n="dpad_live_action_hint">Controls D-Pad Up/Down during fullscreen Live TV. Dedicated CH+/CH- buttons always change channels.</span>
                                             </div>
                                         </div>
                                     </div>
@@ -1441,7 +1467,7 @@
                                         <div class="settings-info-list about-info-list about-info-grid">
                                             <div class="settings-info-row about-info-cell">
                                                 <span class="settings-info-key" data-i18n="app_version">App Version</span>
-                                                <span id="about-app-version" class="settings-info-val settings-mono ltr-keep">v2.3.3</span>
+                                                <span id="about-app-version" class="settings-info-val settings-mono ltr-keep">v2.3.4</span>
                                             </div>
                                             <div class="settings-info-row about-info-cell">
                                                 <span class="settings-info-key" data-i18n="platform">Platform</span>
@@ -1932,9 +1958,9 @@
             <div class="release-notify-eyebrow" data-i18n="release_modal_eyebrow">NEW GITHUB RELEASE</div>
             <h2 id="release-notify-title" data-i18n="release_modal_title">Update Available for VortixTV</h2>
             <div class="release-notify-versions">
-                <span class="release-ver-chip"><span data-i18n="release_installed_lbl">Installed</span>: <b id="release-notify-current" class="settings-mono ltr-keep">v2.3.3</b></span>
+                <span class="release-ver-chip"><span data-i18n="release_installed_lbl">Installed</span>: <b id="release-notify-current" class="settings-mono ltr-keep">v2.3.4</b></span>
                 <span class="release-ver-arrow">&rarr;</span>
-                <span class="release-ver-chip release-ver-chip-new"><span data-i18n="release_latest_lbl">Latest</span>: <b id="release-notify-latest" class="settings-mono ltr-keep">v2.3.3</b></span>
+                <span class="release-ver-chip release-ver-chip-new"><span data-i18n="release_latest_lbl">Latest</span>: <b id="release-notify-latest" class="settings-mono ltr-keep">v2.3.4</b></span>
             </div>
             <p id="release-notify-desc" class="release-notify-desc">A new release of VortixTV is now out on GitHub. Open <b>Apps2Samsung</b> to update the app to the latest version.</p>
             <div class="release-notify-step">
@@ -2312,12 +2338,16 @@
     <script type="text/javascript" src="src/02-parsers-m3u-xmltv.js"></script>
     <script type="text/javascript" src="src/03-protocol-clients.js"></script>
     <script type="text/javascript" src="src/04-favorites-dvr-osd.js"></script>
+    <script type="text/javascript" src="src/04b-osd-and-diagnostics.js"></script>
     <script type="text/javascript" src="src/05-player-engines.js"></script>
+    <script type="text/javascript" src="src/05b-shaka-and-playback-flow.js"></script>
     <script type="text/javascript" src="src/06-tracks-and-epg.js"></script>
     <script type="text/javascript" src="src/07-browse-and-preview.js"></script>
     <script type="text/javascript" src="src/08-settings-profiles-search.js"></script>
+    <script type="text/javascript" src="src/08b-global-search.js"></script>
     <script type="text/javascript" src="src/09-input-and-lifecycle.js"></script>
     <script type="text/javascript" src="src/10-multiview-dvr.js"></script>
     <script type="text/javascript" src="src/11-integrations-sync-init.js"></script>
+    <script type="text/javascript" src="src/11b-home-hub-and-init.js"></script>
 </body>
 </html>
