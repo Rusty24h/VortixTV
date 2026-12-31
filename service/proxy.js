@@ -4336,7 +4336,7 @@ function fetchUrlBufferSafe(targetUrl, opts, callback, redirectsLeft) {
         }
         var mod = safeTarget.protocol === 'https:' ? https : http;
         var reqHdrs = {
-            'User-Agent': String(options.userAgent || 'VortixTV/2.3.4'),
+            'User-Agent': String(options.userAgent || 'VortixTV/2.3.5'),
             'Accept': String(options.accept || '*/*'),
             'Accept-Encoding': 'gzip, deflate'
         };
@@ -4454,7 +4454,7 @@ function buildRemoteSetupHtml(endpointUrl) {
         '<meta name="color-scheme" content="dark">',
         '<meta name="apple-mobile-web-app-capable" content="yes">',
         '<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">',
-        '<title>VortixTV v2.3.4 Companion Setup &amp; Backup</title>',
+        '<title>VortixTV v2.3.5 Companion Setup &amp; Backup</title>',
         '<style>',
         ':root{color-scheme:dark;--bg:#070b14;--surface:#0e1526;--surface2:#131c31;--line:rgba(148,163,184,0.16);--line-strong:rgba(148,163,184,0.28);--accent:#38bdf8;--brand:#2563eb;--brand-hover:#3b82f6;--ok:#10b981;--warn:#f59e0b;--bad:#ef4444;--text:#f8fafc;--muted:#94a3b8;}',
         '*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}',
@@ -4552,7 +4552,7 @@ function buildRemoteSetupHtml(endpointUrl) {
         '</style></head><body><div class="wrap">',
         '<header class="hero"><div class="hero-top">',
         '<div class="brand">Vortix<span>TV</span> Companion</div>',
-        '<span class="ver-meta">v2.3.4 &middot; ' + safeEndpointText + '</span>',
+        '<span class="ver-meta">v2.3.5 &middot; ' + safeEndpointText + '</span>',
         '</div><p class="hero-sub">Control your TV with a live touch remote, type instant searches, switch channels, and manage portals, subtitles, and backups over Wi-Fi.</p></header>',
         '<section class="pin-bar" aria-label="TV Pairing PIN">',
         '<div class="pin-left"><span class="pin-label">4-Digit TV Pairing PIN</span>',
@@ -5132,6 +5132,7 @@ function computeSustainedSpeedMbps(samples, warmupMs, totalBytes, totalElapsedMs
 }
 
 var activeCatalogAbortFns = [];
+var activeXmltvAbortFns = [];
 var trailerSearchCache = {};
 
 function registerCatalogAbort(fn) {
@@ -5140,11 +5141,38 @@ function registerCatalogAbort(fn) {
     }
 }
 
+function registerXmltvAbort(fn) {
+    if (typeof fn === 'function' && activeXmltvAbortFns.indexOf(fn) === -1) {
+        activeXmltvAbortFns.push(fn);
+    }
+}
+
+function unregisterXmltvAbort(fn) {
+    var idx = activeXmltvAbortFns.indexOf(fn);
+    if (idx !== -1) {
+        activeXmltvAbortFns.splice(idx, 1);
+    }
+}
+
+function abortActiveXmltvRequests() {
+    var fns = activeXmltvAbortFns.slice();
+    activeXmltvAbortFns.length = 0;
+    var count = 0;
+    for (var i = 0; i < fns.length; i++) {
+        try {
+            fns[i]();
+            count++;
+        } catch (eAbXml) {}
+    }
+    return count;
+}
+
 function unregisterCatalogAbort(fn) {
     var idx = activeCatalogAbortFns.indexOf(fn);
     if (idx !== -1) {
         activeCatalogAbortFns.splice(idx, 1);
     }
+    unregisterXmltvAbort(fn);
 }
 
 function registerLiveStreamAbort(fn) {
@@ -8282,6 +8310,21 @@ function pruneXmltvCompactCache(nowMs) {
     }
 }
 
+var LIVE_STREAM_XMLTV_EVICT_RSS_BYTES = 90 * 1024 * 1024;
+function shouldEvictXmltvCacheForLiveStream(rssBytes) {
+    return typeof rssBytes === 'number' && isFinite(rssBytes) && rssBytes >= LIVE_STREAM_XMLTV_EVICT_RSS_BYTES;
+}
+
+function clearXmltvCompactCache() {
+    var snapshot = xmltvCompactCacheKeys.slice();
+    for (var i = 0; i < snapshot.length; i++) {
+        evictXmltvCompactCacheKey(snapshot[i]);
+    }
+    xmltvCompactCacheKeys.length = 0;
+    xmltvCompactCacheBytes = 0;
+    return snapshot.length;
+}
+
 function getXmltvCompactCacheEntry(key, maxAgeMs) {
     var entry = xmltvCompactCache[key];
     if (!entry) {
@@ -9529,6 +9572,16 @@ function proxyVideoStream(streamUrl, clientReq, clientRes, redirectsLeft, origin
         var isVodSeekRangeReq = Boolean(isVodStream && !isSegmentOrSubRequest && shouldAbortPreviousVodRangeStream(clientReq.headers && clientReq.headers.range));
         if (!originKey && !isMultiViewReq && !isSegmentOrSubRequest) {
             abortActiveTrackMetaRequests();
+            if (isLiveTvStream) {
+                cancelActiveCatalogPrewarm();
+                abortActiveXmltvRequests();
+                try {
+                    var liveMemNow = (process && typeof process.memoryUsage === 'function') ? process.memoryUsage() : null;
+                    if (liveMemNow && shouldEvictXmltvCacheForLiveStream(liveMemNow.rss)) {
+                        clearXmltvCompactCache();
+                    }
+                } catch (eLiveMem) {}
+            }
         }
         if (!originKey && !isMultiViewReq && !isSegmentOrSubRequest && (isDifferentStream || (!hasRangeHeader && !isVodContainer))) {
             abortAllActiveVideoStreams();
@@ -10022,7 +10075,7 @@ function startProxyServer(port) {
         }
         if (req.url === '/health' || req.url === '/ping' || req.headers['x-stalker-ping'] === '1') {
             res.writeHead(200, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ status: 'ok', version: '2.3.4', port: activeListenPort, cachedPortals: Object.keys(endpointCache).length }));
+            res.end(JSON.stringify({ status: 'ok', version: '2.3.5', port: activeListenPort, cachedPortals: Object.keys(endpointCache).length }));
             return;
         }
         var parsedUrl = url.parse(req.url, true);
@@ -11875,7 +11928,7 @@ function startProxyServer(port) {
                     method: 'POST',
                     maxBytes: 65536,
                     timeoutMs: 8000,
-                    userAgent: 'VortixTV v2.3.4',
+                    userAgent: 'VortixTV v2.3.5',
                     headers: { 'Api-Key': apiKey, 'Content-Type': 'application/json', 'Accept': 'application/json' },
                     bodyText: JSON.stringify({ username: username, password: password })
                 }, function(lErr, lRes) {
@@ -11942,7 +11995,7 @@ function startProxyServer(port) {
                     fetchUrlBufferSafe('https://opensubtitles-v3.strem.io/subtitles/' + stremPath, {
                         maxBytes: 2097152,
                         timeoutMs: 9000,
-                        userAgent: 'VortixTV/2.3.4',
+                        userAgent: 'VortixTV/2.3.5',
                         headers: { 'Accept': 'application/json' }
                     }, function(sErr, sRes) {
                         if (sErr || !sRes || sRes.statusCode >= 400) {
@@ -11997,7 +12050,7 @@ function startProxyServer(port) {
                     fetchUrlBufferSafe(cmUrl, {
                         maxBytes: 1048576,
                         timeoutMs: 7000,
-                        userAgent: 'VortixTV/2.3.4',
+                        userAgent: 'VortixTV/2.3.5',
                         headers: { 'Accept': 'application/json' }
                     }, function(cErr, cRes) {
                         var pickedImdb = '';
@@ -12056,7 +12109,7 @@ function startProxyServer(port) {
                 fetchUrlBufferSafe(v1Url, {
                     maxBytes: 1048576,
                     timeoutMs: 7000,
-                    userAgent: 'VortixTV v2.3.4',
+                    userAgent: 'VortixTV v2.3.5',
                     headers: v1Hdrs
                 }, function(osErr, osRes) {
                     if (osErr || !osRes || osRes.statusCode >= 400) {
@@ -12118,7 +12171,7 @@ function startProxyServer(port) {
                     method: 'POST',
                     maxBytes: 262144,
                     timeoutMs: 8000,
-                    userAgent: 'VortixTV v2.3.4',
+                    userAgent: 'VortixTV v2.3.5',
                     headers: dlHeaders,
                     bodyText: JSON.stringify({ file_id: Number(dlFileId) })
                 }, function(dlLinkErr, dlLinkRes) {
@@ -12158,7 +12211,7 @@ function startProxyServer(port) {
                             res.end(JSON.stringify({ ok: false, error: 'Missing subtitle download link' }));
                             return;
                         }
-                        fetchUrlBufferSafe(String(linkJson.link), { maxBytes: 5242880, timeoutMs: 8000, userAgent: 'VortixTV v2.3.4' }, function(fErr, fRes) {
+                        fetchUrlBufferSafe(String(linkJson.link), { maxBytes: 5242880, timeoutMs: 8000, userAgent: 'VortixTV v2.3.5' }, function(fErr, fRes) {
                             if (fErr || !fRes || fRes.statusCode >= 400) {
                                 res.writeHead(502, { 'Content-Type': 'application/json' });
                                 res.end(JSON.stringify({ ok: false, error: fErr ? fErr.message : ('Download failed HTTP ' + (fRes ? fRes.statusCode : 0)) }));
@@ -12178,7 +12231,7 @@ function startProxyServer(port) {
                 res.end(JSON.stringify({ ok: false, error: 'Missing direct subtitle download URL or OpenSubtitles API key' }));
                 return;
             }
-            fetchUrlBufferSafe(dlTarget, { maxBytes: 5242880, timeoutMs: 8000, userAgent: 'VortixTV/2.3.4' }, function(sErr, sRes) {
+            fetchUrlBufferSafe(dlTarget, { maxBytes: 5242880, timeoutMs: 8000, userAgent: 'VortixTV/2.3.5' }, function(sErr, sRes) {
                 if (sErr || !sRes || sRes.statusCode >= 400) {
                     res.writeHead(502, { 'Content-Type': 'application/json' });
                     res.end(JSON.stringify({ ok: false, error: sErr ? sErr.message : ('HTTP ' + (sRes ? sRes.statusCode : 0)) }));
@@ -14281,8 +14334,34 @@ function startProxyServer(port) {
                 var catalogs = new Array(cleanUrls.length);
                 var sourcesStatus = new Array(cleanUrls.length);
                 var settledSources = new Array(cleanUrls.length);
+                var activeMultiReqs = [];
                 var pending = cleanUrls.length;
                 var responseSent = false;
+                var unbindMultiAbort = function() {};
+                var abortMultiXmltvFn = function() {
+                    if (responseSent) {
+                        return;
+                    }
+                    responseSent = true;
+                    unbindMultiAbort();
+                    unregisterCatalogAbort(abortMultiXmltvFn);
+                    for (var sIdx = 0; sIdx < settledSources.length; sIdx++) {
+                        settledSources[sIdx] = true;
+                    }
+                    for (var rIdx = 0; rIdx < activeMultiReqs.length; rIdx++) {
+                        try { activeMultiReqs[rIdx].abort(); } catch (eAbMReq) {}
+                    }
+                    activeMultiReqs.length = 0;
+                    if (!res.headersSent) {
+                        try {
+                            res.writeHead(499, { 'Content-Type': 'application/json' });
+                            res.end(JSON.stringify({ ok: false, error: 'XMLTV fetch aborted for live playback' }));
+                        } catch (eResAbM) {}
+                    }
+                };
+                registerCatalogAbort(abortMultiXmltvFn);
+                registerXmltvAbort(abortMultiXmltvFn);
+                unbindMultiAbort = bindPrematureClientAbort(req, res, abortMultiXmltvFn);
                 var finishOne = function(idx, catObj, statusObj) {
                     if (settledSources[idx]) {
                         return;
@@ -14293,6 +14372,9 @@ function startProxyServer(port) {
                     pending--;
                     if (pending <= 0 && !responseSent && !res.headersSent) {
                         responseSent = true;
+                        unbindMultiAbort();
+                        unregisterCatalogAbort(abortMultiXmltvFn);
+                        activeMultiReqs.length = 0;
                         var validCats = [];
                         for (var vi = 0; vi < catalogs.length; vi++) {
                             if (catalogs[vi]) validCats.push(catalogs[vi]);
@@ -14581,6 +14663,7 @@ function startProxyServer(port) {
                         xReq.on('error', function() {
                             finishOne(idx, null, { url: originUrl, ok: false, error: 'Network error' });
                         });
+                        activeMultiReqs.push(xReq);
                         xReq.end();
                     });
                 };
@@ -14640,6 +14723,9 @@ function startProxyServer(port) {
                     }
                 };
                 registerCatalogAbort(abortRemoteCatalogFn);
+                if (isXmltvRoute) {
+                    registerXmltvAbort(abortRemoteCatalogFn);
+                }
                 var unbindRemoteAbort = function() {};
                 var sendRemoteError = function(statusCode, errMsg) {
                     unbindRemoteAbort();
@@ -16050,6 +16136,10 @@ module.exports = {
     shouldPauseCatalogPrewarmForTvMemory: shouldPauseCatalogPrewarmForTvMemory,
     CATALOG_PREWARM_MAX_RSS_BYTES: CATALOG_PREWARM_MAX_RSS_BYTES,
     CATALOG_INDEX_DISK_MAX_ITEMS_PER_KIND: CATALOG_INDEX_DISK_MAX_ITEMS_PER_KIND,
+    registerXmltvAbort: registerXmltvAbort,
+    abortActiveXmltvRequests: abortActiveXmltvRequests,
+    shouldEvictXmltvCacheForLiveStream: shouldEvictXmltvCacheForLiveStream,
+    clearXmltvCompactCache: clearXmltvCompactCache,
     checkDvrFreeSpaceBytes: checkDvrFreeSpaceBytes,
     pruneProxyMemory: pruneProxyMemory,
     STREAM_PIPE_HWM_BYTES: STREAM_PIPE_HWM_BYTES,
