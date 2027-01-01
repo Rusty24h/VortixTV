@@ -2,13 +2,16 @@
 
 ![Version](https://img.shields.io/badge/Version-2.3.6-00e676?style=for-the-badge)
 ![Tizen OS](https://img.shields.io/badge/Tizen_OS-4.0%2B_(2018--2026)-0072ff?style=for-the-badge&logo=samsung)
+[![Android App](https://img.shields.io/badge/Android_App-VortixTV_for_Android-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://github.com/Rusty24h/VortixTV-Android)
 [![Windows App](https://img.shields.io/badge/Windows_App-VortixTV_for_Windows-0078D6?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Rusty24h/VortixTV-Windows)
 [![Ko-fi](https://img.shields.io/badge/Ko--fi-Support%20This%20Project-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/rusty24h)
 ![Protocols](https://img.shields.io/badge/Protocols-Stalker_MAG_%7C_Xtream_%7C_M3U8_%7C_MPEG--DASH_%7C_DRM-a855f7?style=for-the-badge)
 
 **VortixTV** is a high-performance, native Samsung Smart TV IPTV application engineered for **Tizen OS 4.0+ (2018–2026 TV models)**. It pairs Samsung's hardware-accelerated `webapis.avplay` multimedia pipeline and an integrated **Shaka Player v5.3.5 EME engine** (for MPEG-DASH & DRM) with a bundled **Tizen Background Node.js Local Proxy (`127.0.0.1:3001`)** to bypass CORS restrictions, deliver high-throughput 4K streaming, emulate MAG Set-Top Box hardware headers (`MAG250` / `MAG254` / `MAG322`), support QR/PIN setup from your phone or PC, and provide a full-screen cinema VOD & Live TV experience across **Stalker Middleware Portals**, **Xtream Codes API**, and **M3U / M3U8 / MPEG-DASH / DRM Playlists**.
 
-> 💻 **Also available on Windows!** Check out **[VortixTV for Windows](https://github.com/Rusty24h/VortixTV-Windows)** — the standalone Windows 10/11 (x64) desktop player with **Liquid Glass UI**, **GPU Ambient Cinema Glow**, built-in **Dolby AC-3 / E-AC-3 audio**, pre-bundled **MPV**, and full **`VTX1:` Sync** compatibility to transfer your profiles and favorites between your Samsung TV and PC in one click!
+> 🌐 **Also available on Android & Windows!**
+> - 📱 **[VortixTV for Android](https://github.com/Rusty24h/VortixTV-Android)** — native **Android TV, Google TV, Fire TV, Tablet & Phone** player powered by **Media3 / ExoPlayer + FFmpeg audio**, with Widevine / PlayReady / ClearKey DRM, 4-pane Multi-View, Catch-Up & DVR, **Black OLED / Liquid Glass** themes, **43 languages**, and full **`VTX1:` QR Sync** with your Samsung TV.
+> - 💻 **[VortixTV for Windows](https://github.com/Rusty24h/VortixTV-Windows)** — standalone **Windows 10/11 (x64)** desktop player with **Liquid Glass UI**, **GPU Ambient Cinema Glow**, built-in **Dolby AC-3 / E-AC-3 audio**, pre-bundled **MPV**, and full **`VTX1:` Sync** compatibility.
 
 ---
 
@@ -32,6 +35,7 @@
     - [Phase 4: Connect Tizen Studio to your Samsung TV](#phase-4-connect-tizen-studio-to-your-samsung-tv)
     - [Phase 5: Build and Deploy the `.wgt` Package](#phase-5-build-and-deploy-the-wgt-package)
 - [📂 Tizen `.wgt` Project Structure (`/public/tizen/`)](#-tizen-wgt-project-structure-publictizen)
+- [📱 VortixTV for Android (TV, Tablet, Phone)](#-vortixtv-for-android-tv-tablet-phone)
 - [💻 VortixTV for Windows (Desktop App)](#-vortixtv-for-windows-desktop-app)
 - [License](#license)
 - [Disclaimer](#disclaimer)
@@ -286,6 +290,17 @@ public/tizen/
 ```
 ---
 
+## 📱 VortixTV for Android (TV, Tablet, Phone)
+
+Want VortixTV on **Android TV, Google TV, Fire TV, tablets, or phones**? **[VortixTV for Android](https://github.com/Rusty24h/VortixTV-Android)** is the official native Kotlin & Jetpack Compose app:
+
+- **Repository:** [github.com/Rusty24h/VortixTV-Android](https://github.com/Rusty24h/VortixTV-Android)
+- **Latest Releases (Signed `.apk`):** [Releases Page](https://github.com/Rusty24h/VortixTV-Android/releases/latest)
+- **Highlights:** Native **Media3 / ExoPlayer + FFmpeg audio**, **Stalker / Xtream / M3U8 / MPEG-DASH / Widevine / PlayReady / ClearKey DRM**, **4-Pane Multi-View**, **Catch-Up & DVR**, **43 languages**, and built-in GitHub self-updates.
+- **Seamless TV ↔ Android Sync:** Scan or paste a **`VTX1:`** sync code from VortixTV on your Samsung TV directly into VortixTV for Android to transfer your playlists, favorites, and settings in seconds.
+
+---
+
 ## 💻 VortixTV for Windows (Desktop App)
 
 Want the same VortixTV experience on your PC? **[VortixTV for Windows](https://github.com/Rusty24h/VortixTV-Windows)** is the official standalone Windows 10/11 (x64) companion app:
@@ -304,3 +319,4 @@ Samsung and Tizen are trademarks of their respective owners. This application is
 ## Disclaimer
 
 This application is provided for personal use with legally obtained content. The developer is not responsible for third-party playlists, external content, or compatibility issues on unsupported devices.
+
