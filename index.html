@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=1920, height=1080, initial-scale=1.0, user-scalable=no" />
-    <title>VortixTV v2.3.5 (MPEG-DASH + DRM)</title>
+    <title>VortixTV v2.3.6 (MPEG-DASH + DRM)</title>
     <script type="text/javascript" src="$WEBAPIS/webapis/webapis.js"></script>
     <link id="vortix-main-css" rel="stylesheet" type="text/css" href="css/style.css" />
 </head>
@@ -107,7 +107,7 @@
                 </div>
                 <div id="discovery-filter-bar" class="discovery-filter-bar" role="region" aria-label="Active Discovery Filter">
                     <span id="discovery-filter-label" class="discovery-filter-label"></span>
-                    <button type="button" id="btn-discovery-clear" class="discovery-clear-btn" aria-label="Clear Discovery Filter" data-i18n="btn_clear" data-i18n-prefix="&#10005; ">&#10005; Clear</button>
+                    <button type="button" id="btn-discovery-clear" class="discovery-clear-btn" aria-label="Clear Discovery Filter"><svg class="ui-btn-ico" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg><span class="ui-btn-lbl" data-i18n="btn_clear">Clear</span></button>
                 </div>
                 <div id="items-list" class="col-list"></div>
             </div>
@@ -158,7 +158,7 @@
                             <span class="settings-meta-sep" aria-hidden="true">&middot;</span>
                             <span id="settings-conn-status" class="settings-conn-status" data-i18n="status_ready">Ready</span>
                             <span class="settings-meta-sep" aria-hidden="true">&middot;</span>
-                            <span id="settings-version-pill" class="settings-meta-item settings-meta-version ltr-keep">v2.3.5</span>
+                            <span id="settings-version-pill" class="settings-meta-item settings-meta-version ltr-keep">v2.3.6</span>
                         </div>
                     </div>
 
@@ -627,8 +627,8 @@
                                         </div>
                                         <div class="speed-diag-panel" id="speed-diag-panel">
                                             <div class="speed-diag-actions">
-                                                <button type="button" id="btn-run-speed-diag" class="btn btn-primary" data-i18n="speed_diag_run" data-i18n-prefix="⚡ ">⚡ Run Speed &amp; Server Diagnostics</button>
-                                                <button type="button" id="btn-apply-diag-buffers" class="btn" style="display:none;" data-i18n="speed_diag_apply" data-i18n-prefix="✓ ">✓ Apply Recommended Buffers</button>
+                                                <button type="button" id="btn-run-speed-diag" class="btn btn-primary"><svg class="ui-btn-ico" viewBox="0 0 24 24" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg><span class="ui-btn-lbl" data-i18n="speed_diag_run">Run Speed &amp; Server Diagnostics</span></button>
+                                                <button type="button" id="btn-apply-diag-buffers" class="btn" style="display:none;"><svg class="ui-btn-ico" viewBox="0 0 24 24" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg><span class="ui-btn-lbl" data-i18n="speed_diag_apply">Apply Recommended Buffers</span></button>
                                             </div>
                                             <div id="speed-diag-result" class="speed-diag-result" data-i18n="speed_diag_idle">Test portal ping and download speed to see whether buffering is caused by Wi-Fi or your IPTV server, and get automatic buffer recommendations.</div>
                                         </div>
@@ -1467,7 +1467,7 @@
                                         <div class="settings-info-list about-info-list about-info-grid">
                                             <div class="settings-info-row about-info-cell">
                                                 <span class="settings-info-key" data-i18n="app_version">App Version</span>
-                                                <span id="about-app-version" class="settings-info-val settings-mono ltr-keep">v2.3.5</span>
+                                                <span id="about-app-version" class="settings-info-val settings-mono ltr-keep">v2.3.6</span>
                                             </div>
                                             <div class="settings-info-row about-info-cell">
                                                 <span class="settings-info-key" data-i18n="platform">Platform</span>
@@ -1519,7 +1519,10 @@
                                 </div>
                                 <div class="settings-footer-actions">
                                     <button type="button" id="btn-cancel" class="btn" data-i18n="btn_cancel">Cancel</button>
-                                    <button type="button" id="btn-save" class="btn btn-primary" data-i18n="btn_save_connect" data-i18n-prefix="&#10003; ">&#10003; Save &amp; Connect</button>
+                                    <button type="button" id="btn-save" class="btn btn-primary">
+                                        <svg class="ui-btn-ico" viewBox="0 0 24 24" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                                        <span class="ui-btn-lbl" data-i18n="btn_save_connect">Save &amp; Connect</span>
+                                    </button>
                                 </div>
                             </div>
                         </div>
@@ -1560,9 +1563,9 @@
                 <div id="tracks-modal-subtitle" data-i18n="tracks_subtitle">Select audio track, subtitles &amp; style</div>
             </div>
             <div id="tracks-tabs-bar" class="tracks-tabs-bar" role="tablist">
-                <button type="button" id="tracks-tab-audio" class="tracks-tab-btn active" role="tab" data-i18n="tracks_tab_audio" data-i18n-prefix="🔊 ">🔊 Audio</button>
-                <button type="button" id="tracks-tab-sub" class="tracks-tab-btn" role="tab" data-i18n="tracks_tab_sub" data-i18n-prefix="💬 ">💬 Subtitles</button>
-                <button type="button" id="tracks-tab-style" class="tracks-tab-btn" role="tab" data-i18n="tracks_tab_style" data-i18n-prefix="✨ ">✨ Style &amp; Sync</button>
+                <button type="button" id="tracks-tab-audio" class="tracks-tab-btn active" role="tab"><svg class="ui-btn-ico" viewBox="0 0 24 24" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg><span class="ui-btn-lbl" data-i18n="tracks_tab_audio">Audio</span></button>
+                <button type="button" id="tracks-tab-sub" class="tracks-tab-btn" role="tab"><svg class="ui-btn-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="6" y1="12" x2="10" y2="12"/><line x1="12" y1="12" x2="18" y2="12"/><line x1="6" y1="15.5" x2="14" y2="15.5"/></svg><span class="ui-btn-lbl" data-i18n="tracks_tab_sub">Subtitles</span></button>
+                <button type="button" id="tracks-tab-style" class="tracks-tab-btn" role="tab"><svg class="ui-btn-ico" viewBox="0 0 24 24" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg><span class="ui-btn-lbl" data-i18n="tracks_tab_style">Style &amp; Sync</span></button>
             </div>
             <div id="tracks-online-sub-bar" class="tracks-online-sub-bar">
                 <input id="inp-sub-search" type="text" data-i18n-placeholder="tracks_online_search_ph" placeholder="Search online subtitles by movie or episode title..." />
@@ -1639,10 +1642,23 @@
         </div>
         <div id="osd-timeshift-bar" class="osd-timeshift-bar" style="display:none;">
             <span id="osd-ts-badge" class="osd-ts-badge" data-i18n="osd_timeshift">TIMESHIFT</span>
-            <button type="button" id="btn-ts-rew" class="osd-ts-btn">-15s</button>
-            <button type="button" id="btn-ts-toggle" class="osd-ts-btn" data-i18n="btn_pause_live">Pause Live</button>
-            <button type="button" id="btn-ts-fwd" class="osd-ts-btn">+15s</button>
-            <button type="button" id="btn-ts-live" class="osd-ts-btn osd-ts-btn-live" data-i18n="btn_jump_live">Jump to Live</button>
+            <button type="button" id="btn-ts-rew" class="osd-ts-btn osd-ts-step" aria-label="Rewind 15 seconds">
+                <svg class="vod-seek-ico vod-seek-ico-arc" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+                <span class="osd-ts-lbl ltr-keep">15s</span>
+            </button>
+            <button type="button" id="btn-ts-toggle" class="osd-ts-btn osd-ts-btn-primary" aria-label="Pause or Resume Live">
+                <svg class="osd-ts-ico osd-ts-ico-pause" viewBox="0 0 24 24" aria-hidden="true"><rect x="5.5" y="4" width="4.5" height="16" rx="1.6" fill="currentColor"/><rect x="14" y="4" width="4.5" height="16" rx="1.6" fill="currentColor"/></svg>
+                <svg class="osd-ts-ico osd-ts-ico-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.6 4.7c0-1.15 1.24-1.88 2.24-1.31l10.6 6.08a1.52 1.52 0 0 1 0 2.64l-10.6 6.08c-1 .57-2.24-.16-2.24-1.31V4.7z" fill="currentColor"/></svg>
+                <span class="osd-ts-lbl" data-i18n="btn_pause_live">Pause Live</span>
+            </button>
+            <button type="button" id="btn-ts-fwd" class="osd-ts-btn osd-ts-step" aria-label="Forward 15 seconds">
+                <span class="osd-ts-lbl ltr-keep">15s</span>
+                <svg class="vod-seek-ico vod-seek-ico-arc vod-seek-ico-right" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>
+            </button>
+            <button type="button" id="btn-ts-live" class="osd-ts-btn osd-ts-btn-live">
+                <span class="osd-ts-live-dot" aria-hidden="true"></span>
+                <span class="osd-ts-lbl" data-i18n="btn_jump_live">Jump to Live</span>
+            </button>
             <div class="osd-ts-track"><div id="osd-ts-fill" class="osd-ts-fill"></div></div>
             <span id="osd-ts-status" class="osd-ts-status ltr-keep" data-i18n="osd_live_edge">LIVE EDGE</span>
         </div>
@@ -1652,15 +1668,36 @@
                 <span id="vod-seek-preview"></span>
             </div>
             <div class="vod-time-center">
-                <span id="vod-seek-controls" class="vod-seek-controls">
-                    <button type="button" class="vod-seek-pill" data-seek-ms="-300000" title="Back 5 minutes">-5m</button>
-                    <button type="button" class="vod-seek-pill" data-seek-ms="-30000" title="Back 30 seconds">-30s</button>
-                    <button type="button" class="vod-seek-pill" data-seek-ms="-10000" title="Back 10 seconds">-10s</button>
-                    <button type="button" id="btn-vod-playpause" class="vod-seek-pill vod-seek-pill-primary" title="Play / Pause">⏯</button>
-                    <button type="button" class="vod-seek-pill" data-seek-ms="10000" title="Forward 10 seconds">+10s</button>
-                    <button type="button" class="vod-seek-pill" data-seek-ms="30000" title="Forward 30 seconds">+30s</button>
-                    <button type="button" class="vod-seek-pill" data-seek-ms="300000" title="Forward 5 minutes">+5m</button>
-                </span>
+                <div id="vod-seek-controls" class="vod-seek-controls" role="group" aria-label="Playback Transport Controls">
+                    <button type="button" class="vod-seek-pill vod-seek-step-far" data-seek-ms="-300000" title="Back 5 minutes" aria-label="Back 5 minutes">
+                        <svg class="vod-seek-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 17l-5-5 5-5"/><path d="M18 17l-5-5 5-5"/></svg>
+                        <span class="vod-seek-lbl ltr-keep">5m</span>
+                    </button>
+                    <button type="button" class="vod-seek-pill vod-seek-step-mid" data-seek-ms="-30000" title="Back 30 seconds" aria-label="Back 30 seconds">
+                        <svg class="vod-seek-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 17l-5-5 5-5"/><path d="M18 17l-5-5 5-5"/></svg>
+                        <span class="vod-seek-lbl ltr-keep">30s</span>
+                    </button>
+                    <button type="button" class="vod-seek-pill vod-seek-step-near" data-seek-ms="-10000" title="Back 10 seconds" aria-label="Back 10 seconds">
+                        <svg class="vod-seek-ico vod-seek-ico-arc" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+                        <span class="vod-seek-lbl ltr-keep">10s</span>
+                    </button>
+                    <button type="button" id="btn-vod-playpause" class="vod-seek-pill vod-seek-pill-primary" title="Pause" aria-label="Play or Pause">
+                        <svg class="vod-pp-icon vod-pp-icon-pause" viewBox="0 0 24 24" aria-hidden="true"><rect x="5.5" y="4" width="4.5" height="16" rx="1.6" fill="currentColor"/><rect x="14" y="4" width="4.5" height="16" rx="1.6" fill="currentColor"/></svg>
+                        <svg class="vod-pp-icon vod-pp-icon-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.6 4.7c0-1.15 1.24-1.88 2.24-1.31l10.6 6.08a1.52 1.52 0 0 1 0 2.64l-10.6 6.08c-1 .57-2.24-.16-2.24-1.31V4.7z" fill="currentColor"/></svg>
+                    </button>
+                    <button type="button" class="vod-seek-pill vod-seek-step-near" data-seek-ms="10000" title="Forward 10 seconds" aria-label="Forward 10 seconds">
+                        <span class="vod-seek-lbl ltr-keep">10s</span>
+                        <svg class="vod-seek-ico vod-seek-ico-arc vod-seek-ico-right" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>
+                    </button>
+                    <button type="button" class="vod-seek-pill vod-seek-step-mid" data-seek-ms="30000" title="Forward 30 seconds" aria-label="Forward 30 seconds">
+                        <span class="vod-seek-lbl ltr-keep">30s</span>
+                        <svg class="vod-seek-ico vod-seek-ico-right" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 17l5-5-5-5"/><path d="M6 17l5-5-5-5"/></svg>
+                    </button>
+                    <button type="button" class="vod-seek-pill vod-seek-step-far" data-seek-ms="300000" title="Forward 5 minutes" aria-label="Forward 5 minutes">
+                        <span class="vod-seek-lbl ltr-keep">5m</span>
+                        <svg class="vod-seek-ico vod-seek-ico-right" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 17l5-5-5-5"/><path d="M6 17l5-5-5-5"/></svg>
+                    </button>
+                </div>
             </div>
             <div class="vod-time-right">
                 <span id="vod-time-rem" class="vod-time-rem ltr-keep"></span>
@@ -1668,15 +1705,42 @@
             </div>
         </div>
         <div id="osd-quick-actions" class="osd-quick-actions" role="toolbar" aria-label="Playback Quick Actions">
-            <button type="button" id="btn-osd-restart" class="osd-qa-btn osd-qa-btn-accent" style="display:none;" data-osd-action="restart" data-i18n="osd_qa_restart" data-i18n-prefix="⏮ ">⏮ Restart Program</button>
-            <button type="button" id="btn-osd-episodes" class="osd-qa-btn" style="display:none;" data-osd-action="episodes" data-i18n="osd_qa_episodes" data-i18n-prefix="📺 ">📺 Episodes</button>
-            <button type="button" id="btn-osd-tracks" class="osd-qa-btn" data-osd-action="tracks" data-i18n="osd_qa_tracks" data-i18n-prefix="🔊 ">🔊 Audio &amp; Subs</button>
-            <button type="button" id="btn-osd-speed" class="osd-qa-btn" style="display:none;" data-osd-action="speed" data-i18n="osd_qa_speed" data-i18n-prefix="⏩ " data-i18n-suffix=" 1x">⏩ Speed 1x</button>
-            <button type="button" id="btn-osd-aspect" class="osd-qa-btn" data-osd-action="aspect" data-i18n="osd_qa_aspect" data-i18n-prefix="📐 ">📐 Aspect</button>
-            <button type="button" id="btn-osd-sleep" class="osd-qa-btn" data-osd-action="sleep" data-i18n="osd_qa_sleep" data-i18n-prefix="🌙 ">🌙 Sleep</button>
-            <button type="button" id="btn-osd-intro-skip" class="osd-qa-btn" data-osd-action="intro_skip" style="display:none;">⏱ Intro: 85s</button>
-            <button type="button" id="btn-osd-stats" class="osd-qa-btn" data-osd-action="stats" data-i18n="osd_qa_stats" data-i18n-prefix="📊 ">📊 Stats</button>
-            <button type="button" id="btn-osd-ambient" class="osd-qa-btn" data-osd-action="ambient" data-i18n="osd_qa_ambient" data-i18n-prefix="✨ ">✨ Ambient</button>
+            <button type="button" id="btn-osd-restart" class="osd-qa-btn osd-qa-btn-accent" style="display:none;" data-osd-action="restart">
+                <svg class="osd-qa-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 20L9 12l10-8v16z"/><line x1="5" y1="19" x2="5" y2="5"/></svg>
+                <span class="osd-qa-lbl" data-i18n="osd_qa_restart">Restart Program</span>
+            </button>
+            <button type="button" id="btn-osd-episodes" class="osd-qa-btn" style="display:none;" data-osd-action="episodes">
+                <svg class="osd-qa-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><line x1="7" y1="20" x2="17" y2="20"/><line x1="12" y1="16" x2="12" y2="20"/></svg>
+                <span class="osd-qa-lbl" data-i18n="osd_qa_episodes">Episodes</span>
+            </button>
+            <button type="button" id="btn-osd-tracks" class="osd-qa-btn" data-osd-action="tracks">
+                <svg class="osd-qa-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2.5"/><line x1="6" y1="11" x2="10" y2="11"/><line x1="6" y1="15" x2="14" y2="15"/><line x1="13" y1="11" x2="18" y2="11"/><line x1="17" y1="15" x2="18" y2="15"/></svg>
+                <span class="osd-qa-lbl" data-i18n="osd_qa_tracks">Audio &amp; Subs</span>
+            </button>
+            <button type="button" id="btn-osd-speed" class="osd-qa-btn" style="display:none;" data-osd-action="speed">
+                <svg class="osd-qa-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 14l4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>
+                <span class="osd-qa-lbl" data-i18n="osd_qa_speed" data-i18n-suffix=" 1x">Speed 1x</span>
+            </button>
+            <button type="button" id="btn-osd-aspect" class="osd-qa-btn" data-osd-action="aspect">
+                <svg class="osd-qa-ico" viewBox="0 0 24 24" aria-hidden="true"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+                <span class="osd-qa-lbl" data-i18n="osd_qa_aspect">Aspect</span>
+            </button>
+            <button type="button" id="btn-osd-sleep" class="osd-qa-btn" data-osd-action="sleep">
+                <svg class="osd-qa-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+                <span class="osd-qa-lbl" data-i18n="osd_qa_sleep">Sleep</span>
+            </button>
+            <button type="button" id="btn-osd-intro-skip" class="osd-qa-btn" data-osd-action="intro_skip" style="display:none;">
+                <svg class="osd-qa-ico" viewBox="0 0 24 24" aria-hidden="true"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19"/></svg>
+                <span class="osd-qa-lbl">Intro: 85s</span>
+            </button>
+            <button type="button" id="btn-osd-stats" class="osd-qa-btn" data-osd-action="stats">
+                <svg class="osd-qa-ico" viewBox="0 0 24 24" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+                <span class="osd-qa-lbl" data-i18n="osd_qa_stats">Stats</span>
+            </button>
+            <button type="button" id="btn-osd-ambient" class="osd-qa-btn" data-osd-action="ambient">
+                <svg class="osd-qa-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><line x1="12" y1="2" x2="12" y2="5"/><line x1="12" y1="19" x2="12" y2="22"/><line x1="4.93" y1="4.93" x2="7.05" y2="7.05"/><line x1="16.95" y1="16.95" x2="19.07" y2="19.07"/><line x1="2" y1="12" x2="5" y2="12"/><line x1="19" y1="12" x2="22" y2="12"/><line x1="4.93" y1="19.07" x2="7.05" y2="16.95"/><line x1="16.95" y1="7.05" x2="19.07" y2="4.93"/></svg>
+                <span class="osd-qa-lbl" data-i18n="osd_qa_ambient">Ambient</span>
+            </button>
         </div>
         <div id="osd-recent-strip" class="osd-recent-strip"></div>
     </div>
@@ -1685,7 +1749,8 @@
     <div id="skip-intro-wrap" class="skip-intro-wrap" role="group" aria-label="Skip Intro Controls">
         <button type="button" id="skip-intro-minus" class="skip-intro-step-btn" aria-label="Decrease intro skip duration by 15 seconds">&minus;15s</button>
         <button type="button" id="skip-intro-btn" class="skip-intro-btn" aria-live="polite">
-            <span id="skip-intro-label" data-i18n="skip_intro_label" data-i18n-prefix="⏭ " data-i18n-suffix=" (+85s)">⏭ Skip Intro (+85s)</span>
+            <svg class="ui-btn-ico ui-btn-ico-fill" viewBox="0 0 24 24" aria-hidden="true"><polygon points="5 4 15 12 5 20 5 4"/><rect x="17" y="5" width="2.5" height="14" rx="1"/></svg>
+            <span id="skip-intro-label" data-i18n="skip_intro_label" data-i18n-suffix=" (+85s)">Skip Intro (+85s)</span>
             <span class="skip-intro-keycap">OK</span>
         </button>
         <button type="button" id="skip-intro-plus" class="skip-intro-step-btn" aria-label="Increase intro skip duration by 15 seconds">+15s</button>
@@ -1717,8 +1782,8 @@
                 </div>
             </div>
             <div class="resume-modal-actions">
-                <button type="button" id="btn-resume-continue" class="btn btn-primary" data-i18n="resume_btn_continue" data-i18n-prefix="▶ ">▶ Resume</button>
-                <button type="button" id="btn-resume-restart" class="btn" data-i18n="resume_btn_restart" data-i18n-prefix="↺ ">↺ Start From Beginning</button>
+                <button type="button" id="btn-resume-continue" class="btn btn-primary"><svg class="ui-btn-ico ui-btn-ico-fill" viewBox="0 0 24 24" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg><span class="ui-btn-lbl" data-i18n="resume_btn_continue">Resume</span></button>
+                <button type="button" id="btn-resume-restart" class="btn"><svg class="ui-btn-ico" viewBox="0 0 24 24" aria-hidden="true"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg><span class="ui-btn-lbl" data-i18n="resume_btn_restart">Start From Beginning</span></button>
             </div>
             <div class="resume-modal-hint" data-i18n="modal_choose_hint">LEFT/RIGHT: Choose &bull; OK: Confirm &bull; BACK: Cancel</div>
         </div>
@@ -1745,16 +1810,16 @@
         <div class="modal-box search-modal-box">
             <h2 data-i18n="global_search_title">Global Search (Live, EPG Programs, Movies &amp; Series)</h2>
             <div id="search-scope-bar" class="search-scope-bar">
-                <div class="search-scope-tab active" data-scope="all" data-i18n="scope_all">All</div>
-                <div class="search-scope-tab" data-scope="epg" data-i18n="scope_epg" data-i18n-prefix="📅 ">📅 EPG Programs</div>
-                <div class="search-scope-tab" data-scope="live" data-i18n="mode_live" data-i18n-prefix="📺 ">📺 Live TV</div>
-                <div class="search-scope-tab" data-scope="vod" data-i18n="mode_vod" data-i18n-prefix="🎬 ">🎬 Movies</div>
-                <div class="search-scope-tab" data-scope="series" data-i18n="mode_series" data-i18n-prefix="📁 ">📁 Series</div>
+                <div class="search-scope-tab active" data-scope="all"><span class="ui-btn-lbl" data-i18n="scope_all">All</span></div>
+                <div class="search-scope-tab" data-scope="epg"><svg class="ui-btn-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg><span class="ui-btn-lbl" data-i18n="scope_epg">EPG Programs</span></div>
+                <div class="search-scope-tab" data-scope="live"><svg class="ui-btn-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="7" width="20" height="15" rx="2"/><polyline points="17 2 12 7 7 2"/></svg><span class="ui-btn-lbl" data-i18n="mode_live">Live TV</span></div>
+                <div class="search-scope-tab" data-scope="vod"><svg class="ui-btn-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="2" width="20" height="20" rx="2.18"/><line x1="7" y1="2" x2="7" y2="22"/><line x1="17" y1="2" x2="17" y2="22"/><line x1="2" y1="12" x2="22" y2="12"/><line x1="2" y1="7" x2="7" y2="7"/><line x1="2" y1="17" x2="7" y2="17"/><line x1="17" y1="7" x2="22" y2="7"/><line x1="17" y1="17" x2="22" y2="17"/></svg><span class="ui-btn-lbl" data-i18n="mode_vod">Movies</span></div>
+                <div class="search-scope-tab" data-scope="series"><svg class="ui-btn-ico" viewBox="0 0 24 24" aria-hidden="true"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg><span class="ui-btn-lbl" data-i18n="mode_series">Series</span></div>
             </div>
             <label for="inp-search" data-i18n="search_keyword">Search Keyword</label>
             <div class="search-input-row">
                 <input id="inp-search" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Type channel, EPG show, actor, year, movie or series..." data-i18n-placeholder="search_placeholder" />
-                <div id="btn-search-clear" class="btn search-clear-btn" title="Clear Search (YELLOW)" data-i18n="btn_clear" data-i18n-prefix="✕ ">✕ Clear</div>
+                <div id="btn-search-clear" class="btn search-clear-btn" title="Clear Search (YELLOW)"><svg class="ui-btn-ico" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg><span class="ui-btn-lbl" data-i18n="btn_clear">Clear</span></div>
             </div>
             <div id="search-status-bar" class="search-status-bar" data-i18n="search_status_idle">Recent Searches &bull; Type to search Live, EPG, Movies &amp; Series</div>
             <div id="search-results" class="col-list"></div>
@@ -1770,8 +1835,8 @@
             <input id="inp-filter" type="text" placeholder="Type keyword(s) to filter current column..." data-i18n-placeholder="filter_placeholder" />
             <div id="filter-status-msg" class="search-status-bar" data-i18n="filter_status_default">Type to filter live &bull; Supports multi-word matching</div>
             <div class="btn-row">
-                <div id="btn-filter-apply" class="btn" data-i18n="btn_done" data-i18n-prefix="✓ ">✓ Done / Keep</div>
-                <div id="btn-filter-clear" class="btn" data-i18n="btn_clear" data-i18n-prefix="✕ " data-i18n-suffix=" [YELLOW]">✕ Clear [YELLOW]</div>
+                <div id="btn-filter-apply" class="btn"><svg class="ui-btn-ico" viewBox="0 0 24 24" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg><span class="ui-btn-lbl" data-i18n="btn_done">Done / Keep</span></div>
+                <div id="btn-filter-clear" class="btn"><svg class="ui-btn-ico" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg><span class="ui-btn-lbl" data-i18n="btn_clear" data-i18n-suffix=" [YELLOW]">Clear [YELLOW]</span></div>
             </div>
             <div id="filter-modal-hint" class="search-modal-hint" data-i18n="filter_modal_hint">Type: Live Filter &bull; UP/DOWN: Actions &bull; YELLOW: Clear &bull; OK: Confirm &bull; BACK: Cancel</div>
         </div>
@@ -1783,9 +1848,9 @@
             <div class="epg-modal-header-row">
                 <h2 id="epg-modal-title" style="margin-bottom:0;" data-i18n="epg_guide_title">Channel EPG Guide</h2>
                 <div class="epg-header-actions">
-                    <div id="btn-epg-rec" class="epg-view-toggle-btn epg-rec-btn" style="margin-right:10px;" data-i18n="btn_epg_schedule_rec" data-i18n-prefix="● " data-i18n-suffix=" [RED]">● Schedule Rec [RED]</div>
-                    <div id="btn-epg-offset" class="epg-view-toggle-btn" style="margin-right:10px;">🕒 Offset: 0h [YELLOW]</div>
-                    <div id="btn-epg-view-toggle" class="epg-view-toggle-btn" data-i18n="btn_epg_switch_grid" data-i18n-prefix="📅 " data-i18n-suffix=" [GREEN]">📅 Switch to 2D Multi-Channel Grid [GREEN]</div>
+                    <div id="btn-epg-rec" class="epg-view-toggle-btn epg-rec-btn" style="margin-right:10px;"><span class="ui-rec-dot" aria-hidden="true"></span><span class="ui-btn-lbl" data-i18n="btn_epg_schedule_rec" data-i18n-suffix=" [RED]">Schedule Rec [RED]</span></div>
+                    <div id="btn-epg-offset" class="epg-view-toggle-btn" style="margin-right:10px;"><svg class="ui-btn-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg><span class="ui-btn-lbl">Offset: 0h [YELLOW]</span></div>
+                    <div id="btn-epg-view-toggle" class="epg-view-toggle-btn"><svg class="ui-btn-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg><span class="ui-btn-lbl" data-i18n="btn_epg_switch_grid" data-i18n-suffix=" [GREEN]">Switch to 2D Multi-Channel Grid [GREEN]</span></div>
                 </div>
             </div>
             <div id="epg-modal-body">
@@ -1843,10 +1908,10 @@
     <div id="trailer-modal" class="modal">
         <div id="trailer-modal-box" class="modal-box wide trailer-modal-box">
             <div class="epg-modal-header-row">
-                <h2 id="trailer-modal-title" style="margin-bottom:0;" data-i18n="trailer_title" data-i18n-prefix="🎬 ">🎬 Official Trailer</h2>
+                <h2 id="trailer-modal-title" class="ui-heading-with-ico" style="margin-bottom:0;"><svg class="ui-btn-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="2" width="20" height="20" rx="2.18"/><line x1="7" y1="2" x2="7" y2="22"/><line x1="17" y1="2" x2="17" y2="22"/><line x1="2" y1="12" x2="22" y2="12"/></svg><span class="ui-btn-lbl" data-i18n="trailer_title">Official Trailer</span></h2>
                 <div class="epg-header-actions">
-                    <div id="btn-trailer-native" class="epg-view-toggle-btn" style="margin-right:10px;" data-i18n="btn_trailer_youtube" data-i18n-prefix="📺 ">📺 Open in YouTube TV App [GREEN]</div>
-                    <div id="btn-trailer-close" class="epg-view-toggle-btn" data-i18n="btn_close" data-i18n-prefix="✕ " data-i18n-suffix=" [BACK]">✕ Close Trailer [BACK]</div>
+                    <div id="btn-trailer-native" class="epg-view-toggle-btn" style="margin-right:10px;"><svg class="ui-btn-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="7" width="20" height="15" rx="2"/><polyline points="17 2 12 7 7 2"/></svg><span class="ui-btn-lbl" data-i18n="btn_trailer_youtube">Open in YouTube TV App [GREEN]</span></div>
+                    <div id="btn-trailer-close" class="epg-view-toggle-btn"><svg class="ui-btn-ico" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg><span class="ui-btn-lbl" data-i18n="btn_close" data-i18n-suffix=" [BACK]">Close Trailer [BACK]</span></div>
                 </div>
             </div>
             <div id="trailer-frame-wrap" class="trailer-frame-wrap"></div>
@@ -1870,7 +1935,7 @@
     <div id="dvr-modal" class="modal">
         <div class="modal-box wide">
             <div class="epg-modal-header-row">
-                <h2 id="dvr-modal-title" style="margin-bottom:0;" data-i18n="dvr_title" data-i18n-prefix="📼 ">📼 DVR Recordings &amp; Storage</h2>
+                <h2 id="dvr-modal-title" class="ui-heading-with-ico" style="margin-bottom:0;"><svg class="ui-btn-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/></svg><span class="ui-btn-lbl" data-i18n="dvr_title">DVR Recordings &amp; Storage</span></h2>
                 <div class="epg-header-actions">
                     <button type="button" id="dvr-tab-clips" class="btn btn-primary" style="margin-right:8px;" data-i18n="dvr_tab_clips">Recordings</button>
                     <button type="button" id="dvr-tab-rules" class="btn" style="margin-right:10px;" data-i18n="dvr_tab_rules">Series Rules &amp; Watchlist</button>
@@ -1883,11 +1948,11 @@
                     <div id="dvr-detail-title" data-i18n="dvr_no_selection">No recording selected</div>
                     <div id="dvr-detail-meta" data-i18n="dvr_empty_desc">Record a Live TV stream using "Record Clip" to save .TS clips here.</div>
                     <div class="dvr-action-buttons">
-                        <div id="btn-dvr-play" class="btn" data-i18n="dvr_btn_play" data-i18n-prefix="▶ ">▶ Play Clip</div>
-                        <div id="btn-dvr-usb" class="btn" data-i18n="dvr_btn_usb" data-i18n-prefix="💾 ">💾 Export to USB</div>
+                        <div id="btn-dvr-play" class="btn"><svg class="ui-btn-ico ui-btn-ico-fill" viewBox="0 0 24 24" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg><span class="ui-btn-lbl" data-i18n="dvr_btn_play">Play Clip</span></div>
+                        <div id="btn-dvr-usb" class="btn"><svg class="ui-btn-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg><span class="ui-btn-lbl" data-i18n="dvr_btn_usb">Export to USB</span></div>
                         <div id="btn-dvr-nas" class="btn" data-i18n="btn_dvr_copy_nas">Copy to NAS / LAN</div>
-                        <div id="btn-dvr-delete" class="btn btn-danger" data-i18n="dvr_btn_delete" data-i18n-prefix="✕ ">✕ Delete Clip</div>
-                        <div id="btn-dvr-stop" class="btn btn-warn" style="display:none;" data-i18n="dvr_btn_stop" data-i18n-prefix="■ ">■ Stop Recording</div>
+                        <div id="btn-dvr-delete" class="btn btn-danger"><svg class="ui-btn-ico" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg><span class="ui-btn-lbl" data-i18n="dvr_btn_delete">Delete Clip</span></div>
+                        <div id="btn-dvr-stop" class="btn btn-warn" style="display:none;"><svg class="ui-btn-ico ui-btn-ico-fill" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg><span class="ui-btn-lbl" data-i18n="dvr_btn_stop">Stop Recording</span></div>
                         <div id="btn-dvr-close" class="btn" data-i18n="btn_close">Close</div>
                     </div>
                     <div id="dvr-modal-hint"><span data-i18n="dvr_modal_hint">UP/DOWN: Select Clip &bull; LEFT/RIGHT: Action &bull; OK: Execute &bull; BACK: Close</span><br />Phone/PC LAN download also available at /setup with your 4-digit PIN.</div>
@@ -1919,7 +1984,7 @@
             <p id="exit-modal-msg" class="exit-modal-msg" data-i18n="exit_msg">Stop playback, close active streams, and exit VortixTV cleanly.</p>
             <div class="btn-row exit-modal-actions">
                 <div id="btn-exit-confirm" class="btn btn-danger"><svg class="exit-power-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M12 2v10"/><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/></svg><span data-i18n="mode_exit">Exit App</span></div>
-                <div id="btn-exit-fullscreen" class="btn btn-primary" style="display:none;" data-i18n="return_to_video" data-i18n-prefix="▶ ">▶ Return to Video</div>
+                <div id="btn-exit-fullscreen" class="btn btn-primary" style="display:none;"><svg class="ui-btn-ico ui-btn-ico-fill" viewBox="0 0 24 24" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg><span class="ui-btn-lbl" data-i18n="return_to_video">Return to Video</span></div>
                 <div id="btn-exit-cancel" class="btn" data-i18n="btn_cancel">Cancel</div>
             </div>
             <div class="exit-modal-hint" data-i18n="modal_choose_hint">LEFT / RIGHT: Choose &bull; OK: Confirm &bull; BACK: Cancel</div>
@@ -1958,9 +2023,9 @@
             <div class="release-notify-eyebrow" data-i18n="release_modal_eyebrow">NEW GITHUB RELEASE</div>
             <h2 id="release-notify-title" data-i18n="release_modal_title">Update Available for VortixTV</h2>
             <div class="release-notify-versions">
-                <span class="release-ver-chip"><span data-i18n="release_installed_lbl">Installed</span>: <b id="release-notify-current" class="settings-mono ltr-keep">v2.3.5</b></span>
+                <span class="release-ver-chip"><span data-i18n="release_installed_lbl">Installed</span>: <b id="release-notify-current" class="settings-mono ltr-keep">v2.3.6</b></span>
                 <span class="release-ver-arrow">&rarr;</span>
-                <span class="release-ver-chip release-ver-chip-new"><span data-i18n="release_latest_lbl">Latest</span>: <b id="release-notify-latest" class="settings-mono ltr-keep">v2.3.5</b></span>
+                <span class="release-ver-chip release-ver-chip-new"><span data-i18n="release_latest_lbl">Latest</span>: <b id="release-notify-latest" class="settings-mono ltr-keep">v2.3.6</b></span>
             </div>
             <p id="release-notify-desc" class="release-notify-desc">A new release of VortixTV is now out on GitHub. Open <b>Apps2Samsung</b> to update the app to the latest version.</p>
             <div class="release-notify-step">
