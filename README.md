@@ -1,6 +1,6 @@
 # VortixTV — Native Samsung Tizen 4.0+ Smart TV IPTV Player (Stalker / Xtream / M3U8 / MPEG-DASH / DRM)
 
-![Version](https://img.shields.io/badge/Version-2.3.5-00e676?style=for-the-badge)
+![Version](https://img.shields.io/badge/Version-2.3.6-00e676?style=for-the-badge)
 ![Tizen OS](https://img.shields.io/badge/Tizen_OS-4.0%2B_(2018--2026)-0072ff?style=for-the-badge&logo=samsung)
 [![Windows App](https://img.shields.io/badge/Windows_App-VortixTV_for_Windows-0078D6?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Rusty24h/VortixTV-Windows)
 [![Ko-fi](https://img.shields.io/badge/Ko--fi-Support%20This%20Project-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/rusty24h)
