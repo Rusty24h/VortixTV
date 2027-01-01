@@ -2502,22 +2502,37 @@ function getOrCreateCatalogIndexBucket(profileId) {
     return catalogSearchIndexStore[key];
 }
 
+var PROXY_LATIN_FOLD_MAP = {
+    '\u00e0': 'a', '\u00e1': 'a', '\u00e2': 'a', '\u00e3': 'a', '\u00e4': 'a', '\u00e5': 'a', '\u00e6': 'ae',
+    '\u00e7': 'c', '\u00e8': 'e', '\u00e9': 'e', '\u00ea': 'e', '\u00eb': 'e',
+    '\u00ec': 'i', '\u00ed': 'i', '\u00ee': 'i', '\u00ef': 'i', '\u00f0': 'd', '\u00f1': 'n',
+    '\u00f2': 'o', '\u00f3': 'o', '\u00f4': 'o', '\u00f5': 'o', '\u00f6': 'o', '\u00f8': 'o',
+    '\u00f9': 'u', '\u00fa': 'u', '\u00fb': 'u', '\u00fc': 'u', '\u00fd': 'y', '\u00ff': 'y',
+    '\u00df': 'ss', '\u0101': 'a', '\u0103': 'a', '\u0105': 'a', '\u0107': 'c', '\u010d': 'c',
+    '\u010f': 'd', '\u0111': 'd', '\u0113': 'e', '\u0119': 'e', '\u011b': 'e', '\u011f': 'g',
+    '\u012b': 'i', '\u0131': 'i', '\u0142': 'l', '\u0144': 'n', '\u0148': 'n', '\u014d': 'o',
+    '\u0151': 'o', '\u0153': 'oe', '\u0155': 'r', '\u0159': 'r', '\u015b': 's', '\u015f': 's',
+    '\u0161': 's', '\u0163': 't', '\u0165': 't', '\u016b': 'u', '\u016f': 'u', '\u0171': 'u',
+    '\u017a': 'z', '\u017c': 'z', '\u017e': 'z'
+};
+var PROXY_FAST_FOLD_RE = /[\u00e0-\u00ff\u0101\u0103\u0105\u0107\u010d\u010f\u0111\u0113\u0119\u011b\u011f\u012b\u0131\u0142\u0144\u0148\u014d\u0151\u0153\u0155\u0159\u015b\u015f\u0161\u0163\u0165\u016b\u016f\u0171\u017a\u017c\u017e]/g;
+var PROXY_NEEDS_NFD_RE = /[\u0180-\u04ff\u1e00-\u1eff]/;
+
+function foldProxyLatinDiacriticsFast(s) {
+    if (!s) return '';
+    var out = s.replace(PROXY_FAST_FOLD_RE, function(ch) {
+        return PROXY_LATIN_FOLD_MAP[ch] || ch;
+    });
+    if (PROXY_NEEDS_NFD_RE.test(out) && typeof out.normalize === 'function') {
+        out = out.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    }
+    return out;
+}
+
 function normalizeProxySearchText(str) {
     var s = String(str || '').toLowerCase();
-    if (/[^\x00-\x7f]/.test(s)) {
-        if (typeof s.normalize === 'function') {
-            s = s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-        }
-        s = s.replace(/[\u00f8\u0142\u00df\u0111\u0131\u00e6\u0153]/g, function(ch) {
-            if (ch === '\u00f8') return 'o';
-            if (ch === '\u0142') return 'l';
-            if (ch === '\u00df') return 'ss';
-            if (ch === '\u0111') return 'd';
-            if (ch === '\u0131') return 'i';
-            if (ch === '\u00e6') return 'ae';
-            if (ch === '\u0153') return 'oe';
-            return ch;
-        });
+    if (/[\u00c0-\u04ff\u1e00-\u1eff]/.test(s)) {
+        s = foldProxyLatinDiacriticsFast(s);
     }
     return s
         .replace(/[\u2013\u2014\-_|/:.,!?()\[\]{}'"•]+/g, ' ')
@@ -2596,55 +2611,187 @@ function createStreamingJsonArrayObjectParser(onObject) {
     var objParts = [];
     var objBytes = 0;
     var MAX_SINGLE_OBJ_CHARS = 262144;
+    var MAX_BATCH_OBJS = 192;
+    var MAX_BATCH_CHARS = 262144;
+
+    function emitSingleRawJson(rawJson) {
+        if (!rawJson || rawJson.length > MAX_SINGLE_OBJ_CHARS) return;
+        try {
+            var parsed = JSON.parse(rawJson);
+            if (parsed && typeof parsed === 'object') {
+                onObject(parsed);
+            }
+        } catch (eObj) {}
+    }
+
+    function flushBatch(text, batchStarts, batchEnds, batchStartIdx, batchEndIdx) {
+        var count = batchStarts.length;
+        if (count === 0) return;
+        if (count === 1) {
+            emitSingleRawJson(text.slice(batchStarts[0], batchEnds[0]));
+        } else {
+            try {
+                var arr = JSON.parse('[' + text.slice(batchStartIdx, batchEndIdx) + ']');
+                if (Array.isArray(arr)) {
+                    for (var bi = 0; bi < arr.length; bi++) {
+                        var item = arr[bi];
+                        if (item && typeof item === 'object') {
+                            onObject(item);
+                        }
+                    }
+                    batchStarts.length = 0;
+                    batchEnds.length = 0;
+                    return;
+                }
+            } catch (eBatch) {}
+            // Exact per-object fallback when a chunk contains NDJSON (missing commas) or a malformed object
+            for (var fi = 0; fi < count; fi++) {
+                emitSingleRawJson(text.slice(batchStarts[fi], batchEnds[fi]));
+            }
+        }
+        batchStarts.length = 0;
+        batchEnds.length = 0;
+    }
 
     function processText(text) {
         if (!text) return;
         var len = text.length;
         var sliceStart = (braceDepth > 0) ? 0 : -1;
-        for (var i = 0; i < len; i++) {
-            var code = text.charCodeAt(i);
+        var batchStarts = [];
+        var batchEnds = [];
+        var batchStartIdx = -1;
+        var batchEndIdx = -1;
+        var canChainBatch = false;
+        var i = 0;
+
+        while (i < len) {
             if (inString) {
                 if (escaped) {
                     escaped = false;
-                } else if (code === 92) { // backslash
-                    escaped = true;
-                } else if (code === 34) { // double quote
-                    inString = false;
+                    i++;
+                    continue;
                 }
+                var qPos = text.indexOf('"', i);
+                if (qPos === -1) {
+                    // String spans end of chunk; check trailing backslash parity
+                    var bsTrail = 0;
+                    var tb = len - 1;
+                    while (tb >= i && text.charCodeAt(tb) === 92) {
+                        bsTrail++;
+                        tb--;
+                    }
+                    escaped = ((bsTrail & 1) === 1);
+                    break;
+                }
+                // Check if quote is escaped (fast path: previous char is not backslash)
+                if (qPos > i && text.charCodeAt(qPos - 1) === 92) {
+                    var bsCount = 0;
+                    var bp = qPos - 1;
+                    while (bp >= i && text.charCodeAt(bp) === 92) {
+                        bsCount++;
+                        bp--;
+                    }
+                    if ((bsCount & 1) === 1) {
+                        i = qPos + 1;
+                        continue;
+                    }
+                }
+                inString = false;
+                i = qPos + 1;
                 continue;
             }
+
+            if (braceDepth === 0) {
+                var nextOpen = text.indexOf('{', i);
+                if (nextOpen === -1) {
+                    break;
+                }
+                // Check if we can chain onto the active in-chunk batch (only whitespace + single comma between objects)
+                if (canChainBatch && batchStarts.length > 0) {
+                    var sawComma = false;
+                    var gapValid = true;
+                    for (var g = batchEndIdx; g < nextOpen; g++) {
+                        var gc = text.charCodeAt(g);
+                        if (gc === 44) { // ','
+                            if (sawComma) { gapValid = false; break; }
+                            sawComma = true;
+                        } else if (gc !== 32 && gc !== 10 && gc !== 13 && gc !== 9) {
+                            gapValid = false;
+                            break;
+                        }
+                    }
+                    if (!gapValid || !sawComma || batchStarts.length >= MAX_BATCH_OBJS || (nextOpen - batchStartIdx) >= MAX_BATCH_CHARS) {
+                        flushBatch(text, batchStarts, batchEnds, batchStartIdx, batchEndIdx);
+                        batchStartIdx = -1;
+                        batchEndIdx = -1;
+                        canChainBatch = false;
+                    }
+                }
+                sliceStart = nextOpen;
+                objParts.length = 0;
+                objBytes = 0;
+                braceDepth = 1;
+                i = nextOpen + 1;
+                continue;
+            }
+
+            var code = text.charCodeAt(i);
             if (code === 34) { // "
                 inString = true;
+                i++;
                 continue;
             }
             if (code === 123) { // {
-                if (braceDepth === 0) {
-                    sliceStart = i;
-                    objParts.length = 0;
-                    objBytes = 0;
-                }
                 braceDepth++;
-            } else if (code === 125) { // }
-                if (braceDepth > 0) {
-                    braceDepth--;
-                    if (braceDepth === 0 && sliceStart !== -1) {
-                        var tail = text.slice(sliceStart, i + 1);
-                        var rawJson = (objParts.length > 0) ? (objParts.join('') + tail) : tail;
+                i++;
+                continue;
+            }
+            if (code === 125) { // }
+                braceDepth--;
+                if (braceDepth === 0 && sliceStart !== -1) {
+                    var objEnd = i + 1;
+                    if (objParts.length > 0) {
+                        if (batchStarts.length > 0) {
+                            flushBatch(text, batchStarts, batchEnds, batchStartIdx, batchEndIdx);
+                            batchStartIdx = -1;
+                            batchEndIdx = -1;
+                            canChainBatch = false;
+                        }
+                        var tail = text.slice(sliceStart, objEnd);
+                        var rawJson = objParts.join('') + tail;
                         objParts.length = 0;
                         objBytes = 0;
                         sliceStart = -1;
-                        if (rawJson.length <= MAX_SINGLE_OBJ_CHARS) {
-                            try {
-                                var parsed = JSON.parse(rawJson);
-                                if (parsed && typeof parsed === 'object') {
-                                    onObject(parsed);
-                                }
-                            } catch (eObj) {}
+                        emitSingleRawJson(rawJson);
+                    } else {
+                        var objLen = objEnd - sliceStart;
+                        if (objLen <= MAX_SINGLE_OBJ_CHARS) {
+                            if (batchStarts.length === 0) {
+                                batchStartIdx = sliceStart;
+                            }
+                            batchStarts.push(sliceStart);
+                            batchEnds.push(objEnd);
+                            batchEndIdx = objEnd;
+                            canChainBatch = true;
+                        } else if (batchStarts.length > 0) {
+                            flushBatch(text, batchStarts, batchEnds, batchStartIdx, batchEndIdx);
+                            batchStartIdx = -1;
+                            batchEndIdx = -1;
+                            canChainBatch = false;
                         }
+                        sliceStart = -1;
                     }
                 }
+                i++;
+                continue;
             }
+            i++;
         }
+
+        if (batchStarts.length > 0) {
+            flushBatch(text, batchStarts, batchEnds, batchStartIdx, batchEndIdx);
+        }
+
         if (braceDepth > 0 && sliceStart !== -1) {
             var rem = text.slice(sliceStart);
             objBytes += rem.length;
@@ -3314,12 +3461,40 @@ function scoreAndSearchDiskIndexFile(filePath, kind, tokens, fullQuery, limit, r
         return;
     }
     var qCompact = (normFullQuery && normFullQuery.length >= 4) ? normFullQuery.replace(/\s+/g, '') : '';
-    var tok0 = normTokens[0];
-    var q0Char = qCompact ? qCompact.charAt(0) : '';
+    var tokLen = normTokens.length;
+    var qHasNonAscii = /[^\x00-\x7f]/.test(normFullQuery);
+    var qNeedsDiacriticFold = !qHasNonAscii || /[a-z\u00c0-\u04ff\u1e00-\u1eff]/.test(normFullQuery);
+    var diacriticFallbackRe = qHasNonAscii ? /[\u00c0-\u04ff\u1e00-\u1eff]/ : /[\u00c0-\u024f\u0300-\u036f\u1e00-\u1eff]/;
+    // Characters that never arise from Latin-1/Extended-A/B diacritic folding (\u00c0-\u024f): b,f,m,p,q,v,w,x,0-9
+    var reqLoByte = 0;
+    var reqHiByte = 0;
+    if (!qHasNonAscii) {
+        for (var rti = 0; rti < tokLen && !reqLoByte; rti++) {
+            var rTok = normTokens[rti];
+            for (var rci = 0; rci < rTok.length; rci++) {
+                var rCh = rTok.charAt(rci);
+                if ('bfmpqvwx0123456789'.indexOf(rCh) !== -1) {
+                    reqLoByte = rCh.charCodeAt(0);
+                    reqHiByte = (reqLoByte >= 97 && reqLoByte <= 122) ? (reqLoByte - 32) : reqLoByte;
+                    break;
+                }
+            }
+        }
+    }
+    var caselessNonLatinBuf = (!qNeedsDiacriticFold && normTokens[0]) ? allocBufferUtf8(normTokens[0]) : null;
     var matches = [];
     var maxPool = Math.max(limit * 4, 240);
-    var leftover = '';
+    var leftoverBuf = allocBufferZero(0);
     var done = false;
+
+    function findLastByteInBuf(buf, byteVal, startIdx) {
+        var idx = Math.min(buf.length - 1, startIdx);
+        while (idx >= 0) {
+            if (buf[idx] === byteVal) return idx;
+            idx--;
+        }
+        return -1;
+    }
 
     function finishDiskSearch() {
         if (done) return;
@@ -3335,25 +3510,57 @@ function scoreAndSearchDiskIndexFile(filePath, kind, tokens, fullQuery, limit, r
         cb(out);
     }
 
-    function processLine(line) {
-        if (!line) return;
-        var t1 = line.indexOf('\t');
-        if (t1 === -1) return;
-        var t2 = line.indexOf('\t', t1 + 1);
-        if (t2 === -1) return;
-        var nameLow = line.slice(t1 + 1, t2).toLowerCase();
+    function processBufLine(buf, lineStart, lineEnd) {
+        if (lineEnd <= lineStart) return;
+        var t1 = buf.indexOf(9, lineStart);
+        if (t1 === -1 || t1 >= lineEnd) return;
+        var t2 = buf.indexOf(9, t1 + 1);
+        if (t2 === -1 || t2 >= lineEnd) return;
+        var nameStart = t1 + 1;
+        if (t2 <= nameStart) return;
+        // Ultra-fast raw UTF-8 Buffer pre-reject (zero string decoding for 99%+ of rows)
+        if (reqLoByte) {
+            var hasReqByte = false;
+            for (var bi = nameStart; bi < t2; bi++) {
+                var b = buf[bi];
+                if (b === reqLoByte || b === reqHiByte || b === 0xe1) {
+                    hasReqByte = true;
+                    break;
+                }
+            }
+            if (!hasReqByte) {
+                return;
+            }
+        }
+        var nameLow = buf.toString('utf8', nameStart, t2).toLowerCase();
         if (!nameLow) return;
-        // Ultra-fast zero-alloc reject for 99.9% of non-matching rows
-        var fastMayMatch = (nameLow.indexOf(tok0) !== -1);
+        var fastMayMatch = true;
+        for (var fti = 0; fti < tokLen; fti++) {
+            if (nameLow.indexOf(normTokens[fti]) === -1) {
+                fastMayMatch = false;
+                break;
+            }
+        }
         if (!fastMayMatch) {
-            if (/[^\x00-\x7f]/.test(nameLow)) {
+            if (qCompact.length >= 4 && hasProxyBoundedCompoundCandidate(nameLow, qCompact)) {
                 fastMayMatch = true;
-            } else if (qCompact.length >= 4 && nameLow.indexOf(q0Char) !== -1 && /[\s\-_'./:|]/.test(nameLow)) {
-                fastMayMatch = true;
+            } else if (qNeedsDiacriticFold && diacriticFallbackRe.test(nameLow)) {
+                var folded = foldProxyLatinDiacriticsFast(nameLow);
+                var foldedAll = true;
+                for (var dti = 0; dti < tokLen; dti++) {
+                    if (folded.indexOf(normTokens[dti]) === -1) {
+                        foldedAll = false;
+                        break;
+                    }
+                }
+                if (foldedAll || (qCompact.length >= 4 && hasProxyBoundedCompoundCandidate(folded, qCompact))) {
+                    fastMayMatch = true;
+                }
             }
         }
         if (!fastMayMatch) return;
-        var entry = parseCompactIndexRow(line, kind);
+        var lineStr = buf.toString('utf8', lineStart, lineEnd);
+        var entry = parseCompactIndexRow(lineStr, kind);
         if (!entry) return;
         var sc = scoreProxyEntry(entry, normTokens, normFullQuery, qRaw, qCompact);
         if (sc <= 0) return;
@@ -3369,26 +3576,48 @@ function scoreAndSearchDiskIndexFile(filePath, kind, tokens, fullQuery, limit, r
 
     var rs = null;
     try {
-        rs = fs.createReadStream(filePath, { encoding: 'utf8', highWaterMark: 131072 });
+        rs = fs.createReadStream(filePath, { highWaterMark: 524288 });
     } catch (eOpenDisk) {
         finishDiskSearch();
         return;
     }
     rs.on('data', function(chunk) {
-        var text = leftover + chunk;
-        var start = 0;
-        var nlIdx = text.indexOf('\n');
-        while (nlIdx !== -1) {
-            processLine(text.slice(start, nlIdx));
-            start = nlIdx + 1;
-            nlIdx = text.indexOf('\n', start);
+        var buf = leftoverBuf.length ? Buffer.concat([leftoverBuf, chunk]) : chunk;
+        var lastNl = findLastByteInBuf(buf, 10, buf.length - 1);
+        if (lastNl === -1) {
+            leftoverBuf = allocBufferFromBytes(buf);
+            return;
         }
-        leftover = text.slice(start);
+        if (caselessNonLatinBuf) {
+            var hitPos = buf.indexOf(caselessNonLatinBuf, 0);
+            while (hitPos !== -1 && hitPos < lastNl) {
+                var prevNl = hitPos > 0 ? findLastByteInBuf(buf, 10, hitPos - 1) : -1;
+                var lineStartHit = prevNl + 1;
+                var nextNl = buf.indexOf(10, hitPos);
+                if (nextNl === -1 || nextNl > lastNl) {
+                    break;
+                }
+                var lineEndHit = (nextNl > lineStartHit && buf[nextNl - 1] === 13) ? (nextNl - 1) : nextNl;
+                processBufLine(buf, lineStartHit, lineEndHit);
+                hitPos = buf.indexOf(caselessNonLatinBuf, nextNl + 1);
+            }
+        } else {
+            var start = 0;
+            var nlIdx = buf.indexOf(10, 0);
+            while (nlIdx !== -1) {
+                var lineEnd = (nlIdx > start && buf[nlIdx - 1] === 13) ? (nlIdx - 1) : nlIdx;
+                processBufLine(buf, start, lineEnd);
+                start = nlIdx + 1;
+                nlIdx = buf.indexOf(10, start);
+            }
+        }
+        leftoverBuf = (lastNl + 1 < buf.length) ? allocBufferFromBytes(buf.slice(lastNl + 1)) : allocBufferZero(0);
     });
     rs.on('end', function() {
-        if (leftover) {
-            processLine(leftover);
-            leftover = '';
+        if (leftoverBuf.length > 0) {
+            var endTrim = (leftoverBuf[leftoverBuf.length - 1] === 13) ? (leftoverBuf.length - 1) : leftoverBuf.length;
+            processBufLine(leftoverBuf, 0, endTrim);
+            leftoverBuf = allocBufferZero(0);
         }
         finishDiskSearch();
     });
@@ -4336,7 +4565,7 @@ function fetchUrlBufferSafe(targetUrl, opts, callback, redirectsLeft) {
         }
         var mod = safeTarget.protocol === 'https:' ? https : http;
         var reqHdrs = {
-            'User-Agent': String(options.userAgent || 'VortixTV/2.3.5'),
+            'User-Agent': String(options.userAgent || 'VortixTV/2.3.6'),
             'Accept': String(options.accept || '*/*'),
             'Accept-Encoding': 'gzip, deflate'
         };
@@ -4454,7 +4683,7 @@ function buildRemoteSetupHtml(endpointUrl) {
         '<meta name="color-scheme" content="dark">',
         '<meta name="apple-mobile-web-app-capable" content="yes">',
         '<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">',
-        '<title>VortixTV v2.3.5 Companion Setup &amp; Backup</title>',
+        '<title>VortixTV v2.3.6 Companion Setup &amp; Backup</title>',
         '<style>',
         ':root{color-scheme:dark;--bg:#070b14;--surface:#0e1526;--surface2:#131c31;--line:rgba(148,163,184,0.16);--line-strong:rgba(148,163,184,0.28);--accent:#38bdf8;--brand:#2563eb;--brand-hover:#3b82f6;--ok:#10b981;--warn:#f59e0b;--bad:#ef4444;--text:#f8fafc;--muted:#94a3b8;}',
         '*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}',
@@ -4552,7 +4781,7 @@ function buildRemoteSetupHtml(endpointUrl) {
         '</style></head><body><div class="wrap">',
         '<header class="hero"><div class="hero-top">',
         '<div class="brand">Vortix<span>TV</span> Companion</div>',
-        '<span class="ver-meta">v2.3.5 &middot; ' + safeEndpointText + '</span>',
+        '<span class="ver-meta">v2.3.6 &middot; ' + safeEndpointText + '</span>',
         '</div><p class="hero-sub">Control your TV with a live touch remote, type instant searches, switch channels, and manage portals, subtitles, and backups over Wi-Fi.</p></header>',
         '<section class="pin-bar" aria-label="TV Pairing PIN">',
         '<div class="pin-left"><span class="pin-label">4-Digit TV Pairing PIN</span>',
@@ -8256,6 +8485,16 @@ function parseXmltvDateSecProxy(raw) {
 }
 
 function extractXmlAttrProxy(attrStr, attrName) {
+    var eqKey = attrName + '="';
+    var idx = attrStr.indexOf(eqKey);
+    if (idx !== -1 && (idx === 0 || attrStr.charCodeAt(idx - 1) <= 32)) {
+        var valStart = idx + eqKey.length;
+        var valEnd = attrStr.indexOf('"', valStart);
+        if (valEnd !== -1) {
+            var rawVal = attrStr.slice(valStart, valEnd);
+            return rawVal.indexOf('&') !== -1 ? decodeXmlEntitiesProxy(rawVal).trim() : rawVal.trim();
+        }
+    }
     var re = XML_ATTR_RE_CACHE_PROXY[attrName];
     if (!re) {
         re = new RegExp('\\b' + attrName + '\\s*=\\s*(?:"([^"]*)"|\'([^\']*)\')', 'i');
@@ -8470,8 +8709,8 @@ function createStreamingXmltvParser(nowSecOverride, filterTokenList) {
         channelsById[rawId] = { id: rawId, displayNames: names, icon: chIconUrl };
     }
 
-    function handleProgrammeBlock(attrsPart, pBody) {
-        var chId = extractXmlAttrProxy(attrsPart, 'channel');
+    function handleProgrammeBlock(attrsPart, pBody, preChId) {
+        var chId = (preChId !== undefined) ? preChId : extractXmlAttrProxy(attrsPart, 'channel');
         if (!chId || !isChannelAllowedForProg(chId)) {
             return;
         }
@@ -8538,7 +8777,8 @@ function createStreamingXmltvParser(nowSecOverride, filterTokenList) {
             s = s.slice(1);
         }
         var buf = leftover + s;
-        var lowBuf = buf.toLowerCase();
+        var hasUpperXmlTag = (buf.indexOf('<C') !== -1 || buf.indexOf('<P') !== -1 || buf.indexOf('</C') !== -1 || buf.indexOf('</P') !== -1);
+        var lowBuf = hasUpperXmlTag ? buf.toLowerCase() : buf;
         var cursor = 0;
         var len = buf.length;
         var nextCh = lowBuf.indexOf('<channel', 0);
@@ -8597,12 +8837,29 @@ function createStreamingXmltvParser(nowSecOverride, filterTokenList) {
                 leftover = buf.slice(tagPos);
                 return;
             }
-            var attrsPart = buf.slice(tagPos + tagNameLen, gtIdx);
-            var innerBody = buf.slice(gtIdx + 1, closeIdx);
             if (isProg) {
-                handleProgrammeBlock(attrsPart, innerBody);
+                var progChId = '';
+                var chAttrPos = buf.indexOf('channel="', tagPos + tagNameLen);
+                if (chAttrPos !== -1 && chAttrPos < gtIdx && buf.charCodeAt(chAttrPos - 1) <= 32) {
+                    var chValEnd = buf.indexOf('"', chAttrPos + 9);
+                    if (chValEnd !== -1 && chValEnd < gtIdx) {
+                        var rawChVal = buf.slice(chAttrPos + 9, chValEnd);
+                        progChId = rawChVal.indexOf('&') !== -1 ? decodeXmlEntitiesProxy(rawChVal).trim() : rawChVal.trim();
+                    }
+                }
+                var attrsPartProg = null;
+                if (!progChId) {
+                    attrsPartProg = buf.slice(tagPos + tagNameLen, gtIdx);
+                    progChId = extractXmlAttrProxy(attrsPartProg, 'channel');
+                }
+                if (progChId && isChannelAllowedForProg(progChId)) {
+                    if (attrsPartProg === null) {
+                        attrsPartProg = buf.slice(tagPos + tagNameLen, gtIdx);
+                    }
+                    handleProgrammeBlock(attrsPartProg, buf.slice(gtIdx + 1, closeIdx), progChId);
+                }
             } else {
-                handleChannelBlock(attrsPart, innerBody);
+                handleChannelBlock(buf.slice(tagPos + tagNameLen, gtIdx), buf.slice(gtIdx + 1, closeIdx));
             }
             cursor = closeIdx + closeTag.length;
         }
@@ -10075,7 +10332,7 @@ function startProxyServer(port) {
         }
         if (req.url === '/health' || req.url === '/ping' || req.headers['x-stalker-ping'] === '1') {
             res.writeHead(200, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ status: 'ok', version: '2.3.5', port: activeListenPort, cachedPortals: Object.keys(endpointCache).length }));
+            res.end(JSON.stringify({ status: 'ok', version: '2.3.6', port: activeListenPort, cachedPortals: Object.keys(endpointCache).length }));
             return;
         }
         var parsedUrl = url.parse(req.url, true);
@@ -11928,7 +12185,7 @@ function startProxyServer(port) {
                     method: 'POST',
                     maxBytes: 65536,
                     timeoutMs: 8000,
-                    userAgent: 'VortixTV v2.3.5',
+                    userAgent: 'VortixTV v2.3.6',
                     headers: { 'Api-Key': apiKey, 'Content-Type': 'application/json', 'Accept': 'application/json' },
                     bodyText: JSON.stringify({ username: username, password: password })
                 }, function(lErr, lRes) {
@@ -11995,7 +12252,7 @@ function startProxyServer(port) {
                     fetchUrlBufferSafe('https://opensubtitles-v3.strem.io/subtitles/' + stremPath, {
                         maxBytes: 2097152,
                         timeoutMs: 9000,
-                        userAgent: 'VortixTV/2.3.5',
+                        userAgent: 'VortixTV/2.3.6',
                         headers: { 'Accept': 'application/json' }
                     }, function(sErr, sRes) {
                         if (sErr || !sRes || sRes.statusCode >= 400) {
@@ -12050,7 +12307,7 @@ function startProxyServer(port) {
                     fetchUrlBufferSafe(cmUrl, {
                         maxBytes: 1048576,
                         timeoutMs: 7000,
-                        userAgent: 'VortixTV/2.3.5',
+                        userAgent: 'VortixTV/2.3.6',
                         headers: { 'Accept': 'application/json' }
                     }, function(cErr, cRes) {
                         var pickedImdb = '';
@@ -12109,7 +12366,7 @@ function startProxyServer(port) {
                 fetchUrlBufferSafe(v1Url, {
                     maxBytes: 1048576,
                     timeoutMs: 7000,
-                    userAgent: 'VortixTV v2.3.5',
+                    userAgent: 'VortixTV v2.3.6',
                     headers: v1Hdrs
                 }, function(osErr, osRes) {
                     if (osErr || !osRes || osRes.statusCode >= 400) {
@@ -12171,7 +12428,7 @@ function startProxyServer(port) {
                     method: 'POST',
                     maxBytes: 262144,
                     timeoutMs: 8000,
-                    userAgent: 'VortixTV v2.3.5',
+                    userAgent: 'VortixTV v2.3.6',
                     headers: dlHeaders,
                     bodyText: JSON.stringify({ file_id: Number(dlFileId) })
                 }, function(dlLinkErr, dlLinkRes) {
@@ -12211,7 +12468,7 @@ function startProxyServer(port) {
                             res.end(JSON.stringify({ ok: false, error: 'Missing subtitle download link' }));
                             return;
                         }
-                        fetchUrlBufferSafe(String(linkJson.link), { maxBytes: 5242880, timeoutMs: 8000, userAgent: 'VortixTV v2.3.5' }, function(fErr, fRes) {
+                        fetchUrlBufferSafe(String(linkJson.link), { maxBytes: 5242880, timeoutMs: 8000, userAgent: 'VortixTV v2.3.6' }, function(fErr, fRes) {
                             if (fErr || !fRes || fRes.statusCode >= 400) {
                                 res.writeHead(502, { 'Content-Type': 'application/json' });
                                 res.end(JSON.stringify({ ok: false, error: fErr ? fErr.message : ('Download failed HTTP ' + (fRes ? fRes.statusCode : 0)) }));
@@ -12231,7 +12488,7 @@ function startProxyServer(port) {
                 res.end(JSON.stringify({ ok: false, error: 'Missing direct subtitle download URL or OpenSubtitles API key' }));
                 return;
             }
-            fetchUrlBufferSafe(dlTarget, { maxBytes: 5242880, timeoutMs: 8000, userAgent: 'VortixTV/2.3.5' }, function(sErr, sRes) {
+            fetchUrlBufferSafe(dlTarget, { maxBytes: 5242880, timeoutMs: 8000, userAgent: 'VortixTV/2.3.6' }, function(sErr, sRes) {
                 if (sErr || !sRes || sRes.statusCode >= 400) {
                     res.writeHead(502, { 'Content-Type': 'application/json' });
                     res.end(JSON.stringify({ ok: false, error: sErr ? sErr.message : ('HTTP ' + (sRes ? sRes.statusCode : 0)) }));
@@ -16128,6 +16385,7 @@ module.exports = {
     searchProxyCatalogIndex: searchProxyCatalogIndex,
     searchProxyCatalogIndexAsync: searchProxyCatalogIndexAsync,
     scoreAndSearchBucketList: scoreAndSearchBucketList,
+    scoreAndSearchDiskIndexFile: scoreAndSearchDiskIndexFile,
     serializeCompactIndexRow: serializeCompactIndexRow,
     parseCompactIndexRow: parseCompactIndexRow,
     cancelActiveCatalogPrewarm: cancelActiveCatalogPrewarm,
