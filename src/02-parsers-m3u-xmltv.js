@@ -232,13 +232,68 @@
         if (!attrLine || attrLine.indexOf('=') === -1) {
             return attrs;
         }
-        var regex = parseM3uAttributesMap._re || (parseM3uAttributesMap._re = /([a-zA-Z0-9_.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s,]+))/g);
-        regex.lastIndex = 0;
-        var match;
-        while ((match = regex.exec(attrLine)) !== null) {
-            var key = match[1].toLowerCase();
-            var val = match[2] !== undefined ? match[2] : (match[3] !== undefined ? match[3] : (match[4] || ''));
-            attrs[key] = val.trim();
+        var len = attrLine.length;
+        var i = 0;
+        while (i < len) {
+            // Skip delimiters until attribute key char [a-zA-Z0-9_.-]
+            var c = attrLine.charCodeAt(i);
+            while (i < len && !((c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c === 95 || c === 46 || c === 45)) {
+                i++;
+                if (i < len) c = attrLine.charCodeAt(i);
+            }
+            if (i >= len) break;
+            var keyStart = i;
+            var hasUpper = false;
+            while (i < len) {
+                c = attrLine.charCodeAt(i);
+                if (c >= 65 && c <= 90) {
+                    hasUpper = true;
+                    i++;
+                } else if ((c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c === 95 || c === 46 || c === 45) {
+                    i++;
+                } else {
+                    break;
+                }
+            }
+            var keyEnd = i;
+            // Skip optional spaces before '='
+            while (i < len && (attrLine.charCodeAt(i) === 32 || attrLine.charCodeAt(i) === 9)) {
+                i++;
+            }
+            if (i >= len || attrLine.charCodeAt(i) !== 61) { // '='
+                continue;
+            }
+            i++; // consume '='
+            while (i < len && (attrLine.charCodeAt(i) === 32 || attrLine.charCodeAt(i) === 9)) {
+                i++;
+            }
+            var val = '';
+            if (i < len) {
+                var qc = attrLine.charCodeAt(i);
+                if (qc === 34 || qc === 39) { // '"' or "'"
+                    i++;
+                    var vStart = i;
+                    var closePos = attrLine.indexOf(qc === 34 ? '"' : "'", vStart);
+                    if (closePos === -1) {
+                        continue;
+                    }
+                    val = attrLine.slice(vStart, closePos);
+                    i = closePos + 1;
+                } else {
+                    var uStart = i;
+                    while (i < len) {
+                        var uc = attrLine.charCodeAt(i);
+                        if (uc <= 32 || uc === 44) break; // whitespace or ','
+                        i++;
+                    }
+                    val = attrLine.slice(uStart, i);
+                }
+            }
+            var key = attrLine.slice(keyStart, keyEnd);
+            if (hasUpper) {
+                key = key.toLowerCase();
+            }
+            attrs[key] = val.length > 0 && (val.charCodeAt(0) <= 32 || val.charCodeAt(val.length - 1) <= 32) ? val.trim() : val;
         }
         return attrs;
     }
@@ -1176,19 +1231,28 @@
                 }
             };
         }
-        var pendingDrm = {
-            drmType: '',
-            drmLicenseUrl: '',
-            drmHeaders: {},
-            drmCustomData: '',
-            drmServerCert: '',
-            clearKeyPair: '',
-            clearKeyJwk: '',
-            clearKeys: {},
-            manifestType: '',
-            streamHeaders: {},
-            userAgent: ''
-        };
+        var pendingDrm = null;
+        var pendingDrmDirty = false;
+
+        function ensurePendingDrm() {
+            if (!pendingDrm) {
+                pendingDrm = {
+                    drmType: '',
+                    drmLicenseUrl: '',
+                    drmHeaders: {},
+                    drmCustomData: '',
+                    drmServerCert: '',
+                    clearKeyPair: '',
+                    clearKeyJwk: '',
+                    clearKeys: {},
+                    manifestType: '',
+                    streamHeaders: {},
+                    userAgent: ''
+                };
+            }
+            pendingDrmDirty = true;
+            return pendingDrm;
+        }
 
         function addHeaderEpgCandidates(rawSpec) {
             var parsedUrls = splitXmltvUrlList(rawSpec);
@@ -1204,24 +1268,18 @@
         }
 
         function resetPendingDrm() {
-            pendingDrm = {
-                drmType: '',
-                drmLicenseUrl: '',
-                drmHeaders: {},
-                drmCustomData: '',
-                drmServerCert: '',
-                clearKeyPair: '',
-                clearKeyJwk: '',
-                clearKeys: {},
-                manifestType: '',
-                streamHeaders: {},
-                userAgent: ''
-            };
+            if (pendingDrmDirty || pendingDrm) {
+                pendingDrm = null;
+                pendingDrmDirty = false;
+            }
         }
 
+        var seriesFastGuardRe = /\b(?:S\d{1,2}\s*E\d{1,3}|Season\s*\d{1,2}\s*Episode\s*\d{1,3}|\d{1,2}x\d{2,3})\b/i;
         var seriesRe1 = /^(.*?)\s*[-–:|]?\s*\bS(\d{1,2})\s*E(\d{1,3})\b\s*[-–:|]?\s*(.*)$/i;
         var seriesRe2 = /^(.*?)\s*[-–:|]?\s*\bSeason\s*(\d{1,2})\s*Episode\s*(\d{1,3})\b\s*[-–:|]?\s*(.*)$/i;
         var seriesRe3 = /^(.*?)\s*[-–:|]?\s*\b(\d{1,2})x(\d{2,3})\b\s*[-–:|]?\s*(.*)$/i;
+        var re24x7 = /\b24\s*x\s*7\b/i;
+        var reCommentedUrl = /^#\s*(?:https?|rtmps?|rtsp|mms[ht]?|udp|rtp):\/\//i;
         var adultRe = ADULT_RE;
         var reExtM3u = /^#EXTM3U\b/i;
         var reExtXTvg = /^#EXT-X-TVG-URL:/i;
@@ -1291,23 +1349,21 @@
                     continue;
                 }
                 if (line.charCodeAt(0) === 35) {
-                    if (/^#\s*(?:https?|rtmps?|rtsp|mms[ht]?|udp|rtp):\/\//i.test(line)) {
-                        pendingInf = null;
-                        resetPendingDrm();
-                        continue;
-                    }
-                    if (reExtInf.test(line)) {
+                    var c1 = line.charCodeAt(1);
+                    var isFastExtInf = (c1 === 69 || c1 === 101) && reExtInf.test(line);
+                    if (isFastExtInf) {
                         // If a previous #EXTINF had no stream URL (e.g. commented out), drop its stale DRM/headers
-                        if (pendingInf) {
+                        if (pendingInf && pendingDrmDirty) {
                             resetPendingDrm();
                         }
                         var inQuotes = false;
                         var commaIdx = -1;
-                        for (var c = 8; c < line.length; c++) {
-                            var ch = line.charAt(c);
-                            if (ch === '"') {
+                        var lLen = line.length;
+                        for (var c = 8; c < lLen; c++) {
+                            var chCode = line.charCodeAt(c);
+                            if (chCode === 34) {
                                 inQuotes = !inQuotes;
-                            } else if (ch === ',' && !inQuotes) {
+                            } else if (chCode === 44 && !inQuotes) {
                                 commaIdx = c;
                                 break;
                             }
@@ -1324,22 +1380,32 @@
                         var title = rawTitle || attrs['tvg-name'] || 'Untitled Stream';
                         var grpTitle = attrs['group-title'] || currentExtGrp || 'General';
                         if (attrs['drm-type'] || attrs['license-type'] || attrs['inputstream.adaptive.license_type']) {
-                            pendingDrm.drmType = normalizeM3uDrmType(attrs['drm-type'] || attrs['license-type'] || attrs['inputstream.adaptive.license_type']);
+                            var dSt1 = ensurePendingDrm();
+                            dSt1.drmType = normalizeM3uDrmType(attrs['drm-type'] || attrs['license-type'] || attrs['inputstream.adaptive.license_type']);
                         }
                         if (attrs['license-key'] || attrs['drm-license-url'] || attrs.clearkey || attrs['inputstream.adaptive.license_key']) {
-                            parseKodiLicenseKeySpec(attrs['license-key'] || attrs['drm-license-url'] || attrs.clearkey || attrs['inputstream.adaptive.license_key'], pendingDrm.drmType, pendingDrm);
+                            var dSt2 = ensurePendingDrm();
+                            parseKodiLicenseKeySpec(attrs['license-key'] || attrs['drm-license-url'] || attrs.clearkey || attrs['inputstream.adaptive.license_key'], dSt2.drmType, dSt2);
                         }
                         if (attrs['http-user-agent'] || attrs['user-agent']) {
-                            pendingDrm.userAgent = attrs['http-user-agent'] || attrs['user-agent'];
-                            pendingDrm.streamHeaders['User-Agent'] = pendingDrm.userAgent;
+                            var dSt3 = ensurePendingDrm();
+                            dSt3.userAgent = attrs['http-user-agent'] || attrs['user-agent'];
+                            dSt3.streamHeaders['User-Agent'] = dSt3.userAgent;
                         }
                         if (attrs['http-referrer'] || attrs['http-referer']) {
-                            pendingDrm.streamHeaders.Referer = attrs['http-referrer'] || attrs['http-referer'];
+                            var dSt4 = ensurePendingDrm();
+                            dSt4.streamHeaders.Referer = attrs['http-referrer'] || attrs['http-referer'];
                         }
                         pendingInf = { title: title, attrs: attrs, groupTitle: grpTitle };
                         continue;
                     }
+                    if (reCommentedUrl.test(line)) {
+                        pendingInf = null;
+                        resetPendingDrm();
+                        continue;
+                    }
                     if (reKodiVlcHttp.test(line)) {
+                        ensurePendingDrm();
                         if (reKodiProp.test(line)) {
                             var kodiRaw = line.slice(10).trim();
                             var kEq = kodiRaw.indexOf('=');
@@ -1529,24 +1595,40 @@
                     }
                     continue;
                 }
-                var isDirectProto = reStreamProto.test(line);
-                if (!isDirectProto && line.indexOf('//') !== 0 && reBareTvg.test(line)) {
-                    addHeaderEpgCandidates(line.replace(reBareTvgStrip, ''));
-                    continue;
-                }
                 var resolvedLineUrl = '';
-                if (isDirectProto || line.indexOf('//') === 0) {
-                    resolvedLineUrl = resolveRelativeM3uUrl(line, cleanSourceUrl);
-                } else if (pendingInf && hasHttpSource && !reWhitespace.test(line)) {
-                    resolvedLineUrl = resolveRelativeM3uUrl(line, cleanSourceUrl);
+                var c0Url = line.charCodeAt(0);
+                if ((c0Url === 104 || c0Url === 72) && (line.indexOf('http://') === 0 || line.indexOf('https://') === 0)) {
+                    resolvedLineUrl = line;
+                } else {
+                    var isDirectProto = reStreamProto.test(line);
+                    if (!isDirectProto && line.indexOf('//') !== 0 && reBareTvg.test(line)) {
+                        addHeaderEpgCandidates(line.replace(reBareTvgStrip, ''));
+                        continue;
+                    }
+                    if (isDirectProto || line.indexOf('//') === 0) {
+                        resolvedLineUrl = resolveRelativeM3uUrl(line, cleanSourceUrl);
+                    } else if (pendingInf && hasHttpSource && !reWhitespace.test(line)) {
+                        resolvedLineUrl = resolveRelativeM3uUrl(line, cleanSourceUrl);
+                    }
+                    if (!resolvedLineUrl || !reStreamProto.test(resolvedLineUrl)) {
+                        continue;
+                    }
                 }
-                if (!resolvedLineUrl || !reStreamProto.test(resolvedLineUrl)) {
-                    continue;
+                var pipeParsed = null;
+                var streamUrl = resolvedLineUrl;
+                var hasPipeOrEnc = (resolvedLineUrl.indexOf('|') !== -1 || resolvedLineUrl.indexOf('%') !== -1);
+                if (hasPipeOrEnc) {
+                    pipeParsed = splitM3uPipeHeaders(resolvedLineUrl);
+                    streamUrl = pipeParsed.url;
+                    if (!pipeParsed.inlineDrmScheme && !pipeParsed.inlineDrmLicense && !pipeParsed.userAgent && Object.keys(pipeParsed.headers).length === 0) {
+                        pipeParsed = null;
+                    }
                 }
-                var pipeParsed = splitM3uPipeHeaders(resolvedLineUrl);
-                var streamUrl = pipeParsed.url;
-                var curDrmSnapshot = pendingDrm;
-                resetPendingDrm();
+                var curDrmSnapshot = pendingDrmDirty ? pendingDrm : null;
+                if (pendingDrmDirty) {
+                    resetPendingDrm();
+                }
+                var needsDrmAttach = Boolean(curDrmSnapshot || pipeParsed);
                 var info = pendingInf || {
                     title: deriveHlsTitleFromUrl(streamUrl) || ('Channel ' + (liveChannels.length + 1)),
                     attrs: {},
@@ -1554,15 +1636,17 @@
                 };
                 pendingInf = null;
 
-                var groupTitle = String(info.groupTitle || 'General').trim() || 'General';
+                var groupTitle = info.groupTitle ? String(info.groupTitle).trim() : 'General';
+                if (!groupTitle) groupTitle = 'General';
                 var grpMeta = getGroupMeta(groupTitle);
-                var logo = info.attrs['tvg-logo'] || info.attrs.logo || '';
-                var tvgId = info.attrs['tvg-id'] || info.attrs['channel-id'] || info.attrs['epg-id'] || '';
-                var tvgName = info.attrs['tvg-name'] || '';
-                var chnoAttr = info.attrs['tvg-chno'] || info.attrs['channel-number'] || '';
-                var catchupDays = Number(info.attrs['catchup-days'] || info.attrs['tvg-rec'] || 0);
-                var catchupSource = info.attrs['catchup-source'] || '';
-                var hasCatchup = Boolean(info.attrs.catchup || catchupDays > 0 || catchupSource);
+                var infoAttrs = info.attrs;
+                var logo = infoAttrs['tvg-logo'] || infoAttrs.logo || '';
+                var tvgId = infoAttrs['tvg-id'] || infoAttrs['channel-id'] || infoAttrs['epg-id'] || '';
+                var tvgName = infoAttrs['tvg-name'] || '';
+                var chnoAttr = infoAttrs['tvg-chno'] || infoAttrs['channel-number'] || '';
+                var catchupDays = Number(infoAttrs['catchup-days'] || infoAttrs['tvg-rec'] || 0);
+                var catchupSource = infoAttrs['catchup-source'] || '';
+                var hasCatchup = Boolean(infoAttrs.catchup || catchupDays > 0 || catchupSource);
                 var isCensored = grpMeta.isAdult || adultRe.test(info.title);
 
                 var isMovieUrl = reMovieUrl.test(streamUrl);
@@ -1573,9 +1657,12 @@
                     (curDrmSnapshot && (curDrmSnapshot.drmType || curDrmSnapshot.drmLicenseUrl || curDrmSnapshot.manifestType === 'mpd' || curDrmSnapshot.manifestType === 'hls')) ||
                     reLiveExt.test(streamUrl)
                 );
-                var epMatch = info.title.match(seriesRe1) || info.title.match(seriesRe2) || (!hasLiveChannelSignal ? info.title.match(seriesRe3) : null);
-                if (epMatch && !isVideoFile && hasLiveChannelSignal && /\b24\s*x\s*7\b/i.test(info.title)) {
-                    epMatch = null;
+                var epMatch = null;
+                if (seriesFastGuardRe.test(info.title)) {
+                    epMatch = info.title.match(seriesRe1) || info.title.match(seriesRe2) || (!hasLiveChannelSignal ? info.title.match(seriesRe3) : null);
+                    if (epMatch && !isVideoFile && hasLiveChannelSignal && re24x7.test(info.title)) {
+                        epMatch = null;
+                    }
                 }
                 var isSeriesPath = reSeriesPathUrl.test(streamUrl) || (grpMeta.isSeriesGroup && (!hasLiveChannelSignal || isVideoFile));
 
@@ -1610,7 +1697,9 @@
                             streamType: 'series',
                             seasons: []
                         };
-                        attachM3uDrmAndHeaders(seriesItem, curDrmSnapshot, pipeParsed);
+                        if (needsDrmAttach) {
+                            attachM3uDrmAndHeaders(seriesItem, curDrmSnapshot, pipeParsed);
+                        }
                         seriesGroupsMap[seriesKey] = { seriesItem: seriesItem, seasonsMap: {} };
                         seriesGroupsKeys.push(seriesKey);
                     }
@@ -1632,7 +1721,9 @@
                             isSeries: true,
                             streamType: 'series'
                         };
-                        attachM3uDrmAndHeaders(seasonObj, curDrmSnapshot, pipeParsed);
+                        if (needsDrmAttach) {
+                            attachM3uDrmAndHeaders(seasonObj, curDrmSnapshot, pipeParsed);
+                        }
                         grp.seasonsMap[sKey] = seasonObj;
                         grp.seriesItem.seasons.push(seasonObj);
                     }
@@ -1658,7 +1749,9 @@
                         isSeries: true,
                         streamType: 'series'
                     };
-                    attachM3uDrmAndHeaders(epItem, curDrmSnapshot, pipeParsed);
+                    if (needsDrmAttach) {
+                        attachM3uDrmAndHeaders(epItem, curDrmSnapshot, pipeParsed);
+                    }
                     grp.seasonsMap[sKey].episodes.push(epItem);
                     continue;
                 }
@@ -1684,13 +1777,15 @@
                         poster: logo,
                         logo: logo,
                         desc: groupTitle,
-                        year: String(info.attrs['tvg-year'] || info.attrs.year || (vodYearMatch ? vodYearMatch[1] : '')),
-                        rating: String(info.attrs['tvg-rating'] || info.attrs.rating || ''),
+                        year: String(infoAttrs['tvg-year'] || infoAttrs.year || (vodYearMatch ? vodYearMatch[1] : '')),
+                        rating: String(infoAttrs['tvg-rating'] || infoAttrs.rating || ''),
                         censored: isCensored ? 1 : 0,
                         isVod: true,
                         isSeries: false
                     };
-                    attachM3uDrmAndHeaders(newVodObj, curDrmSnapshot, pipeParsed);
+                    if (needsDrmAttach) {
+                        attachM3uDrmAndHeaders(newVodObj, curDrmSnapshot, pipeParsed);
+                    }
                     vodItems.push(newVodObj);
                     continue;
                 }
@@ -1722,7 +1817,9 @@
                     isVod: false,
                     isSeries: false
                 };
-                attachM3uDrmAndHeaders(newM3uChannel, curDrmSnapshot, pipeParsed);
+                if (needsDrmAttach) {
+                    attachM3uDrmAndHeaders(newM3uChannel, curDrmSnapshot, pipeParsed);
+                }
                 // Preserve EVERY channel entry in combined/merged playlists while also linking same-name alternates for failover
                 var m3uChKey = lGenreId + '__' + info.title.toLowerCase();
                 var existingM3uCh = m3uChannelsByKey[m3uChKey];
@@ -1749,11 +1846,13 @@
                         existingM3uCh.cmds = [primaryCmdEntry];
                     }
                     if (existingM3uCh.cmds.length < 4) {
-                        var altTemp = {};
-                        attachM3uDrmAndHeaders(altTemp, curDrmSnapshot, pipeParsed);
                         var altCmdEntry = { cmd: streamUrl, useTmp: 0 };
-                        if (altTemp.drmType || altTemp.drmLicenseUrl || altTemp.clearKeys || altTemp.streamHeaders || altTemp.drmHeaders || altTemp.manifestType || altTemp.mimeType) {
-                            altCmdEntry.drmMeta = altTemp;
+                        if (needsDrmAttach) {
+                            var altTemp = {};
+                            attachM3uDrmAndHeaders(altTemp, curDrmSnapshot, pipeParsed);
+                            if (altTemp.drmType || altTemp.drmLicenseUrl || altTemp.clearKeys || altTemp.streamHeaders || altTemp.drmHeaders || altTemp.manifestType || altTemp.mimeType) {
+                                altCmdEntry.drmMeta = altTemp;
+                            }
                         }
                         existingM3uCh.cmds.push(altCmdEntry);
                     }
@@ -1895,9 +1994,8 @@
     }
 
     function normalizeXmltvLookupKey(val) {
-        return String(val || '')
-            .toLowerCase()
-            .replace(/[\s\u00A0\-_.:\/\\|()[\]{}'",+!?@#%^&*=~\x60<>]+/g, '');
+        var re = normalizeXmltvLookupKey._re || (normalizeXmltvLookupKey._re = /[\s\u00A0\-_.:\/\\|()[\]{}'",+!?@#%^&*=~\x60<>]+/g);
+        return String(val || '').toLowerCase().replace(re, '');
     }
 
     function buildXmltvLookupTokens(rawStr, isChannelId) {
@@ -1905,6 +2003,8 @@
         if (!s) {
             return [];
         }
+        var noTldRe = buildXmltvLookupTokens._noTldRe || (buildXmltvLookupTokens._noTldRe = /\.[a-z0-9]{2,12}$/i);
+        var prefixNumRe = buildXmltvLookupTokens._prefixNumRe || (buildXmltvLookupTokens._prefixNumRe = /^(?:ts|ch|jio|tp|sl|tv|id|epg)[_-]?(\d{1,6})(?:\.[a-z0-9_-]+)?$/i);
         var out = [];
         var seen = {};
         function add(val) {
@@ -1919,7 +2019,7 @@
             var dotIdx = s.indexOf('.');
             if (dotIdx > 0) {
                 add(s.slice(0, dotIdx));
-                var noTld = s.replace(/\.[a-z0-9]{2,12}$/i, '').trim();
+                var noTld = s.replace(noTldRe, '').trim();
                 if (noTld && noTld !== s) {
                     add(noTld);
                 }
@@ -1928,7 +2028,7 @@
             if (atIdx > 0) {
                 add(s.slice(0, atIdx));
             }
-            var prefixNum = s.match(/^(?:ts|ch|jio|tp|sl|tv|id|epg)[_-]?(\d{1,6})(?:\.[a-z0-9_-]+)?$/i);
+            var prefixNum = s.match(prefixNumRe);
             if (prefixNum && prefixNum[1]) {
                 add(prefixNum[1]);
             }
@@ -2046,15 +2146,21 @@
         var cIds = Object.keys(channelsById);
         for (var ci = 0; ci < cIds.length; ci++) {
             var cid = cIds[ci];
-            var normCid = normalizeXmltvLookupKey(cid);
-            var resolvedProgKey = programsByChannel[cid] ? cid : (normCid ? progKeyByNorm[normCid] : '');
+            var resolvedProgKey = programsByChannel[cid] ? cid : '';
+            if (!resolvedProgKey) {
+                var normCid = normalizeXmltvLookupKey(cid);
+                resolvedProgKey = normCid ? progKeyByNorm[normCid] : '';
+            }
             if (!resolvedProgKey || !programsByChannel[resolvedProgKey]) {
                 continue;
             }
-            var cidTokens = buildXmltvLookupTokens(cid, true);
-            for (var ct = 0; ct < cidTokens.length; ct++) {
-                if (ct === 0 || !aliasToChannelId[cidTokens[ct]]) {
-                    aliasToChannelId[cidTokens[ct]] = resolvedProgKey;
+            // Skip re-tokenizing cid when it was already indexed directly as pKey in the first pass
+            if (cid !== resolvedProgKey) {
+                var cidTokens = buildXmltvLookupTokens(cid, true);
+                for (var ct = 0; ct < cidTokens.length; ct++) {
+                    if (ct === 0 || !aliasToChannelId[cidTokens[ct]]) {
+                        aliasToChannelId[cidTokens[ct]] = resolvedProgKey;
+                    }
                 }
             }
             var dNames = (channelsById[cid] && channelsById[cid].displayNames) || [];
@@ -2082,7 +2188,7 @@
         var channelsById = {};
         var programsByChannel = {};
         var fallbackByChannel = {};
-        if (!text || !/<programme\b/i.test(text)) {
+        if (!text || (text.indexOf('<programme') === -1 && !/<programme\b/i.test(text))) {
             return {
                 channelsById: channelsById,
                 aliasToChannelId: {},
@@ -2092,74 +2198,156 @@
         var nowSec = typeof nowSecOverride === 'number' && nowSecOverride > 0 ? nowSecOverride : Math.floor(Date.now() / 1000);
         var minStopSec = nowSec - 86400;
         var maxStartSec = nowSec + 259200;
-        var chRe = /<channel\b[^>]*\bid\s*=\s*(?:"([^"]+)"|'([^']+)')[^>]*(?:\/>|>([\s\S]*?)<\/channel>)/gi;
-        var dnRe = /<display-name\b[^>]*>([\s\S]*?)<\/display-name>/gi;
-        var chMatch;
-        while ((chMatch = chRe.exec(text)) !== null) {
-            var rawId = decodeXmlTextEntities(chMatch[1] || chMatch[2] || '').trim();
-            if (!rawId) {
-                continue;
+
+        // Zero-regex fast attribute extractor for lowercase XMLTV attributes (falls back to regex only on unusual spacing/casing)
+        function extractAttrFast(attrsStr, attrName, fallbackRe) {
+            var needle = attrName + '="';
+            var pos = attrsStr.indexOf(needle);
+            while (pos !== -1) {
+                if (pos === 0 || attrsStr.charCodeAt(pos - 1) <= 32) {
+                    var vStart = pos + needle.length;
+                    var vEnd = attrsStr.indexOf('"', vStart);
+                    if (vEnd !== -1) {
+                        return attrsStr.slice(vStart, vEnd);
+                    }
+                }
+                pos = attrsStr.indexOf(needle, pos + 1);
             }
-            var body = chMatch[3] || '';
-            var names = [];
-            dnRe.lastIndex = 0;
-            var dnMatch;
-            while ((dnMatch = dnRe.exec(body)) !== null) {
-                var dn = extractXmlElementText(dnMatch[1]);
-                if (dn) {
-                    names.push(dn);
+            var m = fallbackRe.exec(attrsStr);
+            return m ? (m[1] || m[2] || '') : '';
+        }
+
+        function extractTagFast(bodyStr, openTag, closeTag, fallbackRe) {
+            var oPos = bodyStr.indexOf(openTag);
+            if (oPos !== -1) {
+                var afterOpen = bodyStr.charCodeAt(oPos + openTag.length);
+                if (afterOpen === 62 || afterOpen <= 32) {
+                    var gtPos = afterOpen === 62 ? (oPos + openTag.length) : bodyStr.indexOf('>', oPos + openTag.length);
+                    if (gtPos !== -1) {
+                        var cPos = bodyStr.indexOf(closeTag, gtPos + 1);
+                        if (cPos !== -1) {
+                            return bodyStr.slice(gtPos + 1, cPos);
+                        }
+                    }
                 }
             }
-            var iconM1 = /<icon\b[^>]*\bsrc\s*=\s*(?:"(https?:\/\/[^"]+)"|'(https?:\/\/[^']+)')/i.exec(body);
-            var chIcon1 = iconM1 ? (iconM1[1] || iconM1[2] || '') : '';
+            var m = fallbackRe.exec(bodyStr);
+            return m ? m[1] : null;
+        }
+
+        var useFastLowerCh = (text.indexOf('<channel') !== -1 && text.indexOf('<CHANNEL') === -1);
+        var useFastLowerProg = (text.indexOf('<programme') !== -1 && text.indexOf('<PROGRAMME') === -1);
+        var chIdAttrRe = /\bid\s*=\s*(?:"([^"]+)"|'([^']+)')/i;
+        var dnRe = /<display-name\b[^>]*>([\s\S]*?)<\/display-name>/gi;
+        var iconRe = /<icon\b[^>]*\bsrc\s*=\s*(?:"(https?:\/\/[^"]+)"|'(https?:\/\/[^']+)')/i;
+
+        function ingestChannel(rawIdStr, body) {
+            var rawId = decodeXmlTextEntities(rawIdStr).trim();
+            if (!rawId) return;
+            var names = [];
+            if (body) {
+                var dnPos = body.indexOf('<display-name');
+                if (dnPos !== -1) {
+                    var dnCursor = dnPos;
+                    while (dnCursor !== -1) {
+                        var dnGt = body.indexOf('>', dnCursor + 13);
+                        if (dnGt === -1) break;
+                        var dnClose = body.indexOf('</display-name>', dnGt + 1);
+                        if (dnClose === -1) break;
+                        var dn = extractXmlElementText(body.slice(dnGt + 1, dnClose));
+                        if (dn) names.push(dn);
+                        dnCursor = body.indexOf('<display-name', dnClose + 15);
+                    }
+                } else if (body.indexOf('DISPLAY-NAME') !== -1 || body.indexOf('Display-Name') !== -1) {
+                    dnRe.lastIndex = 0;
+                    var dnMatch;
+                    while ((dnMatch = dnRe.exec(body)) !== null) {
+                        var dn2 = extractXmlElementText(dnMatch[1]);
+                        if (dn2) names.push(dn2);
+                    }
+                }
+            }
+            var chIcon1 = '';
+            if (body && (body.indexOf('<icon') !== -1 || body.indexOf('<ICON') !== -1)) {
+                var iconM1 = iconRe.exec(body);
+                chIcon1 = iconM1 ? (iconM1[1] || iconM1[2] || '') : '';
+            }
             channelsById[rawId] = { id: rawId, displayNames: names, icon: chIcon1 };
         }
-        var progRe = /<programme\b([^>]*)>([\s\S]*?)<\/programme>/gi;
+
+        if (useFastLowerCh) {
+            var chCursor = 0;
+            while (true) {
+                var openPos = text.indexOf('<channel', chCursor);
+                if (openPos === -1) break;
+                var nextCh = text.charCodeAt(openPos + 8);
+                if (nextCh !== 32 && nextCh !== 9 && nextCh !== 10 && nextCh !== 13 && nextCh !== 62 && nextCh !== 47) {
+                    chCursor = openPos + 8;
+                    continue;
+                }
+                var tagEnd = text.indexOf('>', openPos + 8);
+                if (tagEnd === -1) break;
+                var chAttrs = text.slice(openPos + 8, tagEnd);
+                var rawChId = extractAttrFast(chAttrs, 'id', chIdAttrRe);
+                if (text.charCodeAt(tagEnd - 1) === 47) { // self-closing />
+                    if (rawChId) ingestChannel(rawChId, '');
+                    chCursor = tagEnd + 1;
+                } else {
+                    var closePos = text.indexOf('</channel>', tagEnd + 1);
+                    if (closePos === -1) break;
+                    if (rawChId) ingestChannel(rawChId, text.slice(tagEnd + 1, closePos));
+                    chCursor = closePos + 10;
+                }
+            }
+        } else {
+            var chRe = /<channel\b[^>]*\bid\s*=\s*(?:"([^"]+)"|'([^']+)')[^>]*(?:\/>|>([\s\S]*?)<\/channel>)/gi;
+            var chMatch;
+            while ((chMatch = chRe.exec(text)) !== null) {
+                ingestChannel(chMatch[1] || chMatch[2] || '', chMatch[3] || '');
+            }
+        }
+
         var chAttrRe = /\bchannel\s*=\s*(?:"([^"]+)"|'([^']+)')/i;
         var startAttrRe = /\bstart\s*=\s*(?:"([^"]+)"|'([^']+)')/i;
         var stopAttrRe = /\bstop\s*=\s*(?:"([^"]+)"|'([^']+)')/i;
         var titleTagRe = /<title\b[^>]*>([\s\S]*?)<\/title>/i;
         var descTagRe = /<desc\b[^>]*>([\s\S]*?)<\/desc>/i;
-        var progMatch;
         var idx = 0;
-        while ((progMatch = progRe.exec(text)) !== null) {
-            var attrsPart = progMatch[1] || '';
-            var pBody = progMatch[2] || '';
-            var chAttr = attrsPart.match(chAttrRe);
-            var startAttr = attrsPart.match(startAttrRe);
-            var stopAttr = attrsPart.match(stopAttrRe);
-            var chId = decodeXmlTextEntities((chAttr && (chAttr[1] || chAttr[2])) || '').trim();
-            var startTs = parseXmltvDateSec((startAttr && (startAttr[1] || startAttr[2])) || '');
-            var stopTs = parseXmltvDateSec((stopAttr && (stopAttr[1] || stopAttr[2])) || '');
-            if (!chId || !startTs) {
-                continue;
-            }
+
+        function ingestProgramme(attrsPart, pBody) {
+            var chIdRaw = extractAttrFast(attrsPart, 'channel', chAttrRe);
+            if (!chIdRaw) return;
+            var chId = chIdRaw.indexOf('&') !== -1 ? decodeXmlTextEntities(chIdRaw).trim() : chIdRaw.trim();
+            if (!chId) return;
+            var startTs = parseXmltvDateSec(extractAttrFast(attrsPart, 'start', startAttrRe));
+            if (!startTs) return;
+            var stopTs = parseXmltvDateSec(extractAttrFast(attrsPart, 'stop', stopAttrRe));
             if (!stopTs || stopTs <= startTs) {
                 stopTs = startTs + 1800;
             }
             var inWindow = (stopTs >= minStopSec && startTs <= maxStartSec);
             if (inWindow) {
-                if (!programsByChannel[chId]) {
-                    programsByChannel[chId] = [];
+                var winList = programsByChannel[chId];
+                if (!winList) {
+                    winList = [];
+                    programsByChannel[chId] = winList;
                 }
-                if (programsByChannel[chId].length >= 160) {
-                    continue;
-                }
+                if (winList.length >= 160) return;
             } else {
-                if (programsByChannel[chId] && programsByChannel[chId].length > 0) {
-                    continue;
+                if (programsByChannel[chId] && programsByChannel[chId].length > 0) return;
+                var fbList = fallbackByChannel[chId];
+                if (!fbList) {
+                    fbList = [];
+                    fallbackByChannel[chId] = fbList;
                 }
-                if (!fallbackByChannel[chId]) {
-                    fallbackByChannel[chId] = [];
-                }
-                if (fallbackByChannel[chId].length >= 40) {
-                    continue;
-                }
+                if (fbList.length >= 40) return;
             }
-            var titleMatch = pBody.match(titleTagRe);
-            var descMatch = pBody.match(descTagRe);
-            var title = titleMatch ? extractXmlElementText(titleMatch[1]) : 'Program';
-            var descr = descMatch ? extractXmlElementText(descMatch[1]) : '';
+            var rawTitle = extractTagFast(pBody, '<title', '</title>', titleTagRe);
+            var rawDesc = (pBody.indexOf('<desc') !== -1 || pBody.indexOf('<DESC') !== -1)
+                ? extractTagFast(pBody, '<desc', '</desc>', descTagRe)
+                : null;
+            var title = rawTitle !== null ? extractXmlElementText(rawTitle) : 'Program';
+            var descr = rawDesc !== null ? extractXmlElementText(rawDesc) : '';
             idx++;
             var pItem = {
                 id: 'xmltv_' + idx,
@@ -2172,6 +2360,31 @@
                 programsByChannel[chId].push(pItem);
             } else {
                 fallbackByChannel[chId].push(pItem);
+            }
+        }
+
+        if (useFastLowerProg) {
+            var progCursor = 0;
+            while (true) {
+                var pOpen = text.indexOf('<programme', progCursor);
+                if (pOpen === -1) break;
+                var pNext = text.charCodeAt(pOpen + 10);
+                if (pNext !== 32 && pNext !== 9 && pNext !== 10 && pNext !== 13 && pNext !== 62) {
+                    progCursor = pOpen + 10;
+                    continue;
+                }
+                var pTagEnd = text.indexOf('>', pOpen + 10);
+                if (pTagEnd === -1) break;
+                var pClose = text.indexOf('</programme>', pTagEnd + 1);
+                if (pClose === -1) break;
+                ingestProgramme(text.slice(pOpen + 10, pTagEnd), text.slice(pTagEnd + 1, pClose));
+                progCursor = pClose + 12;
+            }
+        } else {
+            var progRe = /<programme\b([^>]*)>([\s\S]*?)<\/programme>/gi;
+            var progMatch;
+            while ((progMatch = progRe.exec(text)) !== null) {
+                ingestProgramme(progMatch[1] || '', progMatch[2] || '');
             }
         }
         return finalizeXmltvCatalog(channelsById, programsByChannel, fallbackByChannel);
@@ -2234,13 +2447,18 @@
                 var n = 0;
                 while (ciCursor < cIds.length) {
                     var cid = cIds[ciCursor++];
-                    var normCid = normalizeXmltvLookupKey(cid);
-                    var resolvedProgKey = programsByChannel[cid] ? cid : (normCid ? progKeyByNorm[normCid] : '');
+                    var resolvedProgKey = programsByChannel[cid] ? cid : '';
+                    if (!resolvedProgKey) {
+                        var normCid = normalizeXmltvLookupKey(cid);
+                        resolvedProgKey = normCid ? progKeyByNorm[normCid] : '';
+                    }
                     if (resolvedProgKey && programsByChannel[resolvedProgKey]) {
-                        var cidTokens = buildXmltvLookupTokens(cid, true);
-                        for (var ct = 0; ct < cidTokens.length; ct++) {
-                            if (ct === 0 || !aliasToChannelId[cidTokens[ct]]) {
-                                aliasToChannelId[cidTokens[ct]] = resolvedProgKey;
+                        if (cid !== resolvedProgKey) {
+                            var cidTokens = buildXmltvLookupTokens(cid, true);
+                            for (var ct = 0; ct < cidTokens.length; ct++) {
+                                if (ct === 0 || !aliasToChannelId[cidTokens[ct]]) {
+                                    aliasToChannelId[cidTokens[ct]] = resolvedProgKey;
+                                }
                             }
                         }
                         var dNames = (channelsById[cid] && channelsById[cid].displayNames) || [];
@@ -2469,12 +2687,23 @@
     }
 
     function stripChannelNameForEpgLookup(rawName) {
-        return String(rawName || '')
-            .replace(/^\s*(?:\[[A-Z0-9]{2,6}\]|\([A-Z0-9]{2,6}\)|\|[A-Z0-9]{2,6}\||[A-Z]{2,3}\s*[:|\-])\s*/i, '')
-            .replace(/[\[\(]\s*(?:FHD|UHD|4K|HD|SD|1080p|720p|480p|HEVC|H\.?265|H\.?264|RAW|VIP|DRM|BACKUP|MULTI|AUTO|LQ|HQ|50FPS|60FPS|LIVE)\s*[\]\)]/gi, ' ')
-            .replace(/\b(?:FHD|UHD|4K|HD|SD|1080p|720p|480p|HEVC|H265|H264|RAW|VIP|DRM|BACKUP|MULTI|AUTO|LQ|HQ|50FPS|60FPS)\b/gi, ' ')
-            .replace(/\s+/g, ' ')
-            .trim();
+        var s = String(rawName || '');
+        if (!s) return '';
+        var pfxRe = stripChannelNameForEpgLookup._pfxRe || (stripChannelNameForEpgLookup._pfxRe = /^\s*(?:\[[A-Z0-9]{2,6}\]|\([A-Z0-9]{2,6}\)|\|[A-Z0-9]{2,6}\||[A-Z]{2,3}\s*[:|\-])\s*/i);
+        var brkRe = stripChannelNameForEpgLookup._brkRe || (stripChannelNameForEpgLookup._brkRe = /[\[\(]\s*(?:FHD|UHD|4K|HD|SD|1080p|720p|480p|HEVC|H\.?265|H\.?264|RAW|VIP|DRM|BACKUP|MULTI|AUTO|LQ|HQ|50FPS|60FPS|LIVE)\s*[\]\)]/gi);
+        var wrdRe = stripChannelNameForEpgLookup._wrdRe || (stripChannelNameForEpgLookup._wrdRe = /\b(?:FHD|UHD|4K|HD|SD|1080p|720p|480p|HEVC|H265|H264|RAW|VIP|DRM|BACKUP|MULTI|AUTO|LQ|HQ|50FPS|60FPS)\b/gi);
+        var wsRe = stripChannelNameForEpgLookup._wsRe || (stripChannelNameForEpgLookup._wsRe = /\s+/g);
+        if (s.indexOf(':') !== -1 || s.indexOf('|') !== -1 || s.indexOf('-') !== -1 || s.indexOf('[') !== -1 || s.indexOf('(') !== -1) {
+            s = s.replace(pfxRe, '');
+            if (s.indexOf('[') !== -1 || s.indexOf('(') !== -1) {
+                s = s.replace(brkRe, ' ');
+            }
+        }
+        s = s.replace(wrdRe, ' ');
+        if (s.indexOf('  ') !== -1) {
+            s = s.replace(wsRe, ' ');
+        }
+        return s.trim();
     }
 
     function resolveXmltvKeyCandidate(catalog, candidate) {
@@ -2641,10 +2870,24 @@
         if (typeof it._sortYear === 'number' && it._sortYear > 0) {
             return it._sortYear;
         }
-        var rawStr = String(it.year || '') + ' ' + String(it.name || '');
-        var ym = rawStr.match(/\b((?:19|20)\d{2})\b/);
-        var y = ym ? parseInt(ym[1], 10) : 0;
+        if (it._sortYearChecked) {
+            return 0;
+        }
+        var y = 0;
+        var yField = it.year;
+        if (yField) {
+            var yNum = parseInt(String(yField), 10);
+            if (yNum >= 1900 && yNum <= 2099) {
+                y = yNum;
+            }
+        }
+        if (!y) {
+            var rawStr = (yField ? (String(yField) + ' ') : '') + String(it.name || '');
+            var ym = rawStr.match(/\b((?:19|20)\d{2})\b/);
+            y = ym ? parseInt(ym[1], 10) : 0;
+        }
         it._sortYear = y;
+        it._sortYearChecked = true;
         return y;
     }
     function compareItemsByRating(a, b) {
@@ -2706,7 +2949,7 @@
                 if (!entry) {
                     continue;
                 }
-                var primaryText = isCategory ? (entry.title || '') : (entry.name || '');
+                var primaryText = isCategory ? (entry.title || '') : ((typeof getItemLowerName === 'function') ? getItemLowerName(entry) : (entry.name || ''));
                 // Fast path: any primary name match returns score >= 350 and ignores secondary metadata/EPG
                 var sc = scoreSearchTextMatch(q, primaryText, '');
                 if (sc === 0 && !isCategory) {
@@ -2755,35 +2998,116 @@
         }
         if (!isCategory && (sKey === 'title_asc' || sKey === 'title_desc' || sKey === 'rating' || sKey === 'year')) {
             out = arr.slice();
-            if (sKey === 'title_asc') {
-                out.sort(compareItemsByNameAsc);
-            } else if (sKey === 'title_desc') {
-                out.sort(compareItemsByNameDesc);
+            var sLen = out.length;
+            if (sKey === 'title_asc' || sKey === 'title_desc') {
+                for (var si = 0; si < sLen; si++) {
+                    getItemLowerName(out[si]);
+                }
+                if (sKey === 'title_asc') {
+                    out.sort(function(a, b) {
+                        var na = a ? a._nameLower : '';
+                        var nb = b ? b._nameLower : '';
+                        return na < nb ? -1 : (na > nb ? 1 : 0);
+                    });
+                } else {
+                    out.sort(function(a, b) {
+                        var na = a ? a._nameLower : '';
+                        var nb = b ? b._nameLower : '';
+                        return na > nb ? -1 : (na < nb ? 1 : 0);
+                    });
+                }
             } else if (sKey === 'rating') {
-                out.sort(compareItemsByRating);
+                for (var ri = 0; ri < sLen; ri++) {
+                    var rit = out[ri];
+                    if (rit) {
+                        parseNumericRatingForSort(rit);
+                        parseReleaseYearForSort(rit);
+                        getItemLowerName(rit);
+                    }
+                }
+                out.sort(function(a, b) {
+                    var ra = a ? a._sortRating : -1;
+                    var rb = b ? b._sortRating : -1;
+                    if (rb !== ra) { return rb - ra; }
+                    var ya = a ? a._sortYear : 0;
+                    var yb = b ? b._sortYear : 0;
+                    if (yb !== ya) { return yb - ya; }
+                    var na = a ? a._nameLower : '';
+                    var nb = b ? b._nameLower : '';
+                    return na < nb ? -1 : (na > nb ? 1 : 0);
+                });
             } else if (sKey === 'year') {
-                out.sort(compareItemsByYear);
+                for (var yi = 0; yi < sLen; yi++) {
+                    var yit = out[yi];
+                    if (yit) {
+                        parseReleaseYearForSort(yit);
+                        parseNumericRatingForSort(yit);
+                        getItemLowerName(yit);
+                    }
+                }
+                out.sort(function(a, b) {
+                    var ya = a ? a._sortYear : 0;
+                    var yb = b ? b._sortYear : 0;
+                    if (yb !== ya) { return yb - ya; }
+                    var ra = a ? a._sortRating : -1;
+                    var rb = b ? b._sortRating : -1;
+                    if (rb !== ra) { return rb - ra; }
+                    var na = a ? a._nameLower : '';
+                    var nb = b ? b._nameLower : '';
+                    return na < nb ? -1 : (na > nb ? 1 : 0);
+                });
             }
             return out;
         }
         return arr;
     }
+    var CLIENT_LATIN_FOLD_MAP = {
+        '\u00e0': 'a', '\u00e1': 'a', '\u00e2': 'a', '\u00e3': 'a', '\u00e4': 'a', '\u00e5': 'a', '\u00e6': 'ae',
+        '\u00e7': 'c', '\u00e8': 'e', '\u00e9': 'e', '\u00ea': 'e', '\u00eb': 'e',
+        '\u00ec': 'i', '\u00ed': 'i', '\u00ee': 'i', '\u00ef': 'i', '\u00f0': 'd', '\u00f1': 'n',
+        '\u00f2': 'o', '\u00f3': 'o', '\u00f4': 'o', '\u00f5': 'o', '\u00f6': 'o', '\u00f8': 'o',
+        '\u00f9': 'u', '\u00fa': 'u', '\u00fb': 'u', '\u00fc': 'u', '\u00fd': 'y', '\u00ff': 'y',
+        '\u00df': 'ss', '\u0101': 'a', '\u0103': 'a', '\u0105': 'a', '\u0107': 'c', '\u010d': 'c',
+        '\u010f': 'd', '\u0111': 'd', '\u0113': 'e', '\u0119': 'e', '\u011b': 'e', '\u011f': 'g',
+        '\u012b': 'i', '\u0131': 'i', '\u0142': 'l', '\u0144': 'n', '\u0148': 'n', '\u014d': 'o',
+        '\u0151': 'o', '\u0153': 'oe', '\u0155': 'r', '\u0159': 'r', '\u015b': 's', '\u015f': 's',
+        '\u0161': 's', '\u0163': 't', '\u0165': 't', '\u016b': 'u', '\u016f': 'u', '\u0171': 'u',
+        '\u017a': 'z', '\u017c': 'z', '\u017e': 'z'
+    };
+    var CLIENT_FAST_FOLD_RE = /[\u00e0-\u00ff\u0101\u0103\u0105\u0107\u010d\u010f\u0111\u0113\u0119\u011b\u011f\u012b\u0131\u0142\u0144\u0148\u014d\u0151\u0153\u0155\u0159\u015b\u015f\u0161\u0163\u0165\u016b\u016f\u0171\u017a\u017c\u017e]/g;
+    var CLIENT_NEEDS_NFD_RE = /[\u0180-\u04ff\u1e00-\u1eff]/;
+    function foldClientLatinDiacriticsFast(s) {
+        if (!s) {
+            return '';
+        }
+        var out = s.replace(CLIENT_FAST_FOLD_RE, function(ch) {
+            return CLIENT_LATIN_FOLD_MAP[ch] || ch;
+        });
+        if (CLIENT_NEEDS_NFD_RE.test(out) && typeof out.normalize === 'function') {
+            out = out.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+        }
+        return out;
+    }
     function normalizeSearchComparable(str) {
         var s = String(str || '').toLowerCase();
-        if (/[^\x00-\x7f]/.test(s)) {
-            if (typeof s.normalize === 'function') {
-                s = s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+        if (/[\u00c0-\u04ff\u1e00-\u1eff]/.test(s)) {
+            if (typeof foldClientLatinDiacriticsFast === 'function') {
+                s = foldClientLatinDiacriticsFast(s);
+            } else {
+                if (typeof s.normalize === 'function') {
+                    s = s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+                }
+                s = s.replace(/[\u00f8\u0142\u00df\u0111\u0131\u00e6\u0153]/g, function(ch) {
+                    if (ch === '\u00f8') return 'o';
+                    if (ch === '\u0142') return 'l';
+                    if (ch === '\u00df') return 'ss';
+                    if (ch === '\u0111') return 'd';
+                    if (ch === '\u0131') return 'i';
+                    if (ch === '\u00e6') return 'ae';
+                    if (ch === '\u0153') return 'oe';
+                    return ch;
+                });
             }
-            s = s.replace(/[\u00f8\u0142\u00df\u0111\u0131\u00e6\u0153]/g, function(ch) {
-                if (ch === '\u00f8') return 'o';
-                if (ch === '\u0142') return 'l';
-                if (ch === '\u00df') return 'ss';
-                if (ch === '\u0111') return 'd';
-                if (ch === '\u0131') return 'i';
-                if (ch === '\u00e6') return 'ae';
-                if (ch === '\u0153') return 'oe';
-                return ch;
-            });
         }
         return s
             .replace(/[\u2013\u2014\-_|/:.,!?()\[\]{}'"•]+/g, ' ')
@@ -2792,10 +3116,91 @@
     }
     var SEARCH_PUNCT_RE = /[\u2013\u2014\-_|/:.,!?()\[\]{}'"•]/;
     function scoreSearchTextMatch(query, primaryText, secondaryText) {
-        var qRaw = String(query || '').replace(/[\u200B-\u200D\uFEFF\u00AD]/g, '').trim().toLowerCase();
-        if (!qRaw) {
+        var key = String(query || '');
+        var qd = (scoreSearchTextMatch._qKey === key && scoreSearchTextMatch._qDesc) ? scoreSearchTextMatch._qDesc : null;
+        var latinDiacRe = /[\u00c0-\u024f\u0300-\u036f\u1e00-\u1eff]/;
+        var nonAsciiDiacRe = /[\u00c0-\u04ff\u1e00-\u1eff]/;
+        if (!qd) {
+            var qRawInit = key.replace(/[\u200B-\u200D\uFEFF\u00AD]/g, '').trim().toLowerCase();
+            if (!qRawInit) {
+                qd = { empty: true };
+            } else {
+                var qHasSpaceInit = qRawInit.indexOf(' ') !== -1;
+                var qHasPunctInit = SEARCH_PUNCT_RE.test(qRawInit);
+                var qHasNonAsciiInit = /[^\x00-\x7f]/.test(qRawInit);
+                var qNormInit = (qHasPunctInit || qHasNonAsciiInit) ? normalizeSearchComparable(qRawInit) : qRawInit;
+                var rawParts = (qNormInit || qRawInit).split(' ');
+                var initTokens = [];
+                for (var ti = 0; ti < rawParts.length; ti++) {
+                    if (rawParts[ti]) {
+                        initTokens.push(rawParts[ti]);
+                    }
+                }
+                var qCompactInit = (qNormInit && qNormInit.length >= 4) ? qNormInit.replace(/\s+/g, '') : '';
+                var reqAsciiInit = '';
+                if (!qHasNonAsciiInit) {
+                    for (var rti = 0; rti < initTokens.length && !reqAsciiInit; rti++) {
+                        var rTok = initTokens[rti];
+                        for (var rci = 0; rci < rTok.length; rci++) {
+                            var rCh = rTok.charAt(rci);
+                            if ('bfmpqvwx0123456789'.indexOf(rCh) !== -1) {
+                                reqAsciiInit = rCh;
+                                break;
+                            }
+                        }
+                    }
+                }
+                qd = {
+                    empty: initTokens.length === 0,
+                    qRaw: qRawInit,
+                    qHasSpace: qHasSpaceInit,
+                    qHasPunct: qHasPunctInit,
+                    qHasNonAscii: qHasNonAsciiInit,
+                    qNorm: qNormInit,
+                    tokens: initTokens,
+                    qCompact: qCompactInit,
+                    reqAsciiChar: reqAsciiInit,
+                    diacriticRe: qHasNonAsciiInit ? nonAsciiDiacRe : latinDiacRe
+                };
+            }
+            scoreSearchTextMatch._qKey = key;
+            scoreSearchTextMatch._qDesc = qd;
+        }
+        if (qd.empty) {
             return 0;
         }
+        function hasBoundedCompound(hay, qComp) {
+            var qLen = qComp.length;
+            if (qLen < 4 || hay.length < qLen) {
+                return false;
+            }
+            var cq0 = qComp.charAt(0);
+            var cPos = hay.indexOf(cq0);
+            while (cPos !== -1) {
+                var cPrev = cPos > 0 ? hay.charCodeAt(cPos - 1) : 0;
+                if (cPos === 0 || !((cPrev >= 97 && cPrev <= 122) || (cPrev >= 48 && cPrev <= 57))) {
+                    var cqi = 1;
+                    var cpi = cPos + 1;
+                    while (cqi < qLen && cpi < hay.length) {
+                        var cpc = hay.charCodeAt(cpi);
+                        if (cpc === qComp.charCodeAt(cqi)) {
+                            cqi++;
+                            cpi++;
+                        } else if (!((cpc >= 97 && cpc <= 122) || (cpc >= 48 && cpc <= 57))) {
+                            cpi++;
+                        } else {
+                            break;
+                        }
+                    }
+                    if (cqi === qLen) {
+                        return true;
+                    }
+                }
+                cPos = hay.indexOf(cq0, cPos + 1);
+            }
+            return false;
+        }
+        var qRaw = qd.qRaw;
         var pRaw = String(primaryText || '').toLowerCase();
         if (pRaw === qRaw) {
             return 1000;
@@ -2803,78 +3208,112 @@
         if (pRaw.indexOf(qRaw) === 0) {
             return 800;
         }
-        var qHasSpace = qRaw.indexOf(' ') !== -1;
-        var qHasPunct = SEARCH_PUNCT_RE.test(qRaw);
-        var qHasNonAscii = /[^\x00-\x7f]/.test(qRaw);
-        var pHasNonAscii = /[^\x00-\x7f]/.test(pRaw);
-        if (!qHasSpace && !qHasPunct && !qHasNonAscii && !pHasNonAscii) {
-            var directIdx = pRaw.indexOf(qRaw);
-            if (directIdx !== -1) {
-                var bestDirectScore = 500;
-                var scanIdx = directIdx;
-                while (scanIdx !== -1) {
-                    var prevChar = scanIdx === 0 ? ' ' : pRaw.charAt(scanIdx - 1);
-                    var nextChar = (scanIdx + qRaw.length >= pRaw.length) ? ' ' : pRaw.charAt(scanIdx + qRaw.length);
-                    var prevSep = (prevChar === ' ' || SEARCH_PUNCT_RE.test(prevChar));
-                    var nextSep = (nextChar === ' ' || SEARCH_PUNCT_RE.test(nextChar));
-                    if (prevSep && nextSep) {
-                        return 650;
+        var qHasSpace = qd.qHasSpace;
+        var qHasPunct = qd.qHasPunct;
+        var qHasNonAscii = qd.qHasNonAscii;
+        var tokens = qd.tokens;
+        var qCompact = qd.qCompact;
+        var reqAsciiChar = qd.reqAsciiChar;
+        if (!qHasPunct && !qHasNonAscii) {
+            if (!qHasSpace) {
+                var directIdx = pRaw.indexOf(qRaw);
+                if (directIdx !== -1) {
+                    var bestDirectScore = 500;
+                    var scanIdx = directIdx;
+                    while (scanIdx !== -1) {
+                        var prevChar = scanIdx === 0 ? ' ' : pRaw.charAt(scanIdx - 1);
+                        var nextChar = (scanIdx + qRaw.length >= pRaw.length) ? ' ' : pRaw.charAt(scanIdx + qRaw.length);
+                        var prevSep = (prevChar === ' ' || SEARCH_PUNCT_RE.test(prevChar));
+                        var nextSep = (nextChar === ' ' || SEARCH_PUNCT_RE.test(nextChar));
+                        if (prevSep && nextSep) {
+                            return 650;
+                        }
+                        if (prevSep && bestDirectScore < 580) {
+                            bestDirectScore = 580;
+                        }
+                        scanIdx = pRaw.indexOf(qRaw, scanIdx + 1);
                     }
-                    if (prevSep && bestDirectScore < 580) {
-                        bestDirectScore = 580;
-                    }
-                    scanIdx = pRaw.indexOf(qRaw, scanIdx + 1);
+                    return bestDirectScore;
                 }
-                return bestDirectScore;
-            }
-            var hasCompoundCand = false;
-            if (qRaw.length >= 4 && pRaw.length >= qRaw.length) {
-                var cq0 = qRaw.charAt(0);
-                var cPos = pRaw.indexOf(cq0);
-                while (cPos !== -1) {
-                    var cPrev = cPos > 0 ? pRaw.charCodeAt(cPos - 1) : 0;
-                    if (cPos === 0 || !((cPrev >= 97 && cPrev <= 122) || (cPrev >= 48 && cPrev <= 57))) {
-                        var cqi = 1;
-                        var cpi = cPos + 1;
-                        while (cqi < qRaw.length && cpi < pRaw.length) {
-                            var cpc = pRaw.charCodeAt(cpi);
-                            if (cpc === qRaw.charCodeAt(cqi)) {
-                                cqi++;
-                                cpi++;
-                            } else if (!((cpc >= 97 && cpc <= 122) || (cpc >= 48 && cpc <= 57))) {
-                                cpi++;
-                            } else {
-                                break;
+                if (reqAsciiChar && pRaw.indexOf(reqAsciiChar) === -1 && !/[\u1e00-\u1eff]/.test(pRaw)) {
+                    if (!secondaryText) {
+                        return 0;
+                    }
+                    var sReq = String(secondaryText || '').toLowerCase();
+                    if (sReq.indexOf(qRaw) !== -1) {
+                        return 220;
+                    }
+                    if (!latinDiacRe.test(sReq)) {
+                        return 0;
+                    }
+                } else if (!latinDiacRe.test(pRaw) && !(qCompact.length >= 4 && hasBoundedCompound(pRaw, qCompact))) {
+                    if (!secondaryText) {
+                        return 0;
+                    }
+                    var sFast = String(secondaryText || '').toLowerCase();
+                    if (sFast.indexOf(qRaw) !== -1) {
+                        return 220;
+                    }
+                    if (!latinDiacRe.test(sFast)) {
+                        return 0;
+                    }
+                }
+            } else {
+                var allFastTokens = true;
+                for (var fti = 0; fti < tokens.length; fti++) {
+                    if (pRaw.indexOf(tokens[fti]) === -1) {
+                        allFastTokens = false;
+                        break;
+                    }
+                }
+                if (!allFastTokens) {
+                    var canMatchPrimaryMulti = false;
+                    if (!(reqAsciiChar && pRaw.indexOf(reqAsciiChar) === -1 && !/[\u1e00-\u1eff]/.test(pRaw))) {
+                        if (qCompact.length >= 4 && hasBoundedCompound(pRaw, qCompact)) {
+                            canMatchPrimaryMulti = true;
+                        } else if (latinDiacRe.test(pRaw)) {
+                            var pFoldMulti = (typeof foldClientLatinDiacriticsFast === 'function')
+                                ? foldClientLatinDiacriticsFast(pRaw)
+                                : normalizeSearchComparable(pRaw);
+                            var allFolded = true;
+                            for (var mfi = 0; mfi < tokens.length; mfi++) {
+                                if (pFoldMulti.indexOf(tokens[mfi]) === -1) {
+                                    allFolded = false;
+                                    break;
+                                }
+                            }
+                            if (allFolded || (qCompact.length >= 4 && hasBoundedCompound(pFoldMulti, qCompact))) {
+                                canMatchPrimaryMulti = true;
                             }
                         }
-                        if (cqi === qRaw.length) {
-                            hasCompoundCand = true;
-                            break;
+                    }
+                    if (!canMatchPrimaryMulti) {
+                        if (!secondaryText) {
+                            return 0;
+                        }
+                        var sFastMulti = String(secondaryText || '').toLowerCase();
+                        if (!latinDiacRe.test(sFastMulti)) {
+                            if (sFastMulti.indexOf(qRaw) !== -1) {
+                                return 220;
+                            }
+                            var combinedFast = pRaw + ' ' + sFastMulti;
+                            var allInFastCombined = true;
+                            for (var cfj = 0; cfj < tokens.length; cfj++) {
+                                if (combinedFast.indexOf(tokens[cfj]) === -1) {
+                                    allInFastCombined = false;
+                                    break;
+                                }
+                            }
+                            return allInFastCombined ? 150 : 0;
                         }
                     }
-                    cPos = pRaw.indexOf(cq0, cPos + 1);
-                }
-            }
-            if (!hasCompoundCand) {
-                if (!secondaryText) {
-                    return 0;
-                }
-                var sFast = String(secondaryText || '').toLowerCase();
-                if (sFast.indexOf(qRaw) !== -1) {
-                    return 220;
-                }
-                if (!/[^\x00-\x7f]/.test(sFast)) {
-                    return 0;
                 }
             }
         }
+        var pHasDiacritic = qd.diacriticRe.test(pRaw);
         var pHasPunct = SEARCH_PUNCT_RE.test(pRaw);
-        var qNorm = (qHasPunct || qHasNonAscii) ? normalizeSearchComparable(qRaw) : qRaw;
-        var pNorm = (pHasPunct || pHasNonAscii) ? normalizeSearchComparable(pRaw) : pRaw;
-        var tokens = (qNorm || qRaw).split(' ').filter(Boolean);
-        if (tokens.length === 0) {
-            return 0;
-        }
+        var qNorm = qd.qNorm;
+        var pNorm = (pHasPunct || pHasDiacritic) ? normalizeSearchComparable(pRaw) : pRaw;
         if (qNorm && pNorm === qNorm) {
             return 1000;
         }
@@ -2906,53 +3345,50 @@
         if (allTokensInPrimary) {
             return (tokens.length > 1 && !allTokensWordPrefix) ? 320 : 350;
         }
-        if (qNorm && qNorm.length >= 4 && (pHasPunct || pNorm.indexOf(' ') !== -1)) {
-            var qCompact = qNorm.replace(/\s+/g, '');
-            if (qCompact.length >= 4) {
-                var compactMatched = false;
-                if (pRaw) {
-                    var joinStripped = pRaw.replace(/[-'._\u2019]+/g, '');
-                    var ji = joinStripped.indexOf(qCompact);
-                    while (ji !== -1) {
-                        if (ji === 0 || /[\s|/:,!?()\[\]{}]/.test(joinStripped.charAt(ji - 1))) {
-                            compactMatched = true;
-                            break;
-                        }
-                        ji = joinStripped.indexOf(qCompact, ji + 1);
+        if (qCompact.length >= 4 && (pHasPunct || pNorm.indexOf(' ') !== -1) && hasBoundedCompound(pNorm, qCompact)) {
+            var compactMatched = false;
+            if (pRaw) {
+                var joinStripped = pRaw.replace(/[-'._\u2019]+/g, '');
+                var ji = joinStripped.indexOf(qCompact);
+                while (ji !== -1) {
+                    if (ji === 0 || /[\s|/:,!?()\[\]{}]/.test(joinStripped.charAt(ji - 1))) {
+                        compactMatched = true;
+                        break;
                     }
+                    ji = joinStripped.indexOf(qCompact, ji + 1);
                 }
-                if (!compactMatched && pNorm) {
-                    var cWords = pNorm.split(' ');
-                    for (var wi = 0; wi < cWords.length && !compactMatched; wi++) {
-                        if (!cWords[wi]) continue;
-                        var cAcc = cWords[wi];
-                        if (cAcc.indexOf(qCompact) === 0) {
-                            compactMatched = true;
+            }
+            if (!compactMatched && pNorm) {
+                var cWords = pNorm.split(' ');
+                for (var wi = 0; wi < cWords.length && !compactMatched; wi++) {
+                    if (!cWords[wi]) continue;
+                    var cAcc = cWords[wi];
+                    if (cAcc.indexOf(qCompact) === 0) {
+                        compactMatched = true;
+                        break;
+                    }
+                    var allPrefixSingles = (cWords[wi].length === 1);
+                    for (var wj = wi + 1; wj < cWords.length && (wj - wi) < 6; wj++) {
+                        if (!cWords[wj]) continue;
+                        var spanLen = (wj - wi) + 1;
+                        if (spanLen > 2 && !allPrefixSingles) {
                             break;
                         }
-                        var allPrefixSingles = (cWords[wi].length === 1);
-                        for (var wj = wi + 1; wj < cWords.length && (wj - wi) < 6; wj++) {
-                            if (!cWords[wj]) continue;
-                            var spanLen = (wj - wi) + 1;
-                            if (spanLen > 2 && !allPrefixSingles) {
-                                break;
+                        cAcc += cWords[wj];
+                        if (cAcc.length >= qCompact.length) {
+                            if (cAcc.indexOf(qCompact) === 0 && (spanLen <= 2 || cWords[wj].length === 1)) {
+                                compactMatched = true;
                             }
-                            cAcc += cWords[wj];
-                            if (cAcc.length >= qCompact.length) {
-                                if (cAcc.indexOf(qCompact) === 0 && (spanLen <= 2 || cWords[wj].length === 1)) {
-                                    compactMatched = true;
-                                }
-                                break;
-                            }
-                            if (cWords[wj].length !== 1) {
-                                allPrefixSingles = false;
-                            }
+                            break;
+                        }
+                        if (cWords[wj].length !== 1) {
+                            allPrefixSingles = false;
                         }
                     }
                 }
-                if (compactMatched) {
-                    return 480;
-                }
+            }
+            if (compactMatched) {
+                return 480;
             }
         }
         if (secondaryText) {
@@ -2992,6 +3428,7 @@
         var getSecondaryText = typeof opts.getSecondaryText === 'function' ? opts.getSecondaryText : null;
         var extraScoreFn = typeof opts.extraScoreFn === 'function' ? opts.extraScoreFn : null;
         var nonAsciiRe = /[^\x00-\x7f]/;
+        var latinDiacRe = /[\u00c0-\u024f\u0300-\u036f\u1e00-\u1eff]/;
         var isSimpleQuery = (qRaw.indexOf(' ') === -1 && !SEARCH_PUNCT_RE.test(qRaw) && !nonAsciiRe.test(qRaw));
         var qLen = qRaw.length;
         var qFirstChar = qRaw.charAt(0);
@@ -3105,7 +3542,7 @@
                                             sc = bestSc;
                                         }
                                     } else {
-                                        if (nonAsciiRe.test(pRaw) || (qLen >= 4 && isBoundedCompoundHit(pRaw))) {
+                                        if (latinDiacRe.test(pRaw) || (qLen >= 4 && isBoundedCompoundHit(pRaw))) {
                                             sc = scoreSearchTextMatch(qRaw, pRaw, '');
                                         }
                                         if (sc <= 0 && getSecondaryText && highScoreCount < maxResults) {

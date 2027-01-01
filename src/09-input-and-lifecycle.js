@@ -1549,6 +1549,13 @@
                         }
                     } else if (!isPlayingVod && !isPlayingCatchup && getLiveZapList().length > 0) {
                         openMiniZapDrawer();
+                    } else if (isPlayingVod || isPlayingCatchup) {
+                        if (typeof togglePlayPause === 'function') {
+                            togglePlayPause();
+                        }
+                        if (typeof enterOsdControlFocus === 'function') {
+                            enterOsdControlFocus(0);
+                        }
                     } else {
                         setOverlayVisible(true);
                     }
@@ -2740,7 +2747,7 @@
             applySubtitleAppearance: applySubtitleAppearance
         };
         window.__tizenIptvApp = {
-            version: '2.3.5',
+            version: '2.3.6',
             toggleStatsHud: toggleStatsHud,
             openSyncCodeModal: openSyncCodeModal,
             closeSyncCodeModal: closeSyncCodeModal,

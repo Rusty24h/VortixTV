@@ -3766,7 +3766,16 @@
             profileBadgeEl.title = 'Click to open Portal & Playlist Profile Settings';
         }
         if (btnEpgOffsetEl) {
-            btnEpgOffsetEl.textContent = '🕒 EPG Offset: ' + (offsetHours > 0 ? ('+' + offsetHours) : offsetHours) + 'h [YELLOW]';
+            setUiButtonLabel(btnEpgOffsetEl, 'EPG Offset: ' + (offsetHours > 0 ? ('+' + offsetHours) : offsetHours) + 'h [YELLOW]');
+        }
+    }
+    function setUiButtonLabel(el, text) {
+        if (!el) { return; }
+        var lbl = (el.querySelector && el.querySelector('.ui-btn-lbl')) || null;
+        if (lbl) {
+            lbl.textContent = text;
+        } else {
+            el.textContent = text;
         }
     }
     function getActiveProfile() {

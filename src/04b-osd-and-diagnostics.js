@@ -147,11 +147,20 @@
             return;
         }
         lastOsdQaSig = nextQaSig;
-        if (btnOsdRestartEl) { btnOsdRestartEl.style.display = canRestart ? 'inline-block' : 'none'; }
-        if (btnOsdEpisodesEl) { btnOsdEpisodesEl.style.display = hasSeriesEps ? 'inline-block' : 'none'; }
+        function setOsdQaLabel(btn, text) {
+            if (!btn) { return; }
+            var lbl = btn.querySelector ? btn.querySelector('.osd-qa-lbl') : null;
+            if (lbl) {
+                lbl.textContent = text;
+            } else {
+                btn.textContent = text;
+            }
+        }
+        if (btnOsdRestartEl) { btnOsdRestartEl.style.display = canRestart ? 'inline-flex' : 'none'; }
+        if (btnOsdEpisodesEl) { btnOsdEpisodesEl.style.display = hasSeriesEps ? 'inline-flex' : 'none'; }
         if (btnOsdSpeedEl) {
-            btnOsdSpeedEl.style.display = isVodMode ? 'inline-block' : 'none';
-            btnOsdSpeedEl.textContent = '⏩ ' + ((typeof tr === 'function') ? tr('osd_qa_speed', null, 'Speed') : 'Speed') + ' ' + currentPlaybackSpeed + 'x';
+            btnOsdSpeedEl.style.display = isVodMode ? 'inline-flex' : 'none';
+            setOsdQaLabel(btnOsdSpeedEl, ((typeof tr === 'function') ? tr('osd_qa_speed', null, 'Speed') : 'Speed') + ' ' + currentPlaybackSpeed + 'x');
         }
         if (btnOsdAspectEl) {
             var aspShort = (typeof getAspectRatioOsdShortLabel === 'function')
@@ -159,15 +168,15 @@
                 : ((typeof tr === 'function')
                     ? tr(currentAspect === 'PLAYER_DISPLAY_MODE_FULL_SCREEN' ? 'osd_aspect_fill' : (currentAspect === 'PLAYER_DISPLAY_MODE_ZOOM' ? 'osd_aspect_zoom' : 'osd_aspect_fit'), null, currentAspect === 'PLAYER_DISPLAY_MODE_FULL_SCREEN' ? 'Fill' : (currentAspect === 'PLAYER_DISPLAY_MODE_ZOOM' ? 'Zoom' : 'Fit'))
                     : 'Fit');
-            btnOsdAspectEl.textContent = '📐 ' + aspShort;
+            setOsdQaLabel(btnOsdAspectEl, aspShort);
         }
         if (btnOsdSleepEl) {
-            btnOsdSleepEl.textContent = sleepTimerMinutes > 0 ? ('🌙 ' + sleepTimerMinutes + 'm') : ('🌙 ' + ((typeof tr === 'function') ? tr('osd_qa_sleep', null, 'Sleep') : 'Sleep'));
+            setOsdQaLabel(btnOsdSleepEl, sleepTimerMinutes > 0 ? (sleepTimerMinutes + 'm') : ((typeof tr === 'function') ? tr('osd_qa_sleep', null, 'Sleep') : 'Sleep'));
         }
         if (btnOsdIntroSkipEl) {
-            btnOsdIntroSkipEl.style.display = isEpPlaying ? 'inline-block' : 'none';
+            btnOsdIntroSkipEl.style.display = isEpPlaying ? 'inline-flex' : 'none';
             if (isEpPlaying) {
-                btnOsdIntroSkipEl.textContent = '⏱ ' + ((typeof tr === 'function') ? tr('osd_qa_intro_sec', { sec: effSkipSec }, 'Intro: ' + effSkipSec + 's') : ('Intro: ' + effSkipSec + 's'));
+                setOsdQaLabel(btnOsdIntroSkipEl, (typeof tr === 'function') ? tr('osd_qa_intro_sec', { sec: effSkipSec }, 'Intro: ' + effSkipSec + 's') : ('Intro: ' + effSkipSec + 's'));
             }
         }
     }
@@ -257,7 +266,7 @@
         }
         var btns = rows[osdFocusRow].btns;
         osdFocusCol = (rows[osdFocusRow].key === 'seek' && btns.length >= 4) ? 3 : 0;
-        showOSD(formatOsdTitle(currentPlayingItem), isPlayingCatchup ? 'CATCH-UP' : (isPlayingVod ? (isPaused ? 'PAUSED' : 'PLAYING') : 'LIVE'));
+        showOSD(formatOsdTitle(currentPlayingItem), isPaused ? 'PAUSED' : (isPlayingCatchup ? 'CATCH-UP' : (isPlayingVod ? 'PLAYING' : 'LIVE')));
         applyOsdControlFocusVisuals();
         return true;
     }
@@ -365,7 +374,7 @@
                     scrubVodByOffset(delta, {
                         stepMs: Math.abs(delta),
                         debounceMs: 380,
-                        statusLabel: (delta > 0 ? '⏩ +' : '⏪ ') + Math.round(delta / 1000) + 's'
+                        statusLabel: (delta > 0 ? '+' : '') + Math.round(delta / 1000) + 's'
                     });
                 } else {
                     var target = Math.max(0, Math.min(vodDurationMs > 2000 ? (vodDurationMs - 2000) : vodDurationMs, vodCurrentMs + delta));
@@ -454,8 +463,8 @@
         var latTxt = evObj.latencyMs !== null ? (evObj.latencyMs + ' ms') : 'Not configured';
         speedDiagResultEl.textContent = 'Speed: ' + spdTxt + '  •  Portal Ping: ' + latTxt + '  —  ' + evObj.verdict;
         if (btnApplyDiagBuffersEl) {
-            btnApplyDiagBuffersEl.style.display = 'inline-block';
-            btnApplyDiagBuffersEl.textContent = '✓ Apply (' + evObj.recommendedLiveBuffer.toUpperCase() + ' Live / ' + evObj.recommendedVodBuffer.toUpperCase() + ' VOD)';
+            btnApplyDiagBuffersEl.style.display = 'inline-flex';
+            setUiButtonLabel(btnApplyDiagBuffersEl, 'Apply (' + evObj.recommendedLiveBuffer.toUpperCase() + ' Live / ' + evObj.recommendedVodBuffer.toUpperCase() + ' VOD)');
         }
         if (typeof rebuildSettingsGrid === 'function') {
             try { rebuildSettingsGrid(); } catch (eSg) {}
@@ -1294,71 +1303,201 @@
             return [];
         }
         var limit = Number(maxCount || 10);
+        if (limit <= 0) {
+            return [];
+        }
         var targetId = String(targetItem.id || '');
         var targetNameLower = String(targetItem.name || '').trim().toLowerCase();
         var targetIsSeries = Boolean(targetItem.isSeries && !targetItem.isEpisode);
-        var tGenres = tokenizeVodMetaList(targetItem.genre);
-        var tDirectors = tokenizeVodMetaList(targetItem.director);
-        var tActors = tokenizeVodMetaList(targetItem.actors || targetItem.cast);
-        var tYear = Number(extractValidReleaseYear(targetItem.year || '', targetItem.name || '') || 0);
+        var hasTokenizer = (typeof tokenizeVodMetaList === 'function');
+        var tGenres = targetItem.genre ? (hasTokenizer ? tokenizeVodMetaList(targetItem.genre) : []) : [];
+        var tDirectors = targetItem.director ? (hasTokenizer ? tokenizeVodMetaList(targetItem.director) : []) : [];
+        var tActorsRaw = targetItem.actors || targetItem.cast;
+        var tActors = tActorsRaw ? (hasTokenizer ? tokenizeVodMetaList(tActorsRaw) : []) : [];
+        var hasYearHelper = (typeof extractValidReleaseYear === 'function');
+        var tYear = hasYearHelper ? Number(extractValidReleaseYear(targetItem.year || '', targetItem.name || '') || 0) : 0;
         var tCatId = String(targetItem.catId || targetItem.category_id || '');
 
-        var genreSet = {};
-        var dirSet = {};
-        var actSet = {};
+        var hasTGenres = tGenres.length > 0;
+        var hasTDirs = tDirectors.length > 0;
+        var hasTActs = tActors.length > 0;
+        var hasTYear = tYear > 1900;
+        if (!hasTGenres && !hasTDirs && !hasTActs && !hasTYear && !tCatId) {
+            return [];
+        }
+
+        var genreSet = null;
+        var dirSet = null;
+        var actSet = null;
         var i;
-        for (i = 0; i < tGenres.length; i++) genreSet[tGenres[i]] = true;
-        for (i = 0; i < tDirectors.length; i++) dirSet[tDirectors[i]] = true;
-        for (i = 0; i < tActors.length; i++) actSet[tActors[i]] = true;
+        if (hasTGenres) {
+            genreSet = {};
+            for (i = 0; i < tGenres.length; i++) genreSet[tGenres[i]] = true;
+        }
+        if (hasTDirs) {
+            dirSet = {};
+            for (i = 0; i < tDirectors.length; i++) dirSet[tDirectors[i]] = true;
+        }
+        if (hasTActs) {
+            actSet = {};
+            for (i = 0; i < tActors.length; i++) actSet[tActors[i]] = true;
+        }
+
+        // Fast inline delimiter token scorer matching tokenizeVodMetaList(/[,\/|&;]+/) semantics without array allocations
+        function countSetMatchesFast(rawVal, lookupSet) {
+            var s = String(rawVal);
+            var len = s.length;
+            if (len < 2) return 0;
+            var matches = 0;
+            var seenLocal = null;
+            var firstMatched = '';
+            var start = 0;
+            for (var p = 0; p <= len; p++) {
+                var cc = (p < len) ? s.charCodeAt(p) : 44;
+                // delimiters: ',' (44), '/' (47), '|' (124), '&' (38), ';' (59)
+                if (cc === 44 || cc === 47 || cc === 124 || cc === 38 || cc === 59) {
+                    var segStart = start;
+                    var segEnd = p;
+                    while (segStart < segEnd && s.charCodeAt(segStart) <= 32) segStart++;
+                    while (segEnd > segStart && s.charCodeAt(segEnd - 1) <= 32) segEnd--;
+                    if ((segEnd - segStart) >= 2) {
+                        var tok = s.slice(segStart, segEnd).toLowerCase();
+                        if (lookupSet[tok]) {
+                            if (matches === 0) {
+                                firstMatched = tok;
+                                matches = 1;
+                            } else if (tok !== firstMatched) {
+                                if (!seenLocal) {
+                                    seenLocal = {};
+                                    seenLocal[firstMatched] = true;
+                                }
+                                if (!seenLocal[tok]) {
+                                    seenLocal[tok] = true;
+                                    matches++;
+                                }
+                            }
+                        }
+                    }
+                    start = p + 1;
+                }
+            }
+            return matches;
+        }
 
         var seenIds = {};
-        var scored = [];
-        for (i = 0; i < pool.length; i++) {
+        var topItems = []; // maintained descending by (score, rating), capped at limit
+        var minScore = 0;
+        var minRating = -1e9;
+        var poolLen = pool.length;
+
+        for (i = 0; i < poolLen; i++) {
             var cand = pool[i];
             if (!cand || cand.isEpisode || cand.isSeason) continue;
             var candIsSer = Boolean(cand.isSeries && !cand.isEpisode);
             if (candIsSer !== targetIsSeries) continue;
-            var cId = String(cand.id || '');
+            var rawCId = cand.id;
+            var cId = (typeof rawCId === 'string') ? rawCId : (rawCId !== undefined && rawCId !== null ? String(rawCId) : '');
             if (!cId || cId === targetId || seenIds[cId]) continue;
-            if (targetNameLower && String(cand.name || '').trim().toLowerCase() === targetNameLower) continue;
-            seenIds[cId] = true;
 
             var score = 0;
-            var cGenres = tokenizeVodMetaList(cand.genre);
-            for (var g = 0; g < cGenres.length; g++) {
-                if (genreSet[cGenres[g]]) score += 3;
+            if (hasTGenres && cand.genre) {
+                score += countSetMatchesFast(cand.genre, genreSet) * 3;
             }
-            var cDirs = tokenizeVodMetaList(cand.director);
-            for (var d = 0; d < cDirs.length; d++) {
-                if (dirSet[cDirs[d]]) score += 4;
+            if (hasTDirs && cand.director) {
+                score += countSetMatchesFast(cand.director, dirSet) * 4;
             }
-            var cActs = tokenizeVodMetaList(cand.actors || cand.cast);
-            for (var a = 0; a < cActs.length; a++) {
-                if (actSet[cActs[a]]) score += 2;
-            }
-            if (tYear > 1900) {
-                var cYear = Number(extractValidReleaseYear(cand.year || '', cand.name || '') || 0);
-                if (cYear > 1900 && Math.abs(cYear - tYear) <= 4) {
-                    score += 1;
+            if (hasTActs) {
+                var cActsRaw = cand.actors || cand.cast;
+                if (cActsRaw) {
+                    score += countSetMatchesFast(cActsRaw, actSet) * 2;
                 }
             }
-            var cCatId = String(cand.catId || cand.category_id || '');
-            if (tCatId && cCatId && cCatId === tCatId) {
-                score += 1;
+            if (hasTYear) {
+                var cYear = cand._simYear;
+                if (cYear === undefined) {
+                    var cyRaw = cand.year;
+                    if (typeof cyRaw === 'number') {
+                        cYear = (cyRaw >= 1900 && cyRaw <= 2099) ? cyRaw : 0;
+                    } else if (typeof cyRaw === 'string' && cyRaw.length === 4) {
+                        var y0 = cyRaw.charCodeAt(0);
+                        var y1 = cyRaw.charCodeAt(1);
+                        var y2 = cyRaw.charCodeAt(2);
+                        var y3 = cyRaw.charCodeAt(3);
+                        if ((y0 === 49 || y0 === 50) && y1 >= 48 && y1 <= 57 && y2 >= 48 && y2 <= 57 && y3 >= 48 && y3 <= 57) {
+                            cYear = (y0 - 48) * 1000 + (y1 - 48) * 100 + (y2 - 48) * 10 + (y3 - 48);
+                        } else {
+                            cYear = hasYearHelper ? Number(extractValidReleaseYear(cyRaw, cand.name || '') || 0) : 0;
+                        }
+                    } else {
+                        cYear = hasYearHelper ? Number(extractValidReleaseYear(cyRaw || '', cand.name || '') || 0) : 0;
+                    }
+                    cand._simYear = cYear;
+                }
+                if (cYear > 1900) {
+                    var yDiff = cYear - tYear;
+                    if (yDiff >= -4 && yDiff <= 4) {
+                        score += 1;
+                    }
+                }
             }
-            if (score > 0) {
-                var cRating = parseFloat(String(cand.rating || '0').replace(',', '.')) || 0;
-                scored.push({ item: cand, score: score, rating: cRating });
+            if (tCatId) {
+                var rawCat = cand.catId !== undefined && cand.catId !== null && cand.catId !== '' ? cand.catId : cand.category_id;
+                if (rawCat !== undefined && rawCat !== null && rawCat !== '') {
+                    var cCatId = (typeof rawCat === 'string') ? rawCat : String(rawCat);
+                    if (cCatId === tCatId) {
+                        score += 1;
+                    }
+                }
+            }
+            if (score <= 0) {
+                continue;
+            }
+            if (topItems.length >= limit && score < minScore) {
+                continue;
+            }
+            if (seenIds[cId]) {
+                continue;
+            }
+            if (targetNameLower && String(cand.name || '').trim().toLowerCase() === targetNameLower) {
+                continue;
+            }
+            seenIds[cId] = true;
+
+            var rRaw = cand.rating;
+            var cRating = 0;
+            if (typeof rRaw === 'number') {
+                cRating = isNaN(rRaw) ? 0 : rRaw;
+            } else if (rRaw) {
+                var rStr = String(rRaw);
+                cRating = parseFloat(rStr.indexOf(',') !== -1 ? rStr.replace(',', '.') : rStr) || 0;
+            }
+            if (topItems.length >= limit && score === minScore && cRating <= minRating) {
+                continue;
+            }
+            // Insert into fixed-size descending topItems (stable on equal score & rating)
+            var insIdx = topItems.length;
+            while (insIdx > 0) {
+                var prev = topItems[insIdx - 1];
+                if (prev.score > score || (prev.score === score && prev.rating >= cRating)) {
+                    break;
+                }
+                insIdx--;
+            }
+            if (insIdx < limit) {
+                topItems.splice(insIdx, 0, { item: cand, score: score, rating: cRating });
+                if (topItems.length > limit) {
+                    topItems.length = limit;
+                }
+                if (topItems.length === limit) {
+                    var tail = topItems[limit - 1];
+                    minScore = tail.score;
+                    minRating = tail.rating;
+                }
             }
         }
-        scored.sort(function(a, b) {
-            if (b.score !== a.score) return b.score - a.score;
-            if (b.rating !== a.rating) return b.rating - a.rating;
-            return 0;
-        });
-        var out = [];
-        for (var k = 0; k < scored.length && out.length < limit; k++) {
-            out.push(scored[k].item);
+        var out = new Array(topItems.length);
+        for (var k = 0; k < topItems.length; k++) {
+            out[k] = topItems[k].item;
         }
         return out;
     }

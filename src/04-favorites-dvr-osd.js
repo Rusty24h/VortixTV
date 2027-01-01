@@ -728,10 +728,10 @@
         var isScheduled = Boolean(channel && prog && findScheduledDvrJob(channel.id, prog.start_timestamp));
         if (isScheduled) {
             btnEpgRecEl.classList.add('scheduled');
-            btnEpgRecEl.textContent = '✕ Cancel Rec [RED]';
+            setUiButtonLabel(btnEpgRecEl, 'Cancel Rec [RED]');
         } else {
             btnEpgRecEl.classList.remove('scheduled');
-            btnEpgRecEl.textContent = '● Schedule Rec [RED]';
+            setUiButtonLabel(btnEpgRecEl, 'Schedule Rec [RED]');
         }
     }
     function toggleScheduledDvrForEpgProgram(channel, prog) {
@@ -875,31 +875,31 @@
         if (playBtn) {
             if (isPendingSched) {
                 if (curItem && curItem.url) {
-                    playBtn.textContent = '⚡ Watch Live Channel';
+                    setUiButtonLabel(playBtn, 'Watch Live Channel');
                     playBtn.classList.remove('btn-disabled-pending');
                 } else {
-                    playBtn.textContent = '▶ Play Clip (Pending)';
+                    setUiButtonLabel(playBtn, 'Play Clip (Pending)');
                     playBtn.classList.add('btn-disabled-pending');
                 }
             } else if (isRecordingSched && !curItem.fileName) {
-                playBtn.textContent = '⚡ Watch Live Channel';
+                setUiButtonLabel(playBtn, 'Watch Live Channel');
                 playBtn.classList.remove('btn-disabled-pending');
             } else {
-                playBtn.textContent = '▶ Play Clip';
+                setUiButtonLabel(playBtn, 'Play Clip');
                 playBtn.classList.remove('btn-disabled-pending');
             }
         }
         if (usbBtn) {
             if (isPendingSched || isRecordingSched) {
-                usbBtn.textContent = '💾 Export (Pending)';
+                setUiButtonLabel(usbBtn, 'Export (Pending)');
                 usbBtn.classList.add('btn-disabled-pending');
             } else {
-                usbBtn.textContent = '💾 Export to USB';
+                setUiButtonLabel(usbBtn, 'Export to USB');
                 usbBtn.classList.remove('btn-disabled-pending');
             }
         }
         if (delBtn) {
-            delBtn.textContent = (curItem && curItem.isScheduledJob) ? '✕ Cancel Schedule' : '✕ Delete Clip';
+            setUiButtonLabel(delBtn, (curItem && curItem.isScheduledJob) ? 'Cancel Schedule' : 'Delete Clip');
         }
         var btns = getDvrActionButtons();
         if (dvrModalActionIdx >= btns.length) {
@@ -1372,7 +1372,7 @@
             selEpgOffsetEl.value = String(next);
         }
         if (btnEpgOffsetEl) {
-            btnEpgOffsetEl.textContent = '🕒 EPG Offset: ' + (next > 0 ? ('+' + next) : next) + 'h [YELLOW]';
+            setUiButtonLabel(btnEpgOffsetEl, 'EPG Offset: ' + (next > 0 ? ('+' + next) : next) + 'h [YELLOW]');
         }
         for (var k = 0; k < shortEpgKeys.length; k++) {
             var entry = shortEpgCache[shortEpgKeys[k]];
@@ -2418,10 +2418,10 @@
             resumeModalBarFillEl.style.width = (chk.pct > 0 ? chk.pct : 15) + '%';
         }
         if (btnResumeContinueEl) {
-            btnResumeContinueEl.textContent = '▶ ' + ((typeof tr === 'function') ? tr('resume_btn_from', null, 'Resume from') : 'Resume from') + ' ' + posLabel;
+            setUiButtonLabel(btnResumeContinueEl, ((typeof tr === 'function') ? tr('resume_btn_from', null, 'Resume from') : 'Resume from') + ' ' + posLabel);
         }
         if (btnResumeRestartEl) {
-            btnResumeRestartEl.textContent = '↺ ' + ((typeof tr === 'function') ? tr('resume_btn_restart', null, 'Start From Beginning') : 'Start From Beginning');
+            setUiButtonLabel(btnResumeRestartEl, (typeof tr === 'function') ? tr('resume_btn_restart', null, 'Start From Beginning') : 'Start From Beginning');
         }
         if (resumeModalPosterEl) {
             var pUrl = item.poster || item.logo || '';
@@ -2600,7 +2600,7 @@
             visible: targetMs > (cur + 10000),
             skipSec: skipSec,
             targetMs: targetMs,
-            label: '⏭ ' + ((typeof tr === 'function') ? tr('skip_intro_label', null, 'Skip Intro') : 'Skip Intro') + ' (+' + skipSec + 's' + (source === 'learned' ? ' ★' : '') + ')',
+            label: ((typeof tr === 'function') ? tr('skip_intro_label', null, 'Skip Intro') : 'Skip Intro') + ' (+' + skipSec + 's' + (source === 'learned' ? ' ★' : '') + ')',
             source: source
         };
     }
@@ -2675,7 +2675,7 @@
             skipSec: st.skipSec,
             at: Date.now()
         };
-        showToast('⏭ ' + ((typeof tr === 'function') ? tr('skip_intro_done', null, 'Skipped Intro') : 'Skipped Intro') + ' (+' + st.skipSec + 's)');
+        showToast(((typeof tr === 'function') ? tr('skip_intro_done', null, 'Skipped Intro') : 'Skipped Intro') + ' (+' + st.skipSec + 's)');
         return true;
     }
     function buildEpisodesDrawerModel(currentItem, playingList, activePlaylist, seasonsPool) {
@@ -2808,9 +2808,29 @@
                 epDrawerListEl.appendChild(row);
             })(ei, eps[ei]);
         }
+        var activeTab = epDrawerSeasonsEl.querySelector('.ep-season-tab.active');
+        if (activeTab) {
+            var tabLeft = activeTab.offsetLeft;
+            var tabRight = tabLeft + activeTab.offsetWidth;
+            var sLeft = epDrawerSeasonsEl.scrollLeft;
+            var sRight = sLeft + epDrawerSeasonsEl.clientWidth;
+            if (tabLeft < sLeft) {
+                epDrawerSeasonsEl.scrollLeft = Math.max(0, tabLeft - 8);
+            } else if (tabRight > sRight) {
+                epDrawerSeasonsEl.scrollLeft = tabRight - epDrawerSeasonsEl.clientWidth + 8;
+            }
+        }
         var selRow = epDrawerListEl.querySelector('.ep-drawer-item.selected');
-        if (selRow && typeof selRow.scrollIntoView === 'function') {
-            try { selRow.scrollIntoView({ block: 'nearest' }); } catch (eSc) {}
+        if (selRow) {
+            var rowTop = selRow.offsetTop;
+            var rowBottom = rowTop + selRow.offsetHeight;
+            var viewTop = epDrawerListEl.scrollTop;
+            var viewBottom = viewTop + epDrawerListEl.clientHeight;
+            if (rowTop < viewTop) {
+                epDrawerListEl.scrollTop = Math.max(0, rowTop - 6);
+            } else if (rowBottom > viewBottom) {
+                epDrawerListEl.scrollTop = rowBottom - epDrawerListEl.clientHeight + 6;
+            }
         }
     }
     function openEpisodesDrawer() {

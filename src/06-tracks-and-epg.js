@@ -831,6 +831,25 @@
         } catch (eMute) {}
     }
 
+    function syncVodPlayPauseButtonState() {
+        if (typeof btnVodPlayPauseEl !== 'undefined' && btnVodPlayPauseEl) {
+            var playPauseState = isPaused ? 'paused' : 'playing';
+            if (typeof lastRenderedVodPlayPauseGlyph !== 'undefined') {
+                lastRenderedVodPlayPauseGlyph = playPauseState;
+            }
+            if (btnVodPlayPauseEl.classList) {
+                if (isPaused) {
+                    btnVodPlayPauseEl.classList.add('is-paused');
+                } else {
+                    btnVodPlayPauseEl.classList.remove('is-paused');
+                }
+            }
+            var ppLabel = isPaused ? 'Play' : 'Pause';
+            btnVodPlayPauseEl.setAttribute('title', ppLabel);
+            btnVodPlayPauseEl.setAttribute('aria-label', ppLabel);
+        }
+    }
+
     function togglePlayPause() {
         if (!currentPlayingItem) {
             return;
@@ -842,11 +861,13 @@
                     var p = shakaVideoEl.play();
                     if (p && typeof p.catch === 'function') { p.catch(function() {}); }
                     isPaused = false;
+                    syncVodPlayPauseButtonState();
                     showOSD(formatOsdTitle(currentPlayingItem), isPlayingCatchup ? 'CATCH-UP' : (isPlayingVod ? 'PLAYING' : 'LIVE'));
                 } else {
                     shakaUserPaused = true;
                     shakaVideoEl.pause();
                     isPaused = true;
+                    syncVodPlayPauseButtonState();
                     showOSD(formatOsdTitle(currentPlayingItem), 'PAUSED');
                 }
             } catch (eShPause) {}
@@ -857,12 +878,18 @@
                 if (isPaused) {
                     webapis.avplay.play();
                     isPaused = false;
+                    syncVodPlayPauseButtonState();
                     showOSD(formatOsdTitle(currentPlayingItem), isPlayingCatchup ? 'CATCH-UP' : (isPlayingVod ? 'PLAYING' : 'LIVE'));
                 } else {
                     webapis.avplay.pause();
                     isPaused = true;
+                    syncVodPlayPauseButtonState();
                     showOSD(formatOsdTitle(currentPlayingItem), 'PAUSED');
                 }
+            } else {
+                isPaused = !isPaused;
+                syncVodPlayPauseButtonState();
+                showOSD(formatOsdTitle(currentPlayingItem), isPaused ? 'PAUSED' : (isPlayingCatchup ? 'CATCH-UP' : (isPlayingVod ? 'PLAYING' : 'LIVE')));
             }
         } catch (ex) {}
     }
@@ -3444,12 +3471,12 @@
             }
         }
         if (btnEpgViewToggleEl) {
-            btnEpgViewToggleEl.textContent = isGrid ? '📋 Single-Channel List [GREEN]' : '📅 2D Multi-Channel Grid [GREEN]';
+            setUiButtonLabel(btnEpgViewToggleEl, isGrid ? 'Single-Channel List [GREEN]' : '2D Multi-Channel Grid [GREEN]');
         }
         if (btnEpgOffsetEl) {
             var activeProf = getActiveProfile();
             var offH = Number((activeProf && activeProf.epgOffsetHours) || 0);
-            btnEpgOffsetEl.textContent = '🕒 EPG Offset: ' + (offH > 0 ? ('+' + offH) : offH) + 'h [YELLOW]';
+            setUiButtonLabel(btnEpgOffsetEl, 'EPG Offset: ' + (offH > 0 ? ('+' + offH) : offH) + 'h [YELLOW]');
         }
     }
     function buildEpgGridWindowSlots(baseSec) {

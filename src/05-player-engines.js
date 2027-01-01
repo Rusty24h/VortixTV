@@ -757,7 +757,7 @@
                 ? (Math.max(1, Number(bingeSessionState.count) || 1) + 1)
                 : 0;
             if (upcomingCount >= 2) {
-                nextEpBingePillEl.textContent = '🔥 ' + ((typeof tr === 'function') ? tr('binge_ep_session', { n: upcomingCount }, 'Ep ' + upcomingCount + ' in session') : ('Ep ' + upcomingCount + ' in session'));
+                nextEpBingePillEl.textContent = 'BINGE · ' + ((typeof tr === 'function') ? tr('binge_ep_session', { n: upcomingCount }, 'Ep ' + upcomingCount + ' in session') : ('Ep ' + upcomingCount + ' in session'));
                 nextEpBingePillEl.classList.add('visible');
             } else {
                 nextEpBingePillEl.textContent = '';
@@ -1013,12 +1013,21 @@
                 vodTimeRemEl.textContent = remText;
             }
         }
-        // 4. Play/Pause quick pill icon
+        // 4. Play/Pause transport centerpiece icon state (SVG toggle via class, zero DOM churn)
         if (btnVodPlayPauseEl) {
-            var glyph = isPaused ? '▶' : '⏸';
-            if (glyph !== lastRenderedVodPlayPauseGlyph) {
-                lastRenderedVodPlayPauseGlyph = glyph;
-                btnVodPlayPauseEl.textContent = glyph;
+            var playPauseState = isPaused ? 'paused' : 'playing';
+            if (playPauseState !== lastRenderedVodPlayPauseGlyph) {
+                lastRenderedVodPlayPauseGlyph = playPauseState;
+                if (btnVodPlayPauseEl.classList) {
+                    if (isPaused) {
+                        btnVodPlayPauseEl.classList.add('is-paused');
+                    } else {
+                        btnVodPlayPauseEl.classList.remove('is-paused');
+                    }
+                }
+                var ppLabel = isPaused ? 'Play' : 'Pause';
+                btnVodPlayPauseEl.setAttribute('title', ppLabel);
+                btnVodPlayPauseEl.setAttribute('aria-label', ppLabel);
             }
         }
         // 5. Smart Skip Intro visibility for Series episodes
@@ -2035,7 +2044,7 @@
             badges.push({ text: tr('osd_speed_badge', { speed: currentPlaybackSpeed }, currentPlaybackSpeed + 'x SPEED'), uhd: false, kind: '' });
         }
         if (isPlayingVod && currentPlayingItem && currentPlayingItem.isEpisode && bingeSessionState && bingeSessionState.count >= 2) {
-            badges.push({ text: '🔥 ' + tr('osd_binge_ep', { n: bingeSessionState.count }, 'Ep ' + bingeSessionState.count), uhd: true, kind: 'uhd' });
+            badges.push({ text: 'BINGE · ' + tr('osd_binge_ep', { n: bingeSessionState.count }, 'Ep ' + bingeSessionState.count), uhd: true, kind: 'uhd' });
         }
         var badgeSigParts = [];
         for (var bs = 0; bs < badges.length; bs++) {

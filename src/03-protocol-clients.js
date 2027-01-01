@@ -3581,6 +3581,22 @@
         if (urls.length === 0) {
             return Promise.resolve(null);
         }
+        if (!force) {
+            if (typeof isHeavyBackgroundWorkDeferredNow === 'function' && isHeavyBackgroundWorkDeferredNow()) {
+                return Promise.resolve(null);
+            }
+            var prof = (typeof getActiveProfile === 'function') ? getActiveProfile() : null;
+            var hasCustomXml = Boolean(
+                (prof && ((prof.epgUrl && String(prof.epgUrl).trim()) || (prof.extraEpgUrls && String(prof.extraEpgUrls).trim()))) ||
+                String(localStorage.getItem('cfg_epg_url') || '').trim() ||
+                String(localStorage.getItem('cfg_epg_extra_urls') || '').trim()
+            );
+            var pType = (typeof this.getProviderType === 'function') ? this.getProviderType() : '';
+            if (typeof shouldAutoPrefetchXmltvOnLaunch === 'function' &&
+                !shouldAutoPrefetchXmltvOnLaunch({ providerType: pType, xmltvUrls: urls, hasCustomXmltv: hasCustomXml })) {
+                return Promise.resolve(null);
+            }
+        }
         var refreshMs = (typeof getEffectiveXmltvRefreshMs === 'function') ? getEffectiveXmltvRefreshMs() : XMLTV_BACKGROUND_REFRESH_MS;
         if (!force && refreshMs <= 0) {
             var manualKey = urls.join('||');

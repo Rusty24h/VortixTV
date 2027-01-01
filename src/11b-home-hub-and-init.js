@@ -1661,11 +1661,11 @@
             title: 'Quick Jump',
             isQuick: true,
             cards: [
-                { kind: 'quick', action: 'live', icon: '📺', title: 'Live TV', sub: 'Browse channels & EPG' },
-                { kind: 'quick', action: 'vod', icon: '🎬', title: 'Movies', sub: '4-column cinema poster wall' },
-                { kind: 'quick', action: 'series', icon: '📚', title: 'Series', sub: 'Seasons & episodes' },
-                { kind: 'quick', action: 'search', icon: '🔎', title: 'Global Search', sub: 'Find channels, movies & shows' },
-                { kind: 'quick', action: 'epg', icon: '📅', title: 'TV Guide', sub: 'Full schedule & catch-up' }
+                { kind: 'quick', action: 'live', icon: 'live', title: 'Live TV', sub: 'Browse channels & EPG' },
+                { kind: 'quick', action: 'vod', icon: 'vod', title: 'Movies', sub: '4-column cinema poster wall' },
+                { kind: 'quick', action: 'series', icon: 'series', title: 'Series', sub: 'Seasons & episodes' },
+                { kind: 'quick', action: 'search', icon: 'search', title: 'Global Search', sub: 'Find channels, movies & shows' },
+                { kind: 'quick', action: 'epg', icon: 'epg', title: 'TV Guide', sub: 'Full schedule & catch-up' }
             ]
         });
         return shelves;
@@ -2104,7 +2104,14 @@
                         cardEl.setAttribute('data-home-action', cardData.action || '');
                         var ic = document.createElement('div');
                         ic.className = 'home-quick-icon';
-                        ic.textContent = cardData.icon || '▶';
+                        var qSvgMap = {
+                            live: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="7" width="20" height="15" rx="2"/><polyline points="17 2 12 7 7 2"/></svg>',
+                            vod: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="2" width="20" height="20" rx="2.18"/><line x1="7" y1="2" x2="7" y2="22"/><line x1="17" y1="2" x2="17" y2="22"/><line x1="2" y1="12" x2="22" y2="12"/><line x1="2" y1="7" x2="7" y2="7"/><line x1="2" y1="17" x2="7" y2="17"/><line x1="17" y1="7" x2="22" y2="7"/><line x1="17" y1="17" x2="22" y2="17"/></svg>',
+                            series: '<svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>',
+                            search: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>',
+                            epg: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>'
+                        };
+                        ic.innerHTML = qSvgMap[cardData.action] || '<svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>';
                         var tt = document.createElement('div');
                         tt.className = 'home-quick-title';
                         tt.textContent = cardData.title || '';

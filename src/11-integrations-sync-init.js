@@ -206,9 +206,10 @@
     function extractChannelDedupInfo(rawName) {
         var fastRe = extractChannelDedupInfo._fastRe || (extractChannelDedupInfo._fastRe = /(?:8K|4320P|4K|UHD|2160P|FHD|1080[PI]|HD|720P|SD|480P|576P|LQ|HQ|HEVC|H\.?26[45]|RAW|VIP|BACKUP|BK\d*|ALT|50FPS|60FPS|SERVER\s*\d+)/i);
         var punctRe = extractChannelDedupInfo._punctRe || (extractChannelDedupInfo._punctRe = /[\s\-_|:,.\[\]()\/\\!@#%^&*=?~`'"<>]+/g);
+        var trimEdgeRe = extractChannelDedupInfo._trimEdgeRe || (extractChannelDedupInfo._trimEdgeRe = /^\s+|\s+$/g);
         var nameStr = String(rawName || '').trim();
         if (!fastRe.test(nameStr)) {
-            var fastBase = nameStr.toLowerCase().replace(punctRe, ' ').replace(/^\s+|\s+$/g, '');
+            var fastBase = nameStr.toLowerCase().replace(punctRe, ' ').replace(trimEdgeRe, '');
             return {
                 baseName: nameStr,
                 normBase: fastBase || nameStr.toLowerCase(),
@@ -218,25 +219,72 @@
         }
         var bracketRe = extractChannelDedupInfo._bracketRe || (extractChannelDedupInfo._bracketRe = /[\[\(]\s*(?:8K|4K|UHD|2160P|FHD|1080P|1080I|HD|720P|SD|480P|576P|HEVC|H\.?265|H\.?264|RAW|VIP|BACKUP|BK\d*|ALT|50FPS|60FPS|LQ|HQ|SERVER\s*\d+)\s*[\]\)]/gi);
         var wordRe = extractChannelDedupInfo._wordRe || (extractChannelDedupInfo._wordRe = /\b(?:8K|4K|UHD|2160P|FHD|1080P|1080I|HD|720P|SD|480P|576P|HEVC|H265|H264|RAW|VIP|BACKUP|BK\d*|ALT|50FPS|60FPS|LQ|HQ|SERVER\s*\d+)\b/gi);
+        var scoreTokRe = extractChannelDedupInfo._scoreTokRe || (extractChannelDedupInfo._scoreTokRe = /\b(?:8K|4320P|4K|UHD|2160P|FHD|1080[PI]|HD|720P|SD|480P|576P|LQ|HEVC|H\.?265|60FPS|50FPS|RAW|BACKUP|BK\d*|ALT|SERVER\s*[2-9])\b/g);
+        var wsRe = extractChannelDedupInfo._wsRe || (extractChannelDedupInfo._wsRe = /\s+/g);
+        var edgePipeRe = extractChannelDedupInfo._edgePipeRe || (extractChannelDedupInfo._edgePipeRe = /^[\s\-|:]+|[\s\-|:]+$/g);
+
         var upper = nameStr.toUpperCase();
-        var score = 150;
-        var qualityTag = 'STD';
-        if (/\b(8K|4320P)\b/.test(upper)) { score = 500; qualityTag = '8K'; }
-        else if (/\b(4K|UHD|2160P)\b/.test(upper)) { score = 400; qualityTag = '4K'; }
-        else if (/\b(FHD|1080P|1080I)\b/.test(upper)) { score = 300; qualityTag = 'FHD'; }
-        else if (/\b(HD|720P)\b/.test(upper)) { score = 200; qualityTag = 'HD'; }
-        else if (/\b(SD|480P|576P|LQ)\b/.test(upper)) { score = 100; qualityTag = 'SD'; }
-        if (/\b(HEVC|H\.?265)\b/.test(upper)) { score += 20; }
-        if (/\b(60FPS|50FPS|RAW)\b/.test(upper)) { score += 15; }
-        if (/\b(BACKUP|BK\d*|ALT|SERVER\s*[2-9])\b/.test(upper)) { score -= 30; }
+        var tierRank = 0; // 5=8K, 4=4K, 3=FHD, 2=HD, 1=SD
+        var hasHevc = false;
+        var hasFpsRaw = false;
+        var hasBackup = false;
+        scoreTokRe.lastIndex = 0;
+        var sm;
+        while ((sm = scoreTokRe.exec(upper)) !== null) {
+            var tok = sm[0];
+            var c0 = tok.charCodeAt(0);
+            if (c0 === 56 || (c0 === 52 && tok === '4320P')) { // 8K, 4320P
+                if (tierRank < 5) tierRank = 5;
+            } else if (c0 === 52 || c0 === 85 || c0 === 50) { // 4K, 480P, UHD, 2160P
+                if (tok === '480P') {
+                    if (tierRank < 1) tierRank = 1;
+                } else if (tierRank < 4) {
+                    tierRank = 4;
+                }
+            } else if (c0 === 70 || c0 === 49) { // FHD, 1080P, 1080I
+                if (tierRank < 3) tierRank = 3;
+            } else if (c0 === 72) { // HD, HEVC, H265, H.265
+                if (tok === 'HD') {
+                    if (tierRank < 2) tierRank = 2;
+                } else {
+                    hasHevc = true;
+                }
+            } else if (c0 === 55) { // 720P
+                if (tierRank < 2) tierRank = 2;
+            } else if (c0 === 83) { // SD, SERVER [2-9]
+                if (tok === 'SD') {
+                    if (tierRank < 1) tierRank = 1;
+                } else {
+                    hasBackup = true;
+                }
+            } else if (c0 === 53) { // 576P, 50FPS
+                if (tok === '576P') {
+                    if (tierRank < 1) tierRank = 1;
+                } else {
+                    hasFpsRaw = true;
+                }
+            } else if (c0 === 76) { // LQ
+                if (tierRank < 1) tierRank = 1;
+            } else if (c0 === 54 || c0 === 82) { // 60FPS, RAW
+                hasFpsRaw = true;
+            } else if (c0 === 66 || c0 === 65) { // BACKUP, BK*, ALT
+                hasBackup = true;
+            }
+        }
+        var score = tierRank === 5 ? 500 : (tierRank === 4 ? 400 : (tierRank === 3 ? 300 : (tierRank === 2 ? 200 : (tierRank === 1 ? 100 : 150))));
+        var qualityTag = tierRank === 5 ? '8K' : (tierRank === 4 ? '4K' : (tierRank === 3 ? 'FHD' : (tierRank === 2 ? 'HD' : (tierRank === 1 ? 'SD' : 'STD'))));
+        if (hasHevc) score += 20;
+        if (hasFpsRaw) score += 15;
+        if (hasBackup) score -= 30;
+
         bracketRe.lastIndex = 0;
         wordRe.lastIndex = 0;
-        var base = nameStr
-            .replace(bracketRe, ' ')
-            .replace(wordRe, ' ')
-            .replace(/\s+/g, ' ')
-            .replace(/^[\s\-|:]+|[\s\-|:]+$/g, '');
-        var normBase = base.toLowerCase().replace(punctRe, ' ').replace(/^\s+|\s+$/g, '');
+        var base = nameStr;
+        if (base.indexOf('[') !== -1 || base.indexOf('(') !== -1) {
+            base = base.replace(bracketRe, ' ');
+        }
+        base = base.replace(wordRe, ' ').replace(wsRe, ' ').replace(edgePipeRe, '');
+        var normBase = base.toLowerCase().replace(punctRe, ' ').replace(trimEdgeRe, '');
         return {
             baseName: base || nameStr,
             normBase: normBase || nameStr.toLowerCase(),
@@ -248,44 +296,74 @@
         if (!Array.isArray(channels) || channels.length < 2) {
             return Array.isArray(channels) ? channels : [];
         }
-        var grouped = {};
-        var order = [];
-        for (var i = 0; i < channels.length; i++) {
+        function buildDrmMetaFromCh(srcCh) {
+            if (!srcCh || !(srcCh.drmType || srcCh.drmLicenseUrl || srcCh.drmServerCert || srcCh.clearKeys || srcCh.clearKeyPair || srcCh.clearKeyJwk || srcCh.streamHeaders || srcCh.drmHeaders || srcCh.manifestType || srcCh.mimeType)) {
+                return null;
+            }
+            return {
+                drmType: srcCh.drmType || '',
+                drmLicenseUrl: srcCh.drmLicenseUrl || '',
+                drmCustomData: srcCh.drmCustomData || '',
+                drmServerCert: srcCh.drmServerCert || '',
+                clearKeyPair: srcCh.clearKeyPair || '',
+                clearKeyJwk: srcCh.clearKeyJwk || '',
+                clearKeys: srcCh.clearKeys ? extendObj(srcCh.clearKeys, null) : null,
+                streamHeaders: srcCh.streamHeaders ? extendObj(srcCh.streamHeaders, null) : null,
+                drmHeaders: srcCh.drmHeaders ? extendObj(srcCh.drmHeaders, null) : null,
+                userAgent: srcCh.userAgent || '',
+                authQuery: srcCh.authQuery || '',
+                manifestType: srcCh.manifestType || '',
+                mimeType: srcCh.mimeType || ''
+            };
+        }
+        function compareBucketItems(a, b) {
+            if (b.score !== a.score) return b.score - a.score;
+            return a.idx - b.idx;
+        }
+        var groupedFirstSlot = {}; // gKey -> index in result[]
+        var groupedBuckets = {};   // gKey -> array of { ch, score, idx } ONLY when duplicates exist
+        var groupedFirstMeta = {}; // gKey -> { score, idx } for first item before promotion
+        var result = [];
+        var multiKeys = [];
+        var multiSlots = [];
+        var total = channels.length;
+        for (var i = 0; i < total; i++) {
             var ch = channels[i];
             if (!ch || !ch.cmd) continue;
             var info = extractChannelDedupInfo(ch.origName || ch.name || '');
-            var gKey = String(ch.genreId || '*') + '|' + info.normBase;
             if (!info.normBase || info.normBase.length < 2) {
-                order.push({ single: ch });
+                result.push(ch);
                 continue;
             }
-            if (!grouped[gKey]) {
-                grouped[gKey] = [];
-                order.push({ key: gKey });
+            var gKey = (ch.genreId || '*') + '|' + info.normBase;
+            var existingSlot = groupedFirstSlot[gKey];
+            if (existingSlot === undefined) {
+                groupedFirstSlot[gKey] = result.length;
+                groupedFirstMeta[gKey] = { score: info.qualityScore, idx: i };
+                result.push(ch);
+            } else {
+                var bucket = groupedBuckets[gKey];
+                if (!bucket) {
+                    var fm = groupedFirstMeta[gKey];
+                    bucket = [
+                        { ch: result[existingSlot], score: fm.score, idx: fm.idx },
+                        { ch: ch, score: info.qualityScore, idx: i }
+                    ];
+                    groupedBuckets[gKey] = bucket;
+                    multiKeys.push(gKey);
+                    multiSlots.push(existingSlot);
+                } else {
+                    bucket.push({ ch: ch, score: info.qualityScore, idx: i });
+                }
             }
-            grouped[gKey].push({ ch: ch, score: info.qualityScore, tag: info.qualityTag, idx: i });
         }
-        var result = [];
-        for (var oi = 0; oi < order.length; oi++) {
-            var entry = order[oi];
-            if (entry.single) {
-                result.push(entry.single);
-                continue;
-            }
-            var bucket = grouped[entry.key];
-            if (!bucket || bucket.length === 0) continue;
-            if (bucket.length === 1) {
-                result.push(bucket[0].ch);
-                continue;
-            }
-            bucket.sort(function(a, b) {
-                if (b.score !== a.score) return b.score - a.score;
-                return a.idx - b.idx;
-            });
-            var primary = extendObj({}, bucket[0].ch);
+        for (var mi = 0; mi < multiKeys.length; mi++) {
+            var mBucket = groupedBuckets[multiKeys[mi]];
+            mBucket.sort(compareBucketItems);
+            var primary = extendObj({}, mBucket[0].ch);
             var bucketNeedsObjCmds = false;
-            for (var bChk = 0; bChk < bucket.length; bChk++) {
-                var chkCh = bucket[bChk].ch;
+            for (var bChk = 0; bChk < mBucket.length; bChk++) {
+                var chkCh = mBucket[bChk].ch;
                 if (chkCh.drmType || chkCh.drmLicenseUrl || chkCh.drmServerCert || chkCh.clearKeys || chkCh.clearKeyPair || chkCh.clearKeyJwk || chkCh.streamHeaders || chkCh.drmHeaders || chkCh.manifestType || chkCh.mimeType) {
                     bucketNeedsObjCmds = true;
                     break;
@@ -300,30 +378,10 @@
                     if (bucketNeedsObjCmds) break;
                 }
             }
-            var buildDrmMetaFromCh = function(srcCh) {
-                if (!srcCh || !(srcCh.drmType || srcCh.drmLicenseUrl || srcCh.drmServerCert || srcCh.clearKeys || srcCh.clearKeyPair || srcCh.clearKeyJwk || srcCh.streamHeaders || srcCh.drmHeaders || srcCh.manifestType || srcCh.mimeType)) {
-                    return null;
-                }
-                return {
-                    drmType: srcCh.drmType || '',
-                    drmLicenseUrl: srcCh.drmLicenseUrl || '',
-                    drmCustomData: srcCh.drmCustomData || '',
-                    drmServerCert: srcCh.drmServerCert || '',
-                    clearKeyPair: srcCh.clearKeyPair || '',
-                    clearKeyJwk: srcCh.clearKeyJwk || '',
-                    clearKeys: srcCh.clearKeys ? extendObj(srcCh.clearKeys, null) : null,
-                    streamHeaders: srcCh.streamHeaders ? extendObj(srcCh.streamHeaders, null) : null,
-                    drmHeaders: srcCh.drmHeaders ? extendObj(srcCh.drmHeaders, null) : null,
-                    userAgent: srcCh.userAgent || '',
-                    authQuery: srcCh.authQuery || '',
-                    manifestType: srcCh.manifestType || '',
-                    mimeType: srcCh.mimeType || ''
-                };
-            };
             var mergedCmds = [];
             var seenCmds = {};
-            for (var bi = 0; bi < bucket.length; bi++) {
-                var bCh = bucket[bi].ch;
+            for (var bi = 0; bi < mBucket.length; bi++) {
+                var bCh = mBucket[bi].ch;
                 if (Array.isArray(bCh.cmds) && bCh.cmds.length > 0) {
                     for (var ci = 0; ci < bCh.cmds.length; ci++) {
                         var rawEntry = bCh.cmds[ci];
@@ -365,7 +423,7 @@
                 primary.cmds = mergedCmds;
                 primary._mergedVariantCount = mergedCmds.length;
             }
-            result.push(primary);
+            result[multiSlots[mi]] = primary;
         }
         return result;
     }

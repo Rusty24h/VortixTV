@@ -2829,7 +2829,20 @@
         }
         bar.style.display = 'flex';
         if (btnToggle) {
-            btnToggle.textContent = liveTimeshiftPaused ? tr('btn_resume_live', null, 'Resume') : tr('btn_pause_live', null, 'Pause Live');
+            if (btnToggle.classList) {
+                if (liveTimeshiftPaused) {
+                    btnToggle.classList.add('is-paused');
+                } else {
+                    btnToggle.classList.remove('is-paused');
+                }
+            }
+            var tsToggleText = liveTimeshiftPaused ? tr('btn_resume_live', null, 'Resume') : tr('btn_pause_live', null, 'Pause Live');
+            var tsLbl = btnToggle.querySelector ? btnToggle.querySelector('.osd-ts-lbl') : null;
+            if (tsLbl) {
+                tsLbl.textContent = tsToggleText;
+            } else {
+                btnToggle.textContent = tsToggleText;
+            }
         }
         var pct = Math.min(100, Math.round((liveTimeshiftBufferedSec / 300) * 100));
         if (fill) fill.style.width = Math.max(4, pct) + '%';

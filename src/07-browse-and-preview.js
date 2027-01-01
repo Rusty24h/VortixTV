@@ -2809,7 +2809,7 @@
         var btnNativeEl = document.getElementById('btn-trailer-native');
         var btnCloseEl = document.getElementById('btn-trailer-close');
         if (titleEl) {
-            titleEl.textContent = '🎬 Official Trailer — ' + displayTitle;
+            setUiButtonLabel(titleEl, 'Official Trailer — ' + displayTitle);
         }
         if (btnNativeEl) {
             btnNativeEl.onclick = function(ev) {

@@ -92,7 +92,7 @@
             selEpgOffsetEl.value = String(Number(p.epgOffsetHours) || 0);
         }
         if (btnSaveEl && p) {
-            btnSaveEl.textContent = (p.id === activeProfileId) ? '✓ Save & Connect' : '⚡ Activate & Connect';
+            setUiButtonLabel(btnSaveEl, (p.id === activeProfileId) ? 'Save & Connect' : 'Activate & Connect');
             btnSaveEl.title = (p.id === activeProfileId) ? ('Save & reconnect ' + (p.name || 'Portal')) : ('Activate "' + (p.name || 'Portal') + '" & connect');
         }
         updateM3uFileStatusText(p);
@@ -1026,7 +1026,7 @@
     if (btnProfileDelEl) {
         btnProfileDelEl.onclick = function() { deleteCurrentProfileInSettings(); };
     }
-    var VORTIX_APP_VERSION = '2.3.5';
+    var VORTIX_APP_VERSION = '2.3.6';
 
     function refreshSettingsVersionBadge() {
         var verLabel = 'v' + VORTIX_APP_VERSION;
