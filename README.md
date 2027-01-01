@@ -3,7 +3,7 @@
 ![Version](https://img.shields.io/badge/Version-2.3.6-00e676?style=for-the-badge)
 ![Tizen OS](https://img.shields.io/badge/Tizen_OS-4.0%2B_(2018--2026)-0072ff?style=for-the-badge&logo=samsung)
 [![Android App](https://img.shields.io/badge/Android_App-VortixTV_for_Android-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://github.com/Rusty24h/VortixTV-Android)
-[![Windows App](https://img.shields.io/badge/Windows_App-VortixTV_for_Windows-0078D6?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Rusty24h/VortixTV-Windows)
+[![Windows App](https://img.shields.io/badge/Windows_App-VortixTV_for_Windows-0078D6?style=for-the-badge&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0id2hpdGUiPjxwYXRoIGQ9Ik0wIDBoMTEuNHYxMS40SDB6bTEyLjYgMEgyNHYxMS40SDEyLjZ6TTAgMTIuNmgxMS40VjI0SDB6bTEyLjYgMEgyNFYyNEgxMi42eiIvPjwvc3ZnPg%3D%3D)](https://github.com/Rusty24h/VortixTV-Windows)
 [![Ko-fi](https://img.shields.io/badge/Ko--fi-Support%20This%20Project-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/rusty24h)
 ![Protocols](https://img.shields.io/badge/Protocols-Stalker_MAG_%7C_Xtream_%7C_M3U8_%7C_MPEG--DASH_%7C_DRM-a855f7?style=for-the-badge)
 
